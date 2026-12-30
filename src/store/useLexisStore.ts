@@ -390,7 +390,7 @@ export function useLexisStore() {
       const data = JSON.parse(rawJson);
       if (data.format === 'lexis27_v3' && data.state) {
         mutate(() => ({ ...createDefaultState(), ...data.state }));
-        notify('Backup Lexis 2027 restaurado!');
+        notify('Backup restaurado.');
         return;
       }
       if (data.format === 'ingles27_v2' && data.state) {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lexis-2027-v5';
+const CACHE_NAME = 'ingles-2027-v1';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

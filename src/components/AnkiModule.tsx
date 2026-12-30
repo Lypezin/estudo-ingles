@@ -192,7 +192,7 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
       const back = `${clean(c.meaning)}${c.notes ? ` (${clean(c.notes)})` : ''} [${clean(c.deck)}]`;
       return `${front}\t${back}`;
     });
-    downloadTextFile(lines.join('\n'), 'lexis-2027-anki.tsv', 'text/tab-separated-values;charset=utf-8');
+    downloadTextFile(lines.join('\n'), 'ingles-2027-anki.tsv', 'text/tab-separated-values;charset=utf-8');
     onNotify('Baralhos exportados em formato .tsv.');
   };
 

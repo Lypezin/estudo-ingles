@@ -99,10 +99,10 @@ export function App() {
       <header className="studio-nav">
         <div className="studio-nav-inner">
           <button className="studio-brand" onClick={() => setTab('today')}>
-            <span className="brand-mark">L</span>
+            <span className="brand-mark">EN</span>
             <span>
-              <span className="brand-name">Lexis</span>
-              <span className="brand-year" style={{ whiteSpace: 'nowrap' }}>2027 · A1→C1</span>
+              <span className="brand-name">Inglês 2027</span>
+              <span className="brand-year" style={{ whiteSpace: 'nowrap' }}>A1 → C1</span>
             </span>
           </button>
 
@@ -133,7 +133,7 @@ export function App() {
               <span>{syncTooltip}</span>
             </button>
 
-            <button className="icon-btn" onClick={() => setShowHelp(true)} title="Como usar o Lexis 2027" aria-label="Como usar">
+            <button className="icon-btn" onClick={() => setShowHelp(true)} title="Como usar o programa" aria-label="Como usar">
               <HelpCircle size={16} />
             </button>
 
@@ -249,7 +249,7 @@ export function App() {
               </button>
             </div>
             <p style={{ color: 'var(--ink-soft)', marginBottom: 14 }}>
-              O <b>Lexis 2027</b> é focado exclusivamente em <b>ler textos, jogar e assistir a filmes com legendas em inglês</b> — sem fala e sem redação. Todo progresso sincroniza automaticamente na nuvem.
+              Este programa é focado exclusivamente em <b>ler textos, jogar e assistir a filmes com legendas em inglês</b> — sem fala e sem redação. Todo progresso sincroniza automaticamente na nuvem.
             </p>
             <div style={{ display: 'grid', gap: 10 }}>
               <div className="card-soft">

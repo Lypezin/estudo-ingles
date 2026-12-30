@@ -1,4 +1,4 @@
-# Lexis 2027 — Inglês para Leitura, Jogos e Legendas (A1 → C1)
+# Inglês 2027 — Leitura, Jogos e Legendas (A1 → C1)
 
 Plataforma web (PWA) pessoal 100% focada em **compreensão receptiva**: leitura de textos, jogos em inglês e filmes/séries com legendas em inglês — sem fala e sem redação — com sincronização automática na nuvem via Supabase (sem tela de login).
 
