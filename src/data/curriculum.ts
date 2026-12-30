@@ -103,7 +103,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
     },
     mission: 'Abra uma página de lore no seu jogo ou um texto no Leitor Interativo e clique em qualquer verbo irregular passado que não reconhecer de primeira para salvar no Anki.',
     q: [
-      { p: 'Lore: "The outpost was abandoned after supplies ran out." Quando foi abandonado?', o: ['Depois que os suprimentos acabaram', 'Antes dos suprimentos acabarem', 'Ainda está ocupado'], a: 0, e: '"After" marca a ordem: 1º acabaram os suprimentos, 2º o posto foi abandonado.' },
+      { p: 'Lore: "The outpost was abandoned after supplies ran out." Quando foi abandonado?', o: ['Depois que os suprimentos acabaram', 'Antes de os suprimentos acabarem', 'Ainda está ocupado'], a: 0, e: '"After" marca a ordem: 1º acabaram os suprimentos, 2º o posto foi abandonado.' },
       { p: 'Diálogo: "He thought I brought the spare key." O que o personagem achou?', o: ['Que eu quebrei a chave', 'Que eu trouxe a chave reserva', 'Que eu comprei a chave'], a: 1, e: 'thought = think (achou); brought = bring (trouxe).' }
     ]
   },
@@ -296,7 +296,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
       g: ["You haven't unlocked fast travel yet, though you've already cleared two outposts.", 'Você ainda não desbloqueou viagem rápida, embora já tenha limpado dois postos avançados.'],
       m: ["I used to hate horror movies, but I'm used to jump scares by now.", 'Eu costumava odiar filmes de terror, mas já estou acostumado com sustos a essa altura.']
     },
-    mission: 'Ao assistir séries esta semana, note como "just" alterna entre "acabou de" ("He just left") e "apenas/só" ("Just wait").',
+    mission: 'Ao assistir a séries esta semana, note como "just" alterna entre "acabou de" ("He just left") e "apenas/só" ("Just wait").',
     q: [
       { p: 'Frase: "She used to stream every night." Ela ainda faz live toda noite?', o: ['Sim, ainda faz', 'Não — costumava fazer no passado, não faz mais', 'Está acostumada a fazer'], a: 1, e: '"Used to + verbo" indica hábito passado que já encerrou.' },
       { p: 'Frase: "He\'s used to playing on nightmare difficulty." Qual o sentido?', o: ['Ele parou de jogar', 'Ele está acostumado a jogar na dificuldade pesadelo', 'Ele tentou uma vez'], a: 1, e: '"Be used to + -ing" = estar acostumado com aquilo hoje.' }

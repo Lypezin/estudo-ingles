@@ -1013,6 +1013,13 @@ body.night .r-word.unknown-tint {
   .month-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
+  .studio-nav-inner { padding: 10px 12px; gap: 8px; }
+  .brand-mark { width: 30px; height: 30px; font-size: 17px; }
+  .brand-name { font-size: 18px; }
+  .brand-year { font-size: 9.5px; letter-spacing: 0.04em; }
+  .nav-utils { gap: 5px; }
+  .sync-pill { width: auto; padding: 5px 8px; font-size: 11px; gap: 5px; }
+  .icon-btn { width: 32px; height: 32px; }
   .guide-steps-row { grid-template-columns: 1fr; }
   .anki-ratings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .month-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
