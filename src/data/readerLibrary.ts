@@ -17,6 +17,15 @@ export const SAMPLE_READINGS: SampleText[] = [
 I do not want to speak in class. I want to read articles, play video games, and watch movies with English subtitles. On Saturdays, I play RPGs with my friends. Sometimes the story is fast, so I pause and read the quest again. Every week I learn new words, and the menus are not scary anymore.`
   },
   {
+    id: 'sample-a1-game',
+    title: 'Quest Log: First Town Mission',
+    level: 'A1',
+    category: 'Jogo / Lore',
+    content: `Welcome to Greenhill Village. Your map is open in the corner of the screen, and your bag holds one small sword and two red potions. Talk to the baker near the fountain to start your first quest.
+
+He needs five apples from the south garden before sunset. Walk down the stone road and collect the apples from the ground. Do not enter the dark cave today because the monsters inside are too strong. Bring the apples back to earn fifty gold coins and a wooden shield.`
+  },
+  {
     id: 'sample-a2',
     title: 'Why I Switched My Games to English',
     level: 'A2',
@@ -82,6 +91,15 @@ The difference comes down to frame pacing — how evenly each image arrives on s
     content: `Most viewers take subtitles for granted until a clumsy line pulls them out of a scene. Yet crafting compelling captions is far more subtle than simply typing every spoken syllable. Because human eyes comfortably process roughly 150 to 180 words per minute while still following visual cues, translators must condense rapid banter without undermining the speaker's tone or subtext.
 
 Consider sarcasm: a literal rendering might convey the surface meaning while completely missing the sting underneath. Likewise, idioms rarely survive word-for-word translation. A seasoned subtitle editor therefore aims for rhythm rather than perfection — trimming filler words so the audience retains the emotional punch of the original performance, even if a minor detail is left behind.`
+  },
+  {
+    id: 'sample-c1-rpg',
+    title: 'Why Unreliable Narrators Make Better Games',
+    level: 'C1',
+    category: 'Jogo / Lore',
+    content: `In conventional storytelling, players assume that a journal entry or voice-over states objective truth. Rarely do designers challenge that contract; yet when a narrative deliberately distorts memory or bias, every mundane clue suddenly carries double weight.
+
+Rather than spelling out a twist in a dramatic cutscene, an unreliable narrator lets doubt accumulate gradually. A discrepancy between what an NPC insists happened and what the ruins visibly show forces the player to read between the lines. Had the script delivered straightforward exposition instead, the revelation would have felt routine — whereas uncovering the deception yourself makes the world linger long after the credits roll.`
   }
 ];
 

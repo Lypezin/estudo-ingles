@@ -1,5 +1,26 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Volume2, Plus, Download, Upload, Trash2, Layers, CheckCircle2, Sparkles, EyeOff, Eye, Info, AlertCircle } from 'lucide-react';
+import {
+  Volume2,
+  Plus,
+  Download,
+  Upload,
+  Trash2,
+  Layers,
+  CheckCircle2,
+  Sparkles,
+  EyeOff,
+  Eye,
+  Info,
+  AlertCircle,
+  Zap,
+  Pencil,
+  Check,
+  X,
+  ArrowRight,
+  Headphones,
+  LayoutGrid,
+  RotateCcw
+} from 'lucide-react';
 import type { AppState, DeckName, Rating, SRSCard } from '../types';
 import { ALL_DECKS } from '../data/starterDecks';
 import { isCardDue, isCardMastered, previewCardRatings } from '../lib/fsrs';
@@ -9,6 +30,7 @@ interface Props {
   state: AppState;
   onReview: (cardId: string, rating: Rating) => void;
   onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; notes?: string; source: SRSCard['source'] }) => void;
+  onUpdateCard: (cardId: string, patch: { deck: DeckName; term: string; context: string; meaning: string; notes: string }) => void;
   onDeleteCard: (cardId: string) => void;
   onToggleAutoSpeak: () => void;
   onNotify: (msg: string) => void;
@@ -26,11 +48,19 @@ function extractTargetPattern(term: string): RegExp | null {
   return new RegExp(`(\\b${escaped}[a-z']*)`, 'gi');
 }
 
+function extractMatchedWord(context: string, term: string): string | null {
+  if (!context || !term) return null;
+  const re = extractTargetPattern(term);
+  if (!re) return null;
+  const match = context.match(re);
+  return match && match[0] ? match[0] : null;
+}
+
 function maskTermInContext(context: string, term: string): string {
   if (!context || !term) return context;
   const re = extractTargetPattern(term);
   if (!re) return context;
-  return re.test(context) ? context.replace(re, '[ ... ]') : context;
+  return re.test(context) ? context.replace(re, '[ _____ ]') : context;
 }
 
 function highlightTermInContext(context: string, term: string): ReactNode {
@@ -50,14 +80,86 @@ function highlightTermInContext(context: string, term: string): ReactNode {
   );
 }
 
-export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleAutoSpeak, onNotify }: Props) {
+interface ClozeRound {
+  card: SRSCard;
+  masked: string;
+  answer: string;
+  options: string[];
+}
+
+function buildClozeRound(pool: SRSCard[], allCards: SRSCard[], seedIdx: number): ClozeRound | null {
+  const eligible = pool.filter((c) => !!extractMatchedWord(c.context, c.term));
+  if (!eligible.length) return null;
+  const card = eligible[seedIdx % eligible.length];
+  const answer = extractMatchedWord(card.context, card.term) || card.term;
+  const masked = maskTermInContext(card.context, card.term);
+
+  // Seleciona 3 distratores distintos do mesmo baralho ou banco geral
+  const candidates = [...pool, ...allCards]
+    .filter((c) => c.id !== card.id)
+    .map((c) => extractMatchedWord(c.context, c.term) || c.term.split(/\/|\bvs\.?\b|\(|→/i)[0].trim())
+    .filter((w) => w.length >= 2 && w.toLowerCase() !== answer.toLowerCase());
+
+  const distractors: string[] = [];
+  const seen = new Set<string>([answer.toLowerCase()]);
+  // Embaralhamento determinístico leve baseado no índice da rodada
+  const step = Math.max(1, (seedIdx * 7 + 3) % Math.max(1, candidates.length));
+  for (let i = 0; i < candidates.length && distractors.length < 3; i++) {
+    const pick = candidates[(seedIdx * 5 + i * step) % candidates.length];
+    if (!seen.has(pick.toLowerCase())) {
+      seen.add(pick.toLowerCase());
+      distractors.push(pick);
+    }
+  }
+  const options = [answer, ...distractors].sort((a, b) => {
+    const ha = (a.charCodeAt(0) * 17 + seedIdx * 13) % 97;
+    const hb = (b.charCodeAt(0) * 17 + seedIdx * 13) % 97;
+    return ha - hb;
+  });
+
+  return { card, masked, answer, options };
+}
+
+export function AnkiModule({
+  state,
+  onReview,
+  onAddCard,
+  onUpdateCard,
+  onDeleteCard,
+  onToggleAutoSpeak,
+  onNotify
+}: Props) {
   const [selectedDeck, setSelectedDeck] = useState<'ALL' | DeckName>('ALL');
-  const [subView, setSubView] = useState<'study' | 'browse' | 'add'>('study');
+  const [subView, setSubView] = useState<'study' | 'cloze' | 'match' | 'browse' | 'add'>('study');
   const [flipped, setFlipped] = useState(false);
   const [clozeMode, setClozeMode] = useState(false);
   const [extraNewAllowance, setExtraNewAllowance] = useState(0);
   const [onlyLeeches, setOnlyLeeches] = useState(false);
   const [search, setSearch] = useState('');
+
+  // Clozemaster Pro state
+  const [clozeIdx, setClozeIdx] = useState(0);
+  const [clozePicked, setClozePicked] = useState<string | null>(null);
+  const [clozeListeningFirst, setClozeListeningFirst] = useState(false);
+  const [clozeStats, setClozeStats] = useState({ hits: 0, total: 0, combo: 0 });
+
+  // Duolingo Match Madness ("Pares Rápidos") state
+  const [matchRound, setMatchRound] = useState(0);
+  const [matchLeftId, setMatchLeftId] = useState<string | null>(null);
+  const [matchRightId, setMatchRightId] = useState<string | null>(null);
+  const [matchedIds, setMatchedIds] = useState<Record<string, boolean>>({});
+  const [wrongPair, setWrongPair] = useState<{ left: string; right: string } | null>(null);
+  const [matchStats, setMatchStats] = useState({ pairs: 0, combo: 0, rounds: 0 });
+
+  // Inline card editing state (Anki Pro)
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<{ deck: DeckName; term: string; context: string; meaning: string; notes: string }>({
+    deck: 'Minhas Minerações',
+    term: '',
+    context: '',
+    meaning: '',
+    notes: ''
+  });
 
   // Form para novo cartão
   const [term, setTerm] = useState('');
@@ -75,7 +177,6 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
     [state.cards, selectedDeck]
   );
 
-  // Corrige contagem de cartões novos iniciados hoje usando fuso horário local + flag wasNew
   const newStartedToday = useMemo(() => {
     const startedIds = new Set<string>();
     const cardById = new Map(state.cards.map((c) => [c.id, c]));
@@ -84,7 +185,6 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
       if (log.wasNew === true) {
         startedIds.add(log.cardId);
       } else if (log.wasNew === undefined) {
-        // Fallback seguro para registros legados anteriores à v4
         const c = cardById.get(log.cardId);
         if (c && c.reps === 1) startedIds.add(log.cardId);
       }
@@ -94,14 +194,12 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
 
   const remainingNewToday = Math.max(0, DAILY_NEW_BASE + extraNewAllowance - newStartedToday);
 
-  // Fila inteligente FSRS: vencidos em aprendizado → revisões vencidas → cota de novos → aprendizado antecipado (<25 min)
   const { queue, dueInDeck, newInQueue } = useMemo(() => {
     const dueLearning = deckFiltered.filter((c) => (c.state === 1 || c.state === 3) && isCardDue(c, now));
     const dueReview = deckFiltered.filter((c) => c.state === 2 && isCardDue(c, now));
     const newCards = deckFiltered.filter((c) => c.state === 0).slice(0, remainingNewToday);
 
     let list = [...dueLearning, ...dueReview, ...newCards];
-    // Se não há vencidos nem novos, mas há cartões recém-errados vencendo em até 25 min, libera revisão antecipada
     if (list.length === 0) {
       const soonCutoff = now.getTime() + 25 * 60000;
       const soonLearning = deckFiltered
@@ -122,6 +220,108 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
   const leechCount = deckFiltered.filter((c) => c.lapses >= 2).length;
   const currentCard = queue[0] || null;
   const previews = useMemo(() => (currentCard ? previewCardRatings(currentCard) : null), [currentCard]);
+
+  // Rodada atual do modo Clozemaster
+  const clozeRound = useMemo(
+    () => buildClozeRound(deckFiltered, state.cards, clozeIdx),
+    [deckFiltered, state.cards, clozeIdx]
+  );
+
+  // Rodada atual de Pares Rápidos (5 pares EN <-> PT estilo Duolingo Match Madness)
+  const matchData = useMemo(() => {
+    const sourcePool = deckFiltered.length >= 5 ? deckFiltered : state.cards;
+    if (sourcePool.length < 4) return null;
+    const size = Math.min(5, sourcePool.length);
+    const offset = (matchRound * size) % sourcePool.length;
+    const picked: SRSCard[] = [];
+    for (let i = 0; i < size; i++) {
+      picked.push(sourcePool[(offset + i) % sourcePool.length]);
+    }
+    const shortPt = (m: string) => {
+      const clean = m.split(/[.(]/)[0].trim();
+      return clean.length > 46 ? `${clean.slice(0, 45)}…` : clean;
+    };
+    const left = picked.map((c) => ({ id: c.id, label: c.term }));
+    const right = picked
+      .map((c) => ({ id: c.id, label: shortPt(c.meaning) }))
+      .sort((a, b) => {
+        const ha = (a.id.charCodeAt(a.id.length - 1) * 31 + matchRound * 17) % 89;
+        const hb = (b.id.charCodeAt(b.id.length - 1) * 31 + matchRound * 17) % 89;
+        return ha - hb;
+      });
+    return { left, right, total: size };
+  }, [deckFiltered, state.cards, matchRound]);
+
+  const resetMatchRound = (nextRound = matchRound) => {
+    setMatchRound(nextRound);
+    setMatchLeftId(null);
+    setMatchRightId(null);
+    setMatchedIds({});
+    setWrongPair(null);
+  };
+
+  const evaluateMatchPair = (leftId: string, rightId: string) => {
+    if (leftId === rightId) {
+      const card = state.cards.find((c) => c.id === leftId);
+      if (state.autoSpeak && card) speakEnglish(card.term);
+      setMatchedIds((prev) => {
+        const next = { ...prev, [leftId]: true };
+        const solved = Object.keys(next).length;
+        const finishedRound = matchData && solved >= matchData.total;
+        setMatchStats((st) => ({
+          pairs: st.pairs + 1,
+          combo: st.combo + 1,
+          rounds: st.rounds + (finishedRound ? 1 : 0)
+        }));
+        return next;
+      });
+      setMatchLeftId(null);
+      setMatchRightId(null);
+      setWrongPair(null);
+    } else {
+      setWrongPair({ left: leftId, right: rightId });
+      setMatchStats((st) => ({ ...st, combo: 0 }));
+      window.setTimeout(() => {
+        setWrongPair(null);
+        setMatchLeftId(null);
+        setMatchRightId(null);
+      }, 420);
+    }
+  };
+
+  const handleMatchLeft = (id: string) => {
+    if (matchedIds[id] || wrongPair) return;
+    if (matchRightId) {
+      evaluateMatchPair(id, matchRightId);
+    } else {
+      setMatchLeftId((cur) => (cur === id ? null : id));
+    }
+  };
+
+  const handleMatchRight = (id: string) => {
+    if (matchedIds[id] || wrongPair) return;
+    if (matchLeftId) {
+      evaluateMatchPair(matchLeftId, id);
+    } else {
+      setMatchRightId((cur) => (cur === id ? null : id));
+    }
+  };
+
+  // Toca áudio automaticamente no Clozemaster quando Modo Escuta estiver ligado
+  useEffect(() => {
+    if (subView === 'cloze' && clozeListeningFirst && clozeRound && !clozePicked) {
+      speakEnglish(clozeRound.card.context);
+    }
+  }, [subView, clozeListeningFirst, clozeIdx, clozeRound, clozePicked]);
+
+  const deckMastery = useMemo(() => {
+    return ALL_DECKS.map((d) => {
+      const list = state.cards.filter((c) => c.deck === d);
+      const done = list.filter(isCardMastered).length;
+      const pct = list.length ? Math.round((done / list.length) * 100) : 0;
+      return { deck: d, total: list.length, done, pct };
+    });
+  }, [state.cards]);
 
   const reviewsToday = state.activity[today]?.reviews || 0;
   const masteredCount = state.cards.filter(isCardMastered).length;
@@ -146,27 +346,60 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
     });
   }, [state.cards]);
 
+  const handleClozePick = (opt: string) => {
+    if (!clozeRound || clozePicked) return;
+    setClozePicked(opt);
+    const correct = opt.toLowerCase() === clozeRound.answer.toLowerCase();
+    setClozeStats((prev) => ({
+      hits: prev.hits + (correct ? 1 : 0),
+      total: prev.total + 1,
+      combo: correct ? prev.combo + 1 : 0
+    }));
+    if (state.autoSpeak || clozeListeningFirst) {
+      speakEnglish(clozeRound.card.context);
+    }
+  };
+
+  const nextClozeRound = () => {
+    setClozePicked(null);
+    setClozeIdx((i) => i + 1);
+  };
+
+  // Atalhos de teclado: Estudar FSRS (Espaço / 1-4) e Clozemaster (1-4 / Enter)
   useEffect(() => {
-    if (subView !== 'study' || !currentCard) return;
     const onKey = (e: KeyboardEvent) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return;
       if (document.querySelector('.modal-backdrop')) return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        setFlipped((f) => {
-          const next = !f;
-          if (next && state.autoSpeak) speakEnglish(currentCard.context || currentCard.term);
-          return next;
-        });
-      } else if (flipped && ['1', '2', '3', '4'].includes(e.key)) {
-        e.preventDefault();
-        handleRate(Number(e.key) as Rating);
+
+      if (subView === 'study' && currentCard) {
+        if (e.code === 'Space') {
+          e.preventDefault();
+          setFlipped((f) => {
+            const next = !f;
+            if (next && state.autoSpeak) speakEnglish(currentCard.context || currentCard.term);
+            return next;
+          });
+        } else if (flipped && ['1', '2', '3', '4'].includes(e.key)) {
+          e.preventDefault();
+          handleRate(Number(e.key) as Rating);
+        }
+      } else if (subView === 'cloze' && clozeRound) {
+        if (!clozePicked && ['1', '2', '3', '4'].includes(e.key)) {
+          const opt = clozeRound.options[Number(e.key) - 1];
+          if (opt) {
+            e.preventDefault();
+            handleClozePick(opt);
+          }
+        } else if (clozePicked && (e.key === 'Enter' || e.code === 'Space')) {
+          e.preventDefault();
+          nextClozeRound();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subView, currentCard, flipped, state.autoSpeak]);
+  }, [subView, currentCard, flipped, state.autoSpeak, clozeRound, clozePicked]);
 
   const handleRate = (r: Rating) => {
     if (!currentCard) return;
@@ -183,6 +416,23 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
     setMeaning('');
     setNotes('');
     setSubView('browse');
+  };
+
+  const startEditing = (c: SRSCard) => {
+    setEditingId(c.id);
+    setEditDraft({
+      deck: c.deck,
+      term: c.term,
+      context: c.context,
+      meaning: c.meaning,
+      notes: c.notes || ''
+    });
+  };
+
+  const saveEdit = () => {
+    if (!editingId || !editDraft.term.trim() || !editDraft.meaning.trim()) return;
+    onUpdateCard(editingId, editDraft);
+    setEditingId(null);
   };
 
   const handleExportTSV = () => {
@@ -233,10 +483,10 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
     <div>
       <div className="page-intro">
         <div>
-          <span className="page-kicker">REPETIÇÃO ESPAÇADA · FSRS-5</span>
+          <span className="page-kicker">REPETIÇÃO ESPAÇADA · FSRS-5 + MODO CLOZEMASTER</span>
           <h1 className="page-title">Anki · Revisão Espaçada</h1>
           <p className="page-desc">
-            Meta diária saudável: revisões vencidas + {DAILY_NEW_BASE} cartões novos por dia. Use Espaço para revelar e as teclas 1 a 4 para avaliar.
+            Revise suas expressões com FSRS-5 ({DAILY_NEW_BASE} novos/dia) ou treine reconhecimento rápido em frases reais no modo Clozemaster.
           </p>
         </div>
       </div>
@@ -276,6 +526,24 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
             <button className={`btn btn-sm ${subView === 'study' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('study')}>
               <Sparkles size={14} /> Estudar ({queue.length})
             </button>
+            <button
+              className={`btn btn-sm ${subView === 'cloze' ? 'btn-primary' : 'btn-soft'}`}
+              onClick={() => {
+                setClozePicked(null);
+                setSubView('cloze');
+              }}
+            >
+              <Zap size={14} /> Clozemaster
+            </button>
+            <button
+              className={`btn btn-sm ${subView === 'match' ? 'btn-primary' : 'btn-soft'}`}
+              onClick={() => {
+                resetMatchRound(matchRound);
+                setSubView('match');
+              }}
+            >
+              <LayoutGrid size={14} /> Pares Rápidos
+            </button>
             <button className={`btn btn-sm ${subView === 'browse' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('browse')}>
               <Layers size={14} /> Biblioteca ({deckFiltered.length})
             </button>
@@ -284,13 +552,15 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
             </button>
           </div>
           <div className="row-gap">
-            <button
-              className={`btn btn-sm ${clozeMode ? 'btn-primary' : 'btn-soft'}`}
-              onClick={() => setClozeMode((v) => !v)}
-              title="Oculta a expressão dentro da frase de contexto"
-            >
-              {clozeMode ? <><EyeOff size={14} /> Lacuna: ON</> : <><Eye size={14} /> Lacuna: OFF</>}
-            </button>
+            {subView === 'study' && (
+              <button
+                className={`btn btn-sm ${clozeMode ? 'btn-primary' : 'btn-soft'}`}
+                onClick={() => setClozeMode((v) => !v)}
+                title="Oculta a expressão dentro da frase de contexto"
+              >
+                {clozeMode ? <><EyeOff size={14} /> Lacuna: ON</> : <><Eye size={14} /> Lacuna: OFF</>}
+              </button>
+            )}
             <button className={`btn btn-sm ${state.autoSpeak ? 'btn-primary' : 'btn-soft'}`} onClick={onToggleAutoSpeak}>
               <Volume2 size={14} /> Auto-áudio: {state.autoSpeak ? 'ON' : 'OFF'}
             </button>
@@ -305,19 +575,35 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
         </div>
 
         <div className="row-gap" style={{ marginBottom: 18 }}>
-          <button className={`chip ${selectedDeck === 'ALL' ? 'active' : ''}`} onClick={() => { setSelectedDeck('ALL'); setFlipped(false); }}>
+          <button
+            className={`chip ${selectedDeck === 'ALL' ? 'active' : ''}`}
+            onClick={() => {
+              setSelectedDeck('ALL');
+              setFlipped(false);
+              setClozePicked(null);
+            }}
+          >
             Todos ({state.cards.length})
           </button>
           {ALL_DECKS.map((d) => {
             const cnt = state.cards.filter((c) => c.deck === d).length;
             return (
-              <button key={d} className={`chip ${selectedDeck === d ? 'active' : ''}`} onClick={() => { setSelectedDeck(d); setFlipped(false); }}>
+              <button
+                key={d}
+                className={`chip ${selectedDeck === d ? 'active' : ''}`}
+                onClick={() => {
+                  setSelectedDeck(d);
+                  setFlipped(false);
+                  setClozePicked(null);
+                }}
+              >
                 {d} ({cnt})
               </button>
             );
           })}
         </div>
 
+        {/* SUBVIEW 1: ESTUDO FSRS CLÁSSICO */}
         {subView === 'study' && (
           <div>
             {currentCard && previews ? (
@@ -418,7 +704,30 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
               </div>
             )}
 
+            {/* PROGRESSSO DE DOMÍNIO POR BARALHO (ANKI PRO) */}
             <div className="card-soft" style={{ marginTop: 18 }}>
+              <div className="row-between" style={{ marginBottom: 10 }}>
+                <strong style={{ fontSize: 13.5 }}>Domínio por baralho</strong>
+                <span style={{ fontSize: 12, color: 'var(--ink-muted)', fontFamily: 'var(--font-mono)' }}>14+ dias = dominado</span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 10 }}>
+                {deckMastery.map((dm) => (
+                  <div key={dm.deck} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>
+                    <div className="row-between" style={{ fontSize: 12, marginBottom: 4 }}>
+                      <span style={{ fontWeight: 600 }}>{dm.deck.split(' ')[0]}</span>
+                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
+                        {dm.done}/{dm.total}
+                      </span>
+                    </div>
+                    <div className="mini-progress" style={{ height: 5, marginTop: 0 }}>
+                      <div className="mini-progress-fill" style={{ width: `${dm.pct}%` }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="card-soft" style={{ marginTop: 14 }}>
               <div className="row-between" style={{ marginBottom: 10 }}>
                 <strong style={{ fontSize: 13.5 }}>Previsão de revisões (próximos 7 dias)</strong>
                 <span style={{ fontSize: 12, color: 'var(--ink-muted)', fontFamily: 'var(--font-mono)' }}>FSRS-5</span>
@@ -444,6 +753,187 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
           </div>
         )}
 
+        {/* SUBVIEW 2: MODO CLOZEMASTER (LACUNAS EM MÚLTIPLA ESCOLHA + ESCUTA) */}
+        {subView === 'cloze' && (
+          <div>
+            {clozeRound ? (
+              <div className="anki-stage">
+                <div className="row-between" style={{ width: '100%' }}>
+                  <div className="row-gap">
+                    <span className="badge b-game">Clozemaster · {clozeRound.card.deck}</span>
+                    <span className="badge b-neutral">
+                      Acertos: {clozeStats.hits}/{clozeStats.total} · Combo: {clozeStats.combo}
+                    </span>
+                  </div>
+                  <div className="row-gap">
+                    <button
+                      className={`btn btn-sm ${clozeListeningFirst ? 'btn-accent' : 'btn-soft'}`}
+                      onClick={() => setClozeListeningFirst((v) => !v)}
+                      title="Esconde a dica em português e toca a frase em inglês primeiro (Cloze-Listening)"
+                    >
+                      <Headphones size={14} /> Escuta: {clozeListeningFirst ? 'ON' : 'OFF'}
+                    </button>
+                    <button
+                      className="btn btn-soft btn-sm"
+                      onClick={() => speakEnglish(clozeRound.card.context)}
+                    >
+                      <Volume2 size={14} /> Ouvir frase
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ margin: '22px 0 14px', maxWidth: 620 }}>
+                  <div style={{ fontSize: 'clamp(19px, 2.5vw, 25px)', fontWeight: 700, lineHeight: 1.45, color: 'var(--ink)' }}>
+                    {clozePicked
+                      ? <>“{highlightTermInContext(clozeRound.card.context, clozeRound.card.term)}”</>
+                      : <>“{clozeRound.masked}”</>}
+                  </div>
+                  {(!clozeListeningFirst || clozePicked) && (
+                    <p style={{ fontSize: 14.5, color: 'var(--ink-soft)', marginTop: 10 }}>
+                      <b>Sentido da lacuna:</b> {clozeRound.card.meaning}
+                    </p>
+                  )}
+                  {clozeListeningFirst && !clozePicked && (
+                    <p style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 8 }}>
+                      Ouça a frase completa e selecione qual expressão preenche a lacuna (teclas 1–4).
+                    </p>
+                  )}
+                </div>
+
+                <div className="cloze-options-grid">
+                  {clozeRound.options.map((opt, oi) => {
+                    const isRight = opt.toLowerCase() === clozeRound.answer.toLowerCase();
+                    let cls = '';
+                    if (clozePicked) {
+                      if (isRight) cls = 'correct';
+                      else if (opt === clozePicked) cls = 'wrong';
+                    }
+                    return (
+                      <button
+                        key={opt}
+                        className={`quiz-opt ${cls}`}
+                        style={{ marginTop: 0, textAlign: 'center', fontWeight: 600 }}
+                        disabled={!!clozePicked}
+                        onClick={() => handleClozePick(opt)}
+                      >
+                        <span style={{ fontFamily: 'var(--font-mono)', opacity: 0.65, marginRight: 6 }}>{oi + 1}.</span>
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {clozePicked && (
+                  <div className="row-between" style={{ width: '100%', marginTop: 18, paddingTop: 14, borderTop: '1px dashed var(--border-strong)' }}>
+                    <span style={{ fontSize: 13.5, color: 'var(--ink-soft)' }}>
+                      <b>{clozePicked.toLowerCase() === clozeRound.answer.toLowerCase() ? 'Correto!' : `Resposta: ${clozeRound.answer}`}</b>{' '}
+                      · Expressão: {clozeRound.card.term}
+                    </span>
+                    <div className="row-gap">
+                      <button
+                        className="btn btn-soft btn-sm"
+                        onClick={() => {
+                          const ok = clozePicked.toLowerCase() === clozeRound.answer.toLowerCase();
+                          onReview(clozeRound.card.id, ok ? 3 : 1);
+                          nextClozeRound();
+                        }}
+                        title="Registra esta resposta no algoritmo FSRS e avança"
+                      >
+                        Registrar no FSRS e avançar
+                      </button>
+                      <button className="btn btn-primary btn-sm" onClick={nextClozeRound}>
+                        Próxima (Enter) <ArrowRight size={14} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="card-soft" style={{ textAlign: 'center', padding: 30, color: 'var(--ink-soft)' }}>
+                Nenhum cartão com frase de contexto neste baralho ainda. Selecione “Todos” ou adicione frases aos seus cartões.
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* SUBVIEW 3: PARES RÁPIDOS (ESTILO DUOLINGO MATCH MADNESS) */}
+        {subView === 'match' && (
+          <div>
+            {matchData ? (
+              <div className="anki-stage">
+                <div className="row-between" style={{ width: '100%' }}>
+                  <div className="row-gap">
+                    <span className="badge b-game">Pares Rápidos · Reflexo Visual</span>
+                    <span className="badge b-neutral">
+                      Pares: {matchStats.pairs} · Combo: {matchStats.combo} · Rodadas: {matchStats.rounds}
+                    </span>
+                  </div>
+                  <button className="btn btn-soft btn-sm" onClick={() => resetMatchRound(matchRound + 1)}>
+                    <RotateCcw size={13} /> Nova rodada
+                  </button>
+                </div>
+
+                <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 10 }}>
+                  Combine cada expressão em inglês (esquerda) com o sentido em português (direita) o mais rápido que conseguir.
+                </p>
+
+                <div className="match-grid">
+                  <div className="match-col">
+                    {matchData.left.map((item) => {
+                      const isMatched = !!matchedIds[item.id];
+                      const isWrong = wrongPair?.left === item.id;
+                      const isSel = matchLeftId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          className={`match-tile ${isMatched ? 'matched' : isWrong ? 'wrong' : isSel ? 'selected' : ''}`}
+                          disabled={isMatched}
+                          onClick={() => handleMatchLeft(item.id)}
+                        >
+                          {item.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="match-col">
+                    {matchData.right.map((item) => {
+                      const isMatched = !!matchedIds[item.id];
+                      const isWrong = wrongPair?.right === item.id;
+                      const isSel = matchRightId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          className={`match-tile ${isMatched ? 'matched' : isWrong ? 'wrong' : isSel ? 'selected' : ''}`}
+                          disabled={isMatched}
+                          onClick={() => handleMatchRight(item.id)}
+                        >
+                          {item.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {Object.keys(matchedIds).length >= matchData.total && (
+                  <div className="row-between" style={{ width: '100%', marginTop: 18, paddingTop: 14, borderTop: '1px dashed var(--border-strong)' }}>
+                    <span style={{ fontWeight: 700, color: 'var(--ok)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <CheckCircle2 size={16} /> Rodada concluída!
+                    </span>
+                    <button className="btn btn-primary btn-sm" onClick={() => resetMatchRound(matchRound + 1)}>
+                      Próxima rodada (5 novos pares) <ArrowRight size={14} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="card-soft" style={{ textAlign: 'center', padding: 30, color: 'var(--ink-soft)' }}>
+                São necessários ao menos 4 cartões para jogar Pares Rápidos.
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* SUBVIEW 4: BIBLIOTECA + EDITOR INLINE (ANKI PRO) */}
         {subView === 'browse' && (
           <div>
             <div className="row-gap" style={{ marginBottom: 14 }}>
@@ -463,37 +953,94 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
               </button>
             </div>
             <div style={{ display: 'grid', gap: 10 }}>
-              {browseList.map((c) => (
-                <div key={c.id} className="card-soft">
-                  <div className="row-between">
-                    <div className="row-gap">
-                      <strong style={{ fontSize: 15.5, color: 'var(--brand-ink)' }}>{c.term}</strong>
-                      <span className="badge b-neutral">{c.deck}</span>
-                      {c.lapses >= 2 && <span className="badge b-exam">Difícil ({c.lapses})</span>}
-                      {isCardMastered(c) && <span className="badge b-ok">Dominado ({c.scheduledDays}d)</span>}
-                    </div>
-                    <div className="row-gap">
-                      <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(c.context || c.term)}>
-                        <Volume2 size={14} />
-                      </button>
-                      <button className="btn btn-ghost btn-sm" onClick={() => onDeleteCard(c.id)} title="Excluir">
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
+              {browseList.map((c) => {
+                const isEditing = editingId === c.id;
+                return (
+                  <div key={c.id} className="card-soft">
+                    {isEditing ? (
+                      <div style={{ display: 'grid', gap: 8 }}>
+                        <div className="grid-even">
+                          <input
+                            className="input"
+                            value={editDraft.term}
+                            onChange={(e) => setEditDraft((d) => ({ ...d, term: e.target.value }))}
+                            placeholder="Expressão em inglês"
+                          />
+                          <select
+                            className="select"
+                            value={editDraft.deck}
+                            onChange={(e) => setEditDraft((d) => ({ ...d, deck: e.target.value as DeckName }))}
+                          >
+                            {ALL_DECKS.map((d) => (
+                              <option key={d} value={d}>{d}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <input
+                          className="input"
+                          value={editDraft.context}
+                          onChange={(e) => setEditDraft((d) => ({ ...d, context: e.target.value }))}
+                          placeholder="Frase de contexto"
+                        />
+                        <input
+                          className="input"
+                          value={editDraft.meaning}
+                          onChange={(e) => setEditDraft((d) => ({ ...d, meaning: e.target.value }))}
+                          placeholder="Significado em português"
+                        />
+                        <input
+                          className="input"
+                          value={editDraft.notes}
+                          onChange={(e) => setEditDraft((d) => ({ ...d, notes: e.target.value }))}
+                          placeholder="Observação (opcional)"
+                        />
+                        <div className="row-gap">
+                          <button className="btn btn-primary btn-sm" onClick={saveEdit}>
+                            <Check size={14} /> Salvar alterações
+                          </button>
+                          <button className="btn btn-soft btn-sm" onClick={() => setEditingId(null)}>
+                            <X size={14} /> Cancelar
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="row-between">
+                          <div className="row-gap">
+                            <strong style={{ fontSize: 15.5, color: 'var(--brand-ink)' }}>{c.term}</strong>
+                            <span className="badge b-neutral">{c.deck}</span>
+                            {c.lapses >= 2 && <span className="badge b-exam">Difícil ({c.lapses})</span>}
+                            {isCardMastered(c) && <span className="badge b-ok">Dominado ({c.scheduledDays}d)</span>}
+                          </div>
+                          <div className="row-gap">
+                            <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(c.context || c.term)} title="Ouvir">
+                              <Volume2 size={14} />
+                            </button>
+                            <button className="btn btn-ghost btn-sm" onClick={() => startEditing(c)} title="Editar cartão">
+                              <Pencil size={14} />
+                            </button>
+                            <button className="btn btn-ghost btn-sm" onClick={() => onDeleteCard(c.id)} title="Excluir">
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+                        {c.context && (
+                          <p style={{ fontStyle: 'italic', margin: '5px 0', fontSize: 14 }}>
+                            “{highlightTermInContext(c.context, c.term)}”
+                          </p>
+                        )}
+                        <p style={{ color: 'var(--ink-soft)', fontSize: 14 }}>{c.meaning}</p>
+                      </>
+                    )}
                   </div>
-                  {c.context && (
-                    <p style={{ fontStyle: 'italic', margin: '5px 0', fontSize: 14 }}>
-                      “{highlightTermInContext(c.context, c.term)}”
-                    </p>
-                  )}
-                  <p style={{ color: 'var(--ink-soft)', fontSize: 14 }}>{c.meaning}</p>
-                </div>
-              ))}
+                );
+              })}
               {!browseList.length && <p style={{ textAlign: 'center', color: 'var(--ink-muted)', padding: 24 }}>Nenhum cartão encontrado.</p>}
             </div>
           </div>
         )}
 
+        {/* SUBVIEW 4: NOVO CARTÃO */}
         {subView === 'add' && (
           <form onSubmit={handleAddSubmit} style={{ maxWidth: 620 }}>
             <div className="field">

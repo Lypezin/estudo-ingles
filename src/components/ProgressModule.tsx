@@ -4,7 +4,7 @@ import type { AppState, MonthEval } from '../types';
 import { MONTHS, SESSIONS } from '../data/curriculum';
 import { evaluatePlacement, PLACEMENT_QUESTIONS, type CefrLevel } from '../data/immersionGuide';
 import { isCardMastered } from '../lib/fsrs';
-import { brDate, pad } from '../lib/utils';
+import { brDate, computeStudyStreak, pad } from '../lib/utils';
 
 interface Props {
   state: AppState;
@@ -47,7 +47,18 @@ export function ProgressModule({ state, onUpdateEval, onSavePlacement, onOpenWee
       overall >= 10 ? 'A2 · Base em Consolidação' :
       'A1 · Primeiros Passos';
 
-    return { studyMin, immersionMin, hoursTotal, reviews, mastered, knownWordsCount, vocabTotal, doneSessions, overall, level };
+    const streak = computeStudyStreak(state.activity);
+    const milestones = [
+      { id: 'm1', title: 'Primeiro passo', sub: `${doneSessions}/1 sessão`, unlocked: doneSessions >= 1 },
+      { id: 'm2', title: 'Ritmo de 7 dias', sub: `${streak.longest}/7 dias`, unlocked: streak.longest >= 7 },
+      { id: 'm3', title: '100 revisões FSRS', sub: `${reviews}/100 rev.`, unlocked: reviews >= 100 },
+      { id: 'm4', title: '100 palavras', sub: `${vocabTotal}/100 pal.`, unlocked: vocabTotal >= 100 },
+      { id: 'm5', title: 'Leitor ativo', sub: `${state.wordsReadTotal.toLocaleString('pt-BR')}/10.000`, unlocked: state.wordsReadTotal >= 10000 },
+      { id: 'm6', title: 'Legendas B1', sub: `${state.bestWpm || 0}/140 WPM`, unlocked: state.bestWpm >= 140 },
+      { id: 'm7', title: 'Cinema C1', sub: `${state.bestWpm || 0}/175 WPM`, unlocked: state.bestWpm >= 175 },
+      { id: 'm8', title: 'Semestre 1 (B1+)', sub: `${doneSessions}/156 sessões`, unlocked: doneSessions >= 156 }
+    ];
+    return { studyMin, immersionMin, hoursTotal, reviews, mastered, knownWordsCount, vocabTotal, doneSessions, overall, level, streak, milestones };
   }, [state]);
 
   // Diagnóstico de nivelamento (10 questões A1→C1)
@@ -142,14 +153,18 @@ export function ProgressModule({ state, onUpdateEval, onSavePlacement, onOpenWee
 
         <div className="topbar-metrics" style={{ marginTop: 16, marginBottom: 0 }}>
           <div className="card-soft">
-            <div className="kpi-label">Horas de Contato</div>
+            <div className="kpi-label">Horas e Sequência</div>
             <div className="kpi-val">{totals.hoursTotal} h</div>
-            <div className="kpi-sub">Meta B2→C1: 550h (Estudo + Lazer)</div>
+            <div className="kpi-sub">
+              Sequência: {totals.streak.current}d · Recorde: {totals.streak.longest}d (dom. livre)
+            </div>
           </div>
           <div className="card-soft">
             <div className="kpi-label">Palavras Lidas no Leitor</div>
             <div className="kpi-val">{state.wordsReadTotal.toLocaleString('pt-BR')}</div>
-            <div className="kpi-sub">Meta anual: 250.000 palavras</div>
+            <div className="kpi-sub">
+              {state.bestReadingWpm ? `Melhor ritmo: ${state.bestReadingWpm} WPM` : 'Meta anual: 250.000 palavras'}
+            </div>
           </div>
           <div className="card-soft">
             <div className="kpi-label">Vocabulário Dominado</div>
@@ -161,6 +176,32 @@ export function ProgressModule({ state, onUpdateEval, onSavePlacement, onOpenWee
             <div className="kpi-val">{state.bestWpm ? `${state.bestWpm} WPM` : '—'}</div>
             <div className="kpi-sub">Alvo cinema C1: 175+ WPM</div>
           </div>
+        </div>
+      </div>
+
+      {/* MARCOS DESBLOQUEADOS (CONQUISTAS REAIS SEM INFANTILIZAR) */}
+      <div className="card">
+        <div className="row-between" style={{ marginBottom: 12 }}>
+          <div>
+            <span className="kpi-label" style={{ color: 'var(--brand)' }}>MARCOS DE EVOLUÇÃO</span>
+            <h3 style={{ fontSize: 19, marginTop: 2 }}>Conquistas Reais</h3>
+          </div>
+          <span className="badge b-neutral">
+            {totals.milestones.filter((m) => m.unlocked).length} / {totals.milestones.length} desbloqueados
+          </span>
+        </div>
+        <div className="milestone-grid">
+          {totals.milestones.map((ms) => (
+            <div key={ms.id} className={`milestone-card ${ms.unlocked ? 'unlocked' : ''}`}>
+              <div className="row-between" style={{ marginBottom: 4 }}>
+                <strong style={{ fontSize: 13.5 }}>{ms.title}</strong>
+                {ms.unlocked ? <CheckCircle2 size={15} color="var(--ok)" /> : <Award size={14} color="var(--ink-muted)" />}
+              </div>
+              <div style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: ms.unlocked ? 'var(--ok)' : 'var(--ink-muted)' }}>
+                {ms.sub}
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 

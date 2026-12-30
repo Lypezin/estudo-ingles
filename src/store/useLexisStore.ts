@@ -44,6 +44,7 @@ export function createDefaultState(): AppState {
     reviewLogs: [],
     activity: {},
     bestWpm: 0,
+    bestReadingWpm: 0,
     wordsReadTotal: 0,
     knownWords: [],
     savedTexts: []
@@ -318,6 +319,39 @@ export function useLexisStore() {
     notify('Cartão removido.');
   }, [mutate, notify]);
 
+  const updateCard = useCallback(
+    (
+      cardId: string,
+      patch: { deck: DeckName; term: string; context: string; meaning: string; notes: string }
+    ) => {
+      mutate((s) => ({
+        ...s,
+        cards: s.cards.map((c) =>
+          c.id === cardId
+            ? {
+                ...c,
+                deck: patch.deck,
+                term: patch.term.trim(),
+                context: patch.context.trim(),
+                meaning: patch.meaning.trim(),
+                notes: patch.notes.trim()
+              }
+            : c
+        )
+      }));
+      notify('Cartão atualizado.');
+    },
+    [mutate, notify]
+  );
+
+  const recordReadingWpm = useCallback((wpm: number) => {
+    if (!Number.isFinite(wpm) || wpm < 30 || wpm > 600) return;
+    mutate((s) => ({
+      ...s,
+      bestReadingWpm: Math.max(s.bestReadingWpm || 0, Math.round(wpm))
+    }));
+  }, [mutate]);
+
   const addWordsRead = useCallback((count: number) => {
     if (count <= 0) return;
     mutate((s) => ({
@@ -497,8 +531,10 @@ export function useLexisStore() {
     updateEval,
     reviewCard,
     addCard,
+    updateCard,
     deleteCard,
     addWordsRead,
+    recordReadingWpm,
     saveCustomText,
     recordWpm,
     toggleKnownWord,

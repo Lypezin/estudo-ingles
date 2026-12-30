@@ -123,6 +123,7 @@ export interface AppState {
   reviewLogs: ReviewRecord[];
   activity: Record<string, DailyActivity>; // key = YYYY-MM-DD (real calendar day)
   bestWpm: number;
+  bestReadingWpm?: number;
   wordsReadTotal: number;
   knownWords: string[];
   placement?: PlacementResult;

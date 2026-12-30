@@ -13,6 +13,61 @@ export function isoToLocalDay(iso: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/**
+ * Calcula sequência de dias ativos (streak) protegendo o domingo livre da trilha:
+ * se o domingo tiver 0 min, a sequência não quebra (mas conta se você estudar nele).
+ */
+export function computeStudyStreak(
+  activity: Record<string, { studyMin?: number; immersionMin?: number; reviews?: number; wordsRead?: number }>
+): { current: number; longest: number; todayMin: number } {
+  const isActive = (iso: string) => {
+    const a = activity[iso];
+    if (!a) return false;
+    return (a.studyMin || 0) + (a.immersionMin || 0) > 0 || (a.reviews || 0) > 0 || (a.wordsRead || 0) > 0;
+  };
+
+  const today = new Date();
+  today.setHours(12, 0, 0, 0);
+  const todayKey = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+  const todayAct = activity[todayKey];
+  const todayMin = (todayAct?.studyMin || 0) + (todayAct?.immersionMin || 0);
+
+  // Sequência atual olhando para trás a partir de hoje (ou ontem, caso hoje ainda não tenha estudado)
+  let current = 0;
+  const cursor = new Date(today);
+  if (!isActive(todayKey)) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  for (let i = 0; i < 400; i++) {
+    const iso = `${cursor.getFullYear()}-${pad(cursor.getMonth() + 1)}-${pad(cursor.getDate())}`;
+    if (isActive(iso)) {
+      current++;
+    } else if (cursor.getDay() !== 0) {
+      break;
+    }
+    cursor.setDate(cursor.getDate() - 1);
+  }
+
+  // Maior sequência histórica (últimos 400 dias)
+  let longest = 0;
+  let run = 0;
+  const start = new Date(today);
+  start.setDate(start.getDate() - 399);
+  for (let i = 0; i < 400; i++) {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    const iso = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    if (isActive(iso)) {
+      run++;
+      if (run > longest) longest = run;
+    } else if (d.getDay() !== 0) {
+      run = 0;
+    }
+  }
+
+  return { current, longest: Math.max(longest, current), todayMin };
+}
+
 export function normalizeWord(raw: string): string {
   return raw
     .replace(/[\u2018\u2019]/g, "'")

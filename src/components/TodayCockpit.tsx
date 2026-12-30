@@ -23,7 +23,7 @@ import {
 import type { AppState, DeckName, NavTab, SRSCard } from '../types';
 import { SESSIONS, SESSION_BY_ID, WEEKS, getStepsForSession } from '../data/curriculum';
 import { LEVEL_SUMMARIES, MEDIA_CATALOG, type CefrLevel } from '../data/immersionGuide';
-import { brDate, formatClock, longBrDate, pad, playGentleChime, speakEnglish } from '../lib/utils';
+import { brDate, computeStudyStreak, formatClock, longBrDate, pad, playGentleChime, speakEnglish } from '../lib/utils';
 
 interface Props {
   state: AppState;
@@ -132,6 +132,8 @@ export function TodayCockpit({
 
   const donePhasesCount = [phase1Done, phase2Done, phase3Done, phase4Done].filter(Boolean).length;
   const nextPending = SESSIONS.find((s) => !state.done[s.id]);
+  const streak = computeStudyStreak(state.activity);
+  const dailyGoalMin = state.pace === '25' ? 25 : 60;
 
   const primaryCta = !phase1Done
     ? { label: 'Começar Passo 01 · Mini-Aula', phase: 1 as PhaseNum }
@@ -221,6 +223,12 @@ export function TodayCockpit({
           <div className="row-gap">
             <span className="badge b-game">{session.label}</span>
             <span className="badge b-neutral">Nível {session.level}</span>
+            <span className="badge b-text" title="Sequência de dias ativos (domingo livre não quebra a sequência)">
+              <Flame size={12} /> {streak.current} {streak.current === 1 ? 'dia' : 'dias'}
+            </span>
+            <span className="badge b-neutral" title="Tempo registrado hoje frente à sua meta diária">
+              Hoje: {streak.todayMin}/{dailyGoalMin}m
+            </span>
             {isDone && (
               <span className="badge b-ok">
                 <Check size={12} /> Concluído

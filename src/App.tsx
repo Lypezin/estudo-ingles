@@ -174,6 +174,7 @@ export function App() {
             state={state}
             onReview={store.reviewCard}
             onAddCard={store.addCard}
+            onUpdateCard={store.updateCard}
             onDeleteCard={store.deleteCard}
             onToggleAutoSpeak={store.toggleAutoSpeak}
             onNotify={store.notify}
@@ -185,6 +186,7 @@ export function App() {
             state={state}
             onAddCard={store.addCard}
             onAddWordsRead={store.addWordsRead}
+            onRecordReadingWpm={store.recordReadingWpm}
             onToggleKnownWord={store.toggleKnownWord}
             onMarkWordsKnown={store.markWordsKnown}
             onSaveText={store.saveCustomText}
@@ -195,6 +197,7 @@ export function App() {
         {tab === 'subtitles' && (
           <SubtitleTrainer
             bestWpm={state.bestWpm}
+            cards={state.cards}
             currentLevel={currentLevel}
             initialSubMode={subtitleDeepLink.mode}
             initialGuideLevel={subtitleDeepLink.level}

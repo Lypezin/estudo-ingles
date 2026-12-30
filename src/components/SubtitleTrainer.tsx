@@ -16,16 +16,28 @@ import {
   Film,
   Info,
   Compass,
-  X
+  X,
+  Repeat,
+  Sparkles,
+  BookMarked
 } from 'lucide-react';
 import type { DeckName, SRSCard } from '../types';
 import { SUBTITLE_SCENES, type SubtitleLine, type SubtitleScene } from '../data/readerLibrary';
 import type { CefrLevel } from '../data/immersionGuide';
-import { lookupEnglishWord, normalizeWord, parseSrtContent, speakEnglish, type WordLookupResult } from '../lib/utils';
+import { isCardMastered } from '../lib/fsrs';
+import {
+  getWordCandidates,
+  lookupEnglishWord,
+  normalizeWord,
+  parseSrtContent,
+  speakEnglish,
+  type WordLookupResult
+} from '../lib/utils';
 import { ImmersionGuide } from './ImmersionGuide';
 
 interface Props {
   bestWpm: number;
+  cards: SRSCard[];
   currentLevel?: CefrLevel;
   initialSubMode?: 'trainer' | 'guide';
   initialGuideLevel?: CefrLevel;
@@ -44,9 +56,11 @@ const SPEED_PRESETS = [
 ];
 
 type LevelFilter = 'ALL' | CefrLevel;
+type PtDisplayMode = 'visible' | 'blur' | 'hidden';
 
 export function SubtitleTrainer({
   bestWpm,
+  cards,
   currentLevel = 'A1',
   initialSubMode = 'trainer',
   initialGuideLevel,
@@ -67,13 +81,17 @@ export function SubtitleTrainer({
   const [finished, setFinished] = useState(false);
   const [withVoice, setWithVoice] = useState(true);
 
-  const [showTranslation, setShowTranslation] = useState(true);
+  // Language Reactor Pro: 3 modos de legenda PT (Visível -> Borrada c/ hover -> Oculta) + Loop da fala (L)
+  const [ptMode, setPtMode] = useState<PtDisplayMode>('visible');
+  const [loopLine, setLoopLine] = useState(false);
+  const [loopTick, setLoopTick] = useState(0);
   const [peekCurrent, setPeekCurrent] = useState(false);
   const [autoPtCache, setAutoPtCache] = useState<Record<string, string>>({});
   const [showFullScript, setShowFullScript] = useState(false);
+  const [showSceneVocab, setShowSceneVocab] = useState(false);
   const [answers, setAnswers] = useState<Record<number, number>>({});
 
-  // Popover interativo ao clicar em palavras dentro da legenda (estilo FluentU / Language Reactor)
+  // Popover interativo FluentU / Language Reactor
   const [clickedWord, setClickedWord] = useState<string>('');
   const [wordLookup, setWordLookup] = useState<WordLookupResult | null>(null);
   const [loadingWord, setLoadingWord] = useState(false);
@@ -89,12 +107,73 @@ export function SubtitleTrainer({
     }
   }, [initialSubMode, initialGuideLevel, onConsumeDeepLink]);
 
-  // Cancela áudio ao sair da aba
   useEffect(() => {
     return () => {
       window.speechSynthesis?.cancel();
     };
   }, []);
+
+  // Migaku: palavras atualmente em estudo no Anki ganham destaque suave dentro da legenda
+  const ankiLearningWords = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of cards) {
+      if (isCardMastered(c)) continue;
+      const toks = normalizeWord(c.term).match(/[a-z']+/g) || [];
+      if (toks.length === 1 && toks[0].length >= 3) set.add(toks[0]);
+    }
+    return set;
+  }, [cards]);
+
+  const isInAnkiLearning = (raw: string) => {
+    for (const cand of getWordCandidates(raw)) {
+      if (ankiLearningWords.has(cand)) return true;
+    }
+    return false;
+  };
+
+  // FluentU: extrai expressões-chave anotadas da cena para prévia antes de assistir
+  const sceneVocabItems = useMemo(() => {
+    return scene.lines
+      .filter((ln) => !!ln.note)
+      .map((ln) => {
+        const note = ln.note || '';
+        const parts = note.split('=');
+        return {
+          expr: parts[0].trim(),
+          hint: parts.length > 1 ? parts.slice(1).join('=').trim() : note,
+          en: ln.en,
+          pt: ln.pt
+        };
+      });
+  }, [scene]);
+
+  // FluentU: encontra até 2 outros exemplos reais usando a mesma palavra nas cenas ou cartões
+  const extraWordExamples = useMemo(() => {
+    if (!clickedWord || clickedWord.length < 3) return [];
+    const escaped = clickedWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`\\b${escaped}[a-z']*\\b`, 'i');
+    const out: { en: string; pt: string; origin: string }[] = [];
+    const curEn = scene.lines[lineIdx]?.en || '';
+
+    for (const sc of SUBTITLE_SCENES) {
+      for (const ln of sc.lines) {
+        if (ln.en === curEn) continue;
+        if (re.test(ln.en)) {
+          out.push({ en: ln.en, pt: ln.pt, origin: `${sc.level} · ${sc.title}` });
+          if (out.length >= 2) return out;
+          break;
+        }
+      }
+    }
+    for (const c of cards) {
+      if (!c.context || c.context === curEn) continue;
+      if (re.test(c.context)) {
+        out.push({ en: c.context, pt: c.meaning, origin: `Anki · ${c.deck}` });
+        if (out.length >= 2) return out;
+      }
+    }
+    return out;
+  }, [clickedWord, scene, lineIdx, cards]);
 
   const currentLine: SubtitleLine | undefined = scene.lines[lineIdx];
   const visibleScenes = useMemo(
@@ -102,8 +181,12 @@ export function SubtitleTrainer({
     [levelFilter]
   );
 
+  const cyclePtMode = () => {
+    setPtMode((m) => (m === 'visible' ? 'blur' : m === 'blur' ? 'hidden' : 'visible'));
+  };
+
   useEffect(() => {
-    if (!currentLine || currentLine.pt || (!showTranslation && !peekCurrent)) return;
+    if (!currentLine || currentLine.pt || (ptMode === 'hidden' && !peekCurrent)) return;
     if (autoPtCache[currentLine.en]) return;
     let cancelled = false;
     fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(currentLine.en)}&langpair=en|pt-BR`)
@@ -118,7 +201,7 @@ export function SubtitleTrainer({
     return () => {
       cancelled = true;
     };
-  }, [currentLine, showTranslation, peekCurrent, autoPtCache]);
+  }, [currentLine, ptMode, peekCurrent, autoPtCache]);
 
   const resolvedPt = currentLine ? currentLine.pt || autoPtCache[currentLine.en] || 'Traduzindo fala…' : '';
 
@@ -133,7 +216,7 @@ export function SubtitleTrainer({
     setWordLookup(null);
   }, [lineIdx, scene.id]);
 
-  // Atalhos de teclado ativos apenas no Simulador
+  // Atalhos: Espaço = Play/Pause · T = Alterna Visível/Borrada/Oculta · L = Loop da fala · Setas = Navegar
   useEffect(() => {
     if (subMode !== 'trainer') return;
     const onKey = (e: KeyboardEvent) => {
@@ -141,7 +224,10 @@ export function SubtitleTrainer({
       if (document.querySelector('.modal-backdrop')) return;
       if (e.key === 't' || e.key === 'T') {
         e.preventDefault();
-        setShowTranslation((v) => !v);
+        cyclePtMode();
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        setLoopLine((v) => !v);
       } else if (e.code === 'Space') {
         e.preventDefault();
         setClickedWord('');
@@ -186,7 +272,9 @@ export function SubtitleTrainer({
 
     const ms = durationMsForLine(line.en, wpm);
     timerRef.current = window.setTimeout(() => {
-      if (lineIdx + 1 >= scene.lines.length) {
+      if (loopLine) {
+        setLoopTick((t) => t + 1);
+      } else if (lineIdx + 1 >= scene.lines.length) {
         setPlaying(false);
         setFinished(true);
       } else {
@@ -197,7 +285,7 @@ export function SubtitleTrainer({
     return () => {
       if (timerRef.current) window.clearTimeout(timerRef.current);
     };
-  }, [playing, lineIdx, scene, wpm, withVoice]);
+  }, [playing, lineIdx, scene, wpm, withVoice, loopLine, loopTick]);
 
   const startScene = () => {
     setFinished(false);
@@ -215,6 +303,7 @@ export function SubtitleTrainer({
     setPlaying(false);
     setHasStarted(false);
     setFinished(false);
+    setLoopLine(false);
     setLineIdx(0);
     setAnswers({});
     setClickedWord('');
@@ -226,6 +315,7 @@ export function SubtitleTrainer({
     setPlaying(false);
     setHasStarted(false);
     setFinished(false);
+    setLoopLine(false);
     setShowFullScript(false);
     setLineIdx(0);
     setAnswers({});
@@ -257,7 +347,7 @@ export function SubtitleTrainer({
     setSubMode('trainer');
     recordedRunRef.current = false;
     e.target.value = '';
-    onNotify(`${rawLines.length} falas carregadas. Ative a tradução PT para traduzir sob demanda.`);
+    onNotify(`${rawLines.length} falas carregadas. Use o modo Visível ou Borrada para traduzir sob demanda.`);
   };
 
   const saveCurrentLineToAnki = () => {
@@ -324,6 +414,9 @@ export function SubtitleTrainer({
     setSubMode('trainer');
   };
 
+  const ptModeLabel =
+    ptMode === 'visible' ? 'PT: VISÍVEL' : ptMode === 'blur' ? 'PT: BORRADA' : 'PT: OCULTA';
+
   return (
     <div>
       <div className="page-intro">
@@ -331,7 +424,7 @@ export function SubtitleTrainer({
           <span className="page-kicker">CINEMA BILÍNGUE · {SUBTITLE_SCENES.length} CENAS + GUIA DE FILMES E JOGOS</span>
           <h1 className="page-title">Legendas e Imersão</h1>
           <p className="page-desc">
-            Treine velocidade com tradução simultânea opcional (tecla <code>T</code>), clique em qualquer palavra da legenda ou explore filmes, séries e jogos para o seu nível.
+            Alterne tradução Visível, Borrada (hover) ou Oculta (tecla <code>T</code>), repita uma fala com <code>L</code>, clique em qualquer palavra ou explore filmes e jogos para o seu nível.
           </p>
         </div>
         <div className="row-gap">
@@ -375,11 +468,18 @@ export function SubtitleTrainer({
               <div className="row-between" style={{ marginBottom: 14 }}>
                 <div className="row-gap">
                   <button
-                    className={`btn btn-sm ${showTranslation ? 'btn-primary' : 'btn-soft'}`}
-                    onClick={() => setShowTranslation((v) => !v)}
-                    title="Atalho: tecla T"
+                    className={`btn btn-sm ${ptMode === 'visible' ? 'btn-primary' : ptMode === 'blur' ? 'btn-accent' : 'btn-soft'}`}
+                    onClick={cyclePtMode}
+                    title="Atalho: tecla T (Visível → Borrada ao passar o mouse → Oculta)"
                   >
-                    {showTranslation ? <><Eye size={14} /> Tradução PT: SIMULTÂNEA</> : <><EyeOff size={14} /> Tradução PT: OCULTA</>}
+                    {ptMode === 'hidden' ? <EyeOff size={14} /> : <Eye size={14} />} {ptModeLabel}
+                  </button>
+                  <button
+                    className={`btn btn-sm ${loopLine ? 'btn-accent' : 'btn-soft'}`}
+                    onClick={() => setLoopLine((v) => !v)}
+                    title="Atalho: tecla L (repete a fala atual em loop)"
+                  >
+                    <Repeat size={14} /> Loop: {loopLine ? 'ON' : 'OFF'}
                   </button>
                   <button className={`btn btn-sm ${withVoice ? 'btn-soft' : 'btn-ghost'}`} onClick={() => setWithVoice((v) => !v)}>
                     {withVoice ? <><Volume2 size={14} /> Voz EN</> : <><VolumeX size={14} /> Mudo</>}
@@ -400,7 +500,7 @@ export function SubtitleTrainer({
                 </div>
               </div>
 
-              {/* TELA WIDESCREEN COM PALAVRAS CLICÁVEIS (ESTILO FLUENTU / LANGUAGE REACTOR) */}
+              {/* TELA WIDESCREEN */}
               <div className="cinema-stage">
                 <div className="row-between" style={{ fontSize: 12.5, opacity: 0.85, fontFamily: 'var(--font-mono)' }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -408,6 +508,7 @@ export function SubtitleTrainer({
                   </span>
                   <span>
                     Fala {Math.min(lineIdx + 1, scene.lines.length)} / {scene.lines.length} · {wpm} WPM
+                    {loopLine ? ' · LOOP' : ''}
                   </span>
                 </div>
 
@@ -419,7 +520,7 @@ export function SubtitleTrainer({
                           tk.isWord ? (
                             <span
                               key={ti}
-                              className={`cinema-word ${clickedWord === normalizeWord(tk.text) ? 'active' : ''}`}
+                              className={`cinema-word ${clickedWord === normalizeWord(tk.text) ? 'active' : ''} ${isInAnkiLearning(tk.text) ? 'in-anki' : ''}`}
                               onClick={() => void handleInspectSubtitleWord(tk.text)}
                             >
                               {tk.text}
@@ -429,13 +530,27 @@ export function SubtitleTrainer({
                           )
                         )}
                       </div>
-                      {(showTranslation || peekCurrent) && <div className="cinema-pt">{resolvedPt}</div>}
-                      {currentLine.note && (showTranslation || peekCurrent) && (
+
+                      {/* TRADUÇÃO EM 3 MODOS: VISÍVEL, BORRADA (LANGUAGE REACTOR PRO) OU OCULTA */}
+                      {(ptMode === 'visible' || ptMode === 'blur' || peekCurrent) && (
+                        <div
+                          className={`cinema-pt ${ptMode === 'blur' && !peekCurrent ? 'is-blurred' : ''}`}
+                          onClick={() => {
+                            if (ptMode === 'blur') setPeekCurrent((v) => !v);
+                          }}
+                          title={ptMode === 'blur' ? 'Passe o mouse ou clique para revelar a tradução' : undefined}
+                        >
+                          {resolvedPt}
+                        </div>
+                      )}
+
+                      {currentLine.note && (ptMode === 'visible' || peekCurrent) && (
                         <span className="cinema-note" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                           <Info size={12} /> {currentLine.note}
                         </span>
                       )}
-                      {!showTranslation && !peekCurrent && (
+
+                      {ptMode === 'hidden' && !peekCurrent && (
                         <button
                           className="btn btn-sm"
                           style={{ background: 'rgba(255,255,255,0.1)', color: '#cbd5e1', border: '1px solid rgba(255,255,255,0.16)' }}
@@ -445,7 +560,7 @@ export function SubtitleTrainer({
                         </button>
                       )}
 
-                      {/* POPOVER INLINE DE PALAVRA CLICADA NA LEGENDA */}
+                      {/* POPOVER INLINE COM TRADUÇÃO + OUTROS EXEMPLOS REAIS (FLUENTU) */}
                       {clickedWord && (
                         <div className="cinema-popover">
                           <div className="row-between" style={{ marginBottom: 6 }}>
@@ -472,6 +587,19 @@ export function SubtitleTrainer({
                               ? 'Consultando palavra…'
                               : wordLookup?.translationPt || wordLookup?.definitionEn || 'Significado indisponível offline.'}
                           </div>
+
+                          {extraWordExamples.length > 0 && (
+                            <div style={{ textAlign: 'left', marginBottom: 10, paddingTop: 8, borderTop: '1px dashed rgba(255,255,255,0.15)' }}>
+                              <div style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: '#94a3b8', marginBottom: 5 }}>
+                                OUTRAS CENAS / CARTÕES COM ESTA PALAVRA
+                              </div>
+                              {extraWordExamples.map((ex, ei) => (
+                                <div key={ei} style={{ fontSize: 12.5, color: '#e2e8f0', marginBottom: 4 }}>
+                                  “{ex.en}” <span style={{ color: '#94a3b8' }}>({ex.origin})</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
 
                           <div className="row-gap" style={{ justifyContent: 'space-between' }}>
                             <div className="row-gap">
@@ -517,11 +645,10 @@ export function SubtitleTrainer({
                     <div style={{ color: '#cbd5e1' }}>
                       <div style={{ fontSize: 20, fontWeight: 700, color: '#fffde7', marginBottom: 6 }}>{scene.title}</div>
                       <div style={{ fontSize: 14 }}>
-                        {scene.lines.length} falas · Nível {scene.level} · Velocidade {wpm} WPM · Tradução{' '}
-                        {showTranslation ? 'Simultânea ligada' : 'Oculta (modo desafio)'}
+                        {scene.lines.length} falas · Nível {scene.level} · {wpm} WPM · {ptModeLabel}
                       </div>
                       <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 8 }}>
-                        Clique em qualquer palavra durante a cena para pausar, traduzir e enviar ao Anki.
+                        Clique em qualquer palavra para pausar e consultar. Palavras do seu Anki aparecem sublinhadas em dourado.
                       </div>
                     </div>
                   )}
@@ -548,7 +675,7 @@ export function SubtitleTrainer({
                       </button>
                       {!playing ? (
                         <button className="btn btn-primary btn-sm" onClick={startScene}>
-                          <Play size={14} /> {finished ? 'Assistir de novo' : lineIdx > 0 ? 'Continuar' : 'Iniciar cena'}
+                          <Play size={14} /> {finished ? 'Assistir de novo' : hasStarted ? 'Continuar' : 'Iniciar cena'}
                         </button>
                       ) : (
                         <button className="btn btn-accent btn-sm" onClick={() => setPlaying(false)}>
@@ -573,6 +700,15 @@ export function SubtitleTrainer({
                     </div>
 
                     <div className="row-gap">
+                      {sceneVocabItems.length > 0 && (
+                        <button
+                          className="btn btn-sm"
+                          style={{ background: 'rgba(252, 211, 77, 0.14)', color: '#fcd34d', border: '1px solid rgba(252, 211, 77, 0.28)' }}
+                          onClick={() => setShowSceneVocab((v) => !v)}
+                        >
+                          <BookMarked size={14} /> Vocabulário ({sceneVocabItems.length})
+                        </button>
+                      )}
                       {currentLine && (
                         <button
                           className="btn btn-sm"
@@ -580,7 +716,7 @@ export function SubtitleTrainer({
                           onClick={saveCurrentLineToAnki}
                           title="Salvar fala atual + tradução direto no Anki"
                         >
-                          <Plus size={14} /> Salvar fala no Anki
+                          <Plus size={14} /> Salvar fala
                         </button>
                       )}
                       <button
@@ -588,13 +724,60 @@ export function SubtitleTrainer({
                         style={{ background: 'rgba(255,255,255,0.08)', color: '#cbd5e1' }}
                         onClick={() => setShowFullScript((s) => !s)}
                       >
-                        <FileText size={14} /> {showFullScript ? 'Ocultar roteiro' : 'Roteiro completo'}
+                        <FileText size={14} /> {showFullScript ? 'Ocultar roteiro' : 'Roteiro'}
                       </button>
                     </div>
                   </div>
                 </div>
               </div>
             </div>
+
+            {/* FLUENTU: PRÉVIA DE VOCABULÁRIO-CHAVE ANTES DE ASSISTIR */}
+            {showSceneVocab && sceneVocabItems.length > 0 && (
+              <div className="card">
+                <div className="row-between" style={{ marginBottom: 10 }}>
+                  <div className="row-gap">
+                    <Sparkles size={16} color="var(--brand)" />
+                    <h3 style={{ fontSize: 18 }}>Vocabulário-Chave da Cena (prévia antes de assistir)</h3>
+                  </div>
+                  <button className="btn btn-ghost btn-sm" onClick={() => setShowSceneVocab(false)}>
+                    Ocultar
+                  </button>
+                </div>
+                <div style={{ display: 'grid', gap: 8 }}>
+                  {sceneVocabItems.map((it, idx) => (
+                    <div key={idx} className="card-soft">
+                      <div className="row-between">
+                        <div>
+                          <strong style={{ color: 'var(--brand-ink)', fontSize: 15 }}>{it.expr}</strong>
+                          <span style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginLeft: 8 }}>— {it.hint}</span>
+                        </div>
+                        <div className="row-gap">
+                          <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(it.en)} title="Ouvir na frase">
+                            <Volume2 size={14} />
+                          </button>
+                          <button
+                            className="btn btn-soft btn-sm"
+                            onClick={() =>
+                              onAddCard({
+                                deck: 'Filmes & Legendas EN',
+                                term: it.expr,
+                                context: it.en,
+                                meaning: it.hint || it.pt,
+                                source: 'Legenda'
+                              })
+                            }
+                          >
+                            <Plus size={13} /> Anki
+                          </button>
+                        </div>
+                      </div>
+                      <div style={{ fontSize: 13, fontStyle: 'italic', color: 'var(--ink-muted)', marginTop: 4 }}>“{it.en}”</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* PERGUNTAS PÓS-CENA */}
             {finished && scene.questions.length > 0 && (
@@ -673,7 +856,7 @@ export function SubtitleTrainer({
                         </div>
                       </div>
                       <div style={{ fontWeight: 600 }}>{ln.en}</div>
-                      {showTranslation && (ln.pt || autoPtCache[ln.en]) && (
+                      {ptMode !== 'hidden' && (ln.pt || autoPtCache[ln.en]) && (
                         <div style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 3 }}>
                           {ln.pt || autoPtCache[ln.en]}
                         </div>
