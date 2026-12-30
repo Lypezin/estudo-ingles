@@ -1,0 +1,259 @@
+import { useMemo } from 'react';
+import type { AppState, MonthEval } from '../types';
+import { MONTHS, SESSIONS } from '../data/curriculum';
+import { isCardMastered } from '../lib/fsrs';
+import { brDate, pad } from '../lib/utils';
+
+interface Props {
+  state: AppState;
+  onUpdateEval: (month: number, field: keyof MonthEval, val: string) => void;
+}
+
+export function ProgressModule({ state, onUpdateEval }: Props) {
+  // Métricas compostas para estimar nível real (A2 -> B1 -> B2 -> C1)
+  const totals = useMemo(() => {
+    let studyMin = 0;
+    let immersionMin = 0;
+    let reviews = 0;
+    Object.values(state.activity).forEach((d) => {
+      studyMin += d.studyMin || 0;
+      immersionMin += d.immersionMin || 0;
+      reviews += d.reviews || 0;
+    });
+    const hoursTotal = Number(((studyMin + immersionMin) / 60).toFixed(1));
+    const mastered = state.cards.filter(isCardMastered).length;
+    const doneSessions = SESSIONS.filter((s) => state.done[s.id]).length;
+
+    // Índice composto rumo ao C1 (0..100)
+    const hoursScore = Math.min(35, (hoursTotal / 550) * 35);
+    const vocabScore = Math.min(30, (mastered / 1500) * 30);
+    const wpmScore = Math.min(15, (Math.max(0, state.bestWpm - 90) / 90) * 15);
+    const sessScore = Math.min(20, (doneSessions / 313) * 20);
+    const overall = Math.round(hoursScore + vocabScore + wpmScore + sessScore);
+
+    const level =
+      overall >= 78 ? 'C1 · Compreensão Fluente' :
+      overall >= 52 ? 'B2 Alto · Autônomo em Jogos & Filmes' :
+      overall >= 26 ? 'B1 Sólido · Leitor Independente' :
+      'A2 · Construindo Base';
+
+    return { studyMin, immersionMin, hoursTotal, reviews, mastered, doneSessions, overall, level };
+  }, [state]);
+
+  // Mapa de calor dos últimos 364 dias (52 semanas x 7 dias)
+  const heatmapCols = useMemo(() => {
+    const today = new Date();
+    today.setHours(12, 0, 0, 0);
+    const start = new Date(today);
+    start.setDate(start.getDate() - 363);
+    const cols: { date: string; level: number; tip: string }[][] = [];
+    let curCol: { date: string; level: number; tip: string }[] = [];
+
+    for (let i = 0; i < 364; i++) {
+      const d = new Date(start);
+      d.setDate(start.getDate() + i);
+      const iso = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      const act = state.activity[iso];
+      const totalMin = (act?.studyMin || 0) + (act?.immersionMin || 0) + (act?.reviews || 0) * 0.5;
+      const lvl = totalMin >= 90 ? 4 : totalMin >= 55 ? 3 : totalMin >= 20 ? 2 : totalMin > 0 ? 1 : 0;
+      const tip = `${brDate(iso)}: ${act?.studyMin || 0}m estudo · ${act?.immersionMin || 0}m lazer · ${act?.reviews || 0} revisões`;
+      curCol.push({ date: iso, level: lvl, tip });
+      if (curCol.length === 7) {
+        cols.push(curCol);
+        curCol = [];
+      }
+    }
+    if (curCol.length) cols.push(curCol);
+    return cols;
+  }, [state.activity]);
+
+  // Gráfico SVG dos 12 meses
+  const W = 780, H = 220, padL = 42, padR = 18, padT = 20, padB = 34;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const xFor = (i: number) => padL + (i / 11) * plotW;
+  const yFor = (pct: number) => padT + plotH - (Math.max(0, Math.min(100, pct)) / 100) * plotH;
+
+  const readPts: { x: number; y: number; val: number }[] = [];
+  const practicalPts: { x: number; y: number; val: number }[] = [];
+  MONTHS.forEach((mo, idx) => {
+    const ev = state.evals[mo.m] || {};
+    if (ev.read !== undefined && ev.read !== '') {
+      readPts.push({ x: xFor(idx), y: yFor(Number(ev.read)), val: Number(ev.read) });
+    }
+    const subs = [ev.game, ev.movie, ev.gram].filter((v) => v !== undefined && v !== '').map(Number);
+    if (subs.length) {
+      const avg = (subs.reduce((a, b) => a + b, 0) / subs.length) * 20;
+      practicalPts.push({ x: xFor(idx), y: yFor(avg), val: Math.round(avg) });
+    }
+  });
+  const poly = (pts: { x: number; y: number }[]) => pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+
+  return (
+    <div>
+      {/* MEDIDOR DE NÍVEL RUMO AO B2 / C1 */}
+      <div className="card">
+        <div className="row-between" style={{ marginBottom: 12 }}>
+          <div>
+            <span className="kpi-label" style={{ color: 'var(--brand)' }}>ESTIMATIVA REAL DE COMPREENSÃO</span>
+            <h2 style={{ fontSize: 28, marginTop: 4 }}>{totals.level}</h2>
+          </div>
+          <span className="badge b-ok" style={{ fontSize: 14, padding: '6px 14px' }}>
+            Índice C1: {totals.overall} / 100
+          </span>
+        </div>
+
+        <div className="mini-progress" style={{ height: 10, background: 'var(--bg-subtle)' }}>
+          <div className="mini-progress-fill" style={{ width: `${Math.max(4, totals.overall)}%` }} />
+        </div>
+
+        <div className="topbar-metrics" style={{ marginTop: 16, marginBottom: 0 }}>
+          <div className="card-soft">
+            <div className="kpi-label">Horas de Contato</div>
+            <div className="kpi-val">{totals.hoursTotal} h</div>
+            <div className="kpi-sub">Meta B2→C1: 550h (Estudo + Lazer)</div>
+          </div>
+          <div className="card-soft">
+            <div className="kpi-label">Palavras Lidas no Leitor</div>
+            <div className="kpi-val">{state.wordsReadTotal.toLocaleString('pt-BR')}</div>
+            <div className="kpi-sub">Meta anual: 250.000 palavras</div>
+          </div>
+          <div className="card-soft">
+            <div className="kpi-label">Cartões Dominados (FSRS)</div>
+            <div className="kpi-val">{totals.mastered}</div>
+            <div className="kpi-sub">Total revisões: {totals.reviews}</div>
+          </div>
+          <div className="card-soft">
+            <div className="kpi-label">Recorde de Legendas</div>
+            <div className="kpi-val">{state.bestWpm ? `${state.bestWpm} WPM` : '—'}</div>
+            <div className="kpi-sub">Alvo cinema C1: 175+ WPM</div>
+          </div>
+        </div>
+      </div>
+
+      {/* MAPA DE CALOR ANUAL */}
+      <div className="card">
+        <div className="row-between" style={{ marginBottom: 8 }}>
+          <h3>Mapa de Constância (Últimos 12 meses)</h3>
+          <div className="row-gap" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+            <span>Menos</span>
+            <span className="hm-cell" />
+            <span className="hm-cell hm-1" />
+            <span className="hm-cell hm-2" />
+            <span className="hm-cell hm-3" />
+            <span className="hm-cell hm-4" />
+            <span>Mais (90m+)</span>
+          </div>
+        </div>
+        <div className="heatmap">
+          {heatmapCols.map((col, ci) => (
+            <div key={ci} className="hm-col">
+              {col.map((cell) => (
+                <div key={cell.date} className={`hm-cell ${cell.level ? `hm-${cell.level}` : ''}`} title={cell.tip} />
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* GRÁFICO DE CHECK-UPS */}
+      <div className="card">
+        <h3>Curva dos 12 Check-ups Mensais (2027)</h3>
+        <div className="row-gap" style={{ fontSize: 12.5, color: 'var(--ink-soft)', margin: '6px 0 8px' }}>
+          <span><b style={{ color: 'var(--brand)' }}>●</b> Leitura de Texto (%)</span>
+          <span><b style={{ color: 'var(--accent)' }}>●</b> Média Jogos + Legendas + Gramática (%)</span>
+          <span><b>---</b> 60% (base) e 85% (pronto para subir nível)</span>
+        </div>
+        <div style={{ overflowX: 'auto' }}>
+          <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', maxWidth: W, height: 'auto', display: 'block' }}>
+            {[0, 25, 50, 60, 85, 100].map((v) => {
+              const y = yFor(v);
+              const special = v === 60 || v === 85;
+              return (
+                <g key={v}>
+                  <line
+                    x1={padL} y1={y} x2={W - padR} y2={y}
+                    stroke={special ? 'var(--brand)' : 'var(--border)'}
+                    strokeDasharray={special ? '4 4' : undefined}
+                    opacity={special ? 0.55 : 0.8}
+                  />
+                  <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="10.5" fill="var(--ink-muted)" fontFamily="var(--font-mono)">
+                    {v}%
+                  </text>
+                </g>
+              );
+            })}
+            {MONTHS.map((mo, i) => (
+              <text key={mo.m} x={xFor(i)} y={H - 10} textAnchor="middle" fontSize="11" fill="var(--ink-soft)" fontFamily="var(--font-mono)">
+                {mo.short}
+              </text>
+            ))}
+            {readPts.length > 1 && (
+              <polyline fill="none" stroke="var(--brand)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" points={poly(readPts)} />
+            )}
+            {readPts.map((p, i) => (
+              <circle key={`r${i}`} cx={p.x} cy={p.y} r="4.5" fill="var(--brand)" stroke="var(--surface)" strokeWidth="2" />
+            ))}
+            {practicalPts.length > 1 && (
+              <polyline fill="none" stroke="var(--accent)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" points={poly(practicalPts)} />
+            )}
+            {practicalPts.map((p, i) => (
+              <circle key={`p${i}`} cx={p.x} cy={p.y} r="4.5" fill="var(--accent)" stroke="var(--surface)" strokeWidth="2" />
+            ))}
+            {!readPts.length && !practicalPts.length && (
+              <text x={W / 2} y={H / 2} textAnchor="middle" fontSize="13" fill="var(--ink-muted)">
+                Preencha seu primeiro Check-up abaixo para desenhar a curva de 2027.
+              </text>
+            )}
+          </svg>
+        </div>
+      </div>
+
+      {/* 12 CHECK-UPS */}
+      <div className="grid-even">
+        {MONTHS.map((mo) => {
+          const ev = state.evals[mo.m] || {};
+          const ms = SESSIONS.filter((s) => s.m === mo.m);
+          const done = ms.filter((s) => state.done[s.id]).length;
+          return (
+            <div key={mo.m} className="card" style={{ marginBottom: 0 }}>
+              <div className="row-between" style={{ marginBottom: 8 }}>
+                <div>
+                  <span className="kpi-label" style={{ color: 'var(--brand)' }}>
+                    {pad(mo.m)} · CHECK-UP {brDate(mo.exam)} · {mo.level}
+                  </span>
+                  <h3 style={{ fontSize: 20 }}>{mo.name}</h3>
+                </div>
+                <span className="badge b-neutral">{done}/{ms.length}</span>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
+                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)' }}>
+                  📖 Leitura (%)
+                  <input className="input" style={{ marginTop: 3, padding: '7px 9px' }} type="number" min={0} max={100} value={ev.read || ''} onChange={(e) => onUpdateEval(mo.m, 'read', e.target.value)} />
+                </label>
+                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)' }}>
+                  🎮 Jogos / 5
+                  <input className="input" style={{ marginTop: 3, padding: '7px 9px' }} type="number" min={0} max={5} step={0.5} value={ev.game || ''} onChange={(e) => onUpdateEval(mo.m, 'game', e.target.value)} />
+                </label>
+                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)' }}>
+                  🎬 Legendas / 5
+                  <input className="input" style={{ marginTop: 3, padding: '7px 9px' }} type="number" min={0} max={5} step={0.5} value={ev.movie || ''} onChange={(e) => onUpdateEval(mo.m, 'movie', e.target.value)} />
+                </label>
+                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)' }}>
+                  🔍 Gramática / 5
+                  <input className="input" style={{ marginTop: 3, padding: '7px 9px' }} type="number" min={0} max={5} step={0.5} value={ev.gram || ''} onChange={(e) => onUpdateEval(mo.m, 'gram', e.target.value)} />
+                </label>
+              </div>
+
+              <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)', display: 'block' }}>
+                O que travou / próximo foco:
+                <textarea className="textarea" rows={2} style={{ marginTop: 4, fontSize: 13.5 }} value={ev.note || ''} onChange={(e) => onUpdateEval(mo.m, 'note', e.target.value)} />
+              </label>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

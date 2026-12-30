@@ -1,0 +1,17 @@
+{
+  "name": "Lexis 2027 — Inglês para Ler, Jogar & Assistir",
+  "short_name": "Lexis 2027",
+  "description": "Plataforma pessoal de compreensão em inglês (B2→C1) com Anki FSRS, Leitor Interativo e Treinador de Legendas.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4efe6",
+  "theme_color": "#122834",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

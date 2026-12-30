@@ -1,0 +1,137 @@
+export function pad(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+export function todayISO(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export function brDate(iso: string): string {
+  const [, m, d] = iso.split('-');
+  return `${d}/${m}`;
+}
+
+export function longBrDate(iso: string): string {
+  const dt = new Date(iso + 'T12:00:00');
+  return new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).format(dt);
+}
+
+export function formatClock(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${pad(m)}:${pad(s)}`;
+}
+
+export function playGentleChime(): void {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new AudioCtx();
+    [523.25, 659.25].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.07, ctx.currentTime + idx * 0.16);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.16 + 0.42);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + idx * 0.16);
+      osc.stop(ctx.currentTime + idx * 0.16 + 0.44);
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export function speakEnglish(text: string, rate = 0.96): void {
+  try {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'en-US';
+    utter.rate = rate;
+    const voices = window.speechSynthesis.getVoices();
+    const preferred =
+      voices.find((v) => /en[-_]US/i.test(v.lang) && /Natural|Google|Samantha|Aria|Guy/i.test(v.name)) ||
+      voices.find((v) => /^en/i.test(v.lang));
+    if (preferred) utter.voice = preferred;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // ignore
+  }
+}
+
+export function downloadTextFile(content: string, filename: string, mime = 'application/json;charset=utf-8'): void {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Limpa arquivos .srt (legendas de filmes e séries) removendo índices,
+ * timestamps e tags HTML, devolvendo blocos limpos de diálogo.
+ */
+export function parseSrtContent(raw: string): string[] {
+  const normalized = raw.replace(/\r\n/g, '\n').trim();
+  const blocks = normalized.split(/\n{2,}/);
+  const lines: string[] = [];
+
+  for (const b of blocks) {
+    const parts = b.split('\n').map((l) => l.trim()).filter(Boolean);
+    const cleaned = parts
+      .filter((l) => !/^\d+$/.test(l) && !/^\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->/.test(l))
+      .map((l) => l.replace(/<[^>]+>/g, '').replace(/\{\\[^}]+\}/g, '').trim())
+      .filter(Boolean);
+    if (cleaned.length) {
+      lines.push(cleaned.join(' '));
+    }
+  }
+  // Se não tinha cara de .srt, trata linha a linha
+  if (!lines.length) {
+    return normalized.split('\n').map((l) => l.trim()).filter(Boolean);
+  }
+  return lines;
+}
+
+export interface WordLookupResult {
+  word: string;
+  phonetic?: string;
+  partOfSpeech?: string;
+  definitionEn?: string;
+  translationPt?: string;
+  example?: string;
+}
+
+export async function lookupEnglishWord(rawWord: string): Promise<WordLookupResult> {
+  const word = rawWord.toLowerCase().replace(/^[^a-z']+|[^a-z']+$/gi, '');
+  const result: WordLookupResult = { word };
+  if (!word) return result;
+
+  // Consulta em paralelo: Dicionário EN gratuito + tradução PT gratuita
+  const [dictRes, transRes] = await Promise.allSettled([
+    fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`).then((r) => (r.ok ? r.json() : null)),
+    fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(word)}&langpair=en|pt-BR`).then((r) => (r.ok ? r.json() : null))
+  ]);
+
+  if (dictRes.status === 'fulfilled' && Array.isArray(dictRes.value) && dictRes.value[0]) {
+    const entry = dictRes.value[0];
+    result.phonetic = entry.phonetic || entry.phonetics?.find((p: { text?: string }) => p.text)?.text;
+    const meaning = entry.meanings?.[0];
+    if (meaning) {
+      result.partOfSpeech = meaning.partOfSpeech;
+      result.definitionEn = meaning.definitions?.[0]?.definition;
+      result.example = meaning.definitions?.[0]?.example;
+    }
+  }
+
+  if (transRes.status === 'fulfilled' && transRes.value?.responseData?.translatedText) {
+    result.translationPt = String(transRes.value.responseData.translatedText);
+  }
+
+  return result;
+}
