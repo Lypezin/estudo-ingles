@@ -26,6 +26,15 @@ I do not want to speak in class. I want to read articles, play video games, and 
 During the first week, I kept a dictionary next to me, though I tried not to pause on every single word. When a merchant asked me to collect five herbs before sunset, I checked the key details: the action, the target, the quantity, and the deadline. Little by little, common words like shield, health, quest, and reward became automatic. Playing felt fun again, and my reading speed started to grow.`
   },
   {
+    id: 'sample-a2-game',
+    title: 'Beginner Guide: Surviving Your First Night',
+    level: 'A2',
+    category: 'Jogo / Lore',
+    content: `When you start a new survival game, your first ten minutes matter a lot. Before sunset, gather enough wood and stone to build a basic shelter. Do not wander far from the camp until you craft a torch.
+
+Most enemies appear only after dark, though wild boars can attack during the day if you get too close. Remember to check your stamina bar before sprinting across the river. You do not have to fight every creature you meet — running back to the campfire is often the smartest choice.`
+  },
+  {
     id: 'sample-game-b1',
     title: 'Patch 2.4 Notes — Frostfall Chronicles',
     level: 'B1',
@@ -37,8 +46,17 @@ First, bow damage has been increased by 15%, while heavy axes now consume slight
 Warning: legacy save files from version 1.8 or earlier are no longer compatible. Please back up your folder prior to updating, otherwise your custom keybinds might reset.`
   },
   {
+    id: 'sample-lore-b1',
+    title: 'Codex Entry: The Lighthouse Keeper',
+    level: 'B1',
+    category: 'Jogo / Lore',
+    content: `For forty years, Jonas kept the iron lantern burning above the cliffs of Red Harbor. Sailors who passed through the fog knew that as long as the amber beam swept across the water, the rocks beneath were safe to avoid.
+
+On the night of November twelfth, however, the light went out before midnight. When local fishermen climbed the stone stairs at dawn, they found the watch room empty. A cup of tea still sat on the desk, and the logbook lay open to a single unfinished sentence: "Someone is knocking at the sea gate."`
+  },
+  {
     id: 'sample-movie-b2',
-    title: 'Scene: The Midnight Train (Diálogo com Contrações)',
+    title: 'Scene: The Midnight Train',
     level: 'B2',
     category: 'Legenda de Filme',
     content: `MARA: Wait — you're telling me we missed the last train? Oh, fantastic. Just my luck.
@@ -46,6 +64,15 @@ ELIAS: Cut me some slack, Mara! The bridge was blocked, so we ended up taking th
 MARA: You should've checked the traffic app before we left! Now we're stuck out here in the rain.
 ELIAS: Fair enough. Look, there's a diner right across the street. Since we're already soaked, we might as well grab some coffee and figure out a backup plan.
 MARA: [sighs] Fine. Though if we don't make it to the hearing by nine, we're gonna have to wing it — and you know how much the director hates surprises.`
+  },
+  {
+    id: 'sample-tech-b2',
+    title: 'How Frame Pacing Shapes How Smooth a Game Feels',
+    level: 'B2',
+    category: 'Artigo',
+    content: `Most players look straight at frames per second when judging performance, yet a high average number rarely tells the whole story. A title running at a steady 60 FPS often feels far smoother than one jumping erratically between 70 and 110 FPS.
+
+The difference comes down to frame pacing — how evenly each image arrives on screen. When one frame takes twice as long to render as the previous one, your eyes notice an abrupt stutter, even if the counter still looks impressive. Locking the frame rate slightly below your hardware's ceiling therefore yields a much more consistent experience in the long run.`
   },
   {
     id: 'sample-c1',
@@ -95,7 +122,7 @@ export const SUBTITLE_SCENES: SubtitleScene[] = [
       { en: 'However, today is quiet because it is raining.', pt: 'Porém, hoje está calmo porque está chovendo.', note: 'however = porém · because = motivo' },
       { en: 'Here is your key and your blue jacket.', pt: 'Aqui está sua chave e sua jaqueta azul.' },
       { en: 'Do you have any questions before we start?', pt: 'Você tem alguma pergunta antes de começarmos?' },
-      { en: 'Great! Let us turn on the lights and open the door.', pt: 'Ótimo! Vamos acender as luzes e abrir a porta.', note: 'turn on = ligar / acender' }
+      { en: "Great! Let's turn on the lights and open the door.", pt: 'Ótimo! Vamos acender as luzes e abrir a porta.', note: 'turn on = ligar / acender' }
     ],
     questions: [
       { p: 'Por que a loja está tranquila hoje?', o: ['Porque está chovendo', 'Porque está fechada', 'Porque acabou o café'], a: 0, e: '"today is quiet because it is raining".' },
@@ -414,7 +441,7 @@ export const SUBTITLE_SCENES: SubtitleScene[] = [
     level: 'C1',
     recommendedWpm: 185,
     lines: [
-      { en: '[sighs] Tell me the demo crashed during the investors meeting.', pt: '[suspira] Me diz que a demo travou durante a reunião de investidores.' },
+      { en: "[sighs] Tell me the demo crashed during the investors' meeting.", pt: '[suspira] Me diz que a demo travou durante a reunião de investidores.' },
       { en: 'Look, cut me some slack! Everything worked fine ten minutes prior to the pitch.', pt: 'Olha, pega leve comigo! Tudo funcionou bem dez minutos antes da apresentação.', note: 'prior to = antes de' },
       { en: 'Little did I know Leo had pushed an untested hotfix right before we walked in.', pt: 'Mal sabia eu que o Leo tinha subido um hotfix sem testar logo antes de entrarmos.', note: 'Little did I know = mal sabia eu (inversão C1!)' },
       { en: "Oh, wonderful. Because nothing screams 'invest in us' like a giant blue screen.", pt: "Ah, maravilhoso. Porque nada grita 'invista na gente' como uma tela azul gigante." },

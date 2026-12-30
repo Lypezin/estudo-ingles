@@ -106,10 +106,10 @@ export function useLexisStore() {
       if (cloud && cloudTime > localTime) {
         skipNextPush.current = true;
         setState({ ...createDefaultState(), ...cloud });
-        if (!silent) notify('Progresso puxado da nuvem!');
+        if (!silent) notify('Progresso atualizado da nuvem.');
       } else if (localTime > 0 && localTime > cloudTime) {
         await pushPersonalCloud(local);
-        if (!silent) notify('Progresso local enviado para a nuvem!');
+        if (!silent) notify('Progresso local salvo na nuvem.');
       } else if (!cloud) {
         // Primeira vez no banco: grava estado inicial com timestamp atual
         const initial: AppState = { ...local, updatedAt: new Date().toISOString() };
@@ -215,7 +215,7 @@ export function useLexisStore() {
       ...s,
       activity: bumpActivity(s.activity, { immersionMin: minutes })
     }));
-    notify(`+${minutes} min de imersão (${label}) somados!`);
+    notify(`+${minutes} min de imersão (${label}) registrados.`);
   }, [mutate, notify]);
 
   const answerQuiz = useCallback((week: number, qIndex: number, picked: number) => {
@@ -274,7 +274,7 @@ export function useLexisStore() {
         createdAt: now
       };
       mutate((s) => ({ ...s, cards: [card, ...s.cards] }));
-      notify(`"${card.term}" enviado para o Anki Próprio!`);
+      notify(`"${card.term}" salvo no Anki.`);
     },
     [mutate, notify]
   );
@@ -291,7 +291,7 @@ export function useLexisStore() {
       wordsReadTotal: s.wordsReadTotal + count,
       activity: bumpActivity(s.activity, { wordsRead: count })
     }));
-    notify(`+${count.toLocaleString('pt-BR')} palavras somadas à sua meta anual!`);
+    notify(`+${count.toLocaleString('pt-BR')} palavras somadas à meta anual.`);
   }, [mutate, notify]);
 
   const saveCustomText = useCallback((title: string, level: string, content: string) => {
@@ -299,7 +299,7 @@ export function useLexisStore() {
       ...s,
       savedTexts: [{ id: `txt-${Date.now()}`, title, level, content, createdAt: new Date().toISOString() }, ...s.savedTexts].slice(0, 30)
     }));
-    notify('Texto salvo na sua biblioteca!');
+    notify('Texto salvo na sua biblioteca.');
   }, [mutate, notify]);
 
   const recordWpm = useCallback((wpm: number) => {
@@ -358,7 +358,7 @@ export function useLexisStore() {
 
   const forcePushCloud = useCallback(async () => {
     if (!getSupabaseClient()) {
-      notify('Configure as chaves na aba Nuvem & Backup para sincronizar.');
+      notify('Sincronização em nuvem indisponível neste ambiente (modo local).');
       return;
     }
     setSyncStatus('syncing');
@@ -369,7 +369,7 @@ export function useLexisStore() {
       await pushPersonalCloud(stamped);
       setSyncStatus('synced');
       setLastSyncAt(new Date().toISOString());
-      notify('Dados enviados para a nuvem Supabase!');
+      notify('Dados sincronizados na nuvem.');
     } catch {
       setSyncStatus('error');
       notify('Erro ao enviar para a nuvem.');
@@ -378,7 +378,7 @@ export function useLexisStore() {
 
   const forcePullCloud = useCallback(async () => {
     if (!getSupabaseClient()) {
-      notify('Configure as chaves na aba Nuvem & Backup.');
+      notify('Sincronização em nuvem indisponível neste ambiente (modo local).');
       return;
     }
     setSyncStatus('connecting');
@@ -387,9 +387,9 @@ export function useLexisStore() {
       if (payload) {
         skipNextPush.current = true;
         setState({ ...createDefaultState(), ...payload });
-        notify('Dados mais recentes puxados da nuvem!');
+        notify('Dados mais recentes carregados da nuvem.');
       } else {
-        notify('A nuvem ainda está vazia — clique em Enviar para salvar seu estado atual.');
+        notify('Nuvem ainda vazia.');
       }
       setSyncStatus('synced');
       setLastSyncAt(new Date().toISOString());

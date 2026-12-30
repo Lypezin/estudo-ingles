@@ -46,7 +46,7 @@ export interface WeekCurriculum {
   w: number;
   title: string;
   focus: string;
-  tier: 'A2' | 'B1' | 'B2' | 'C1';
+  tier: 'A1' | 'A2' | 'B1' | 'B2' | 'C1';
   guide: string;
   trap: string;
   ex: {
@@ -83,7 +83,6 @@ export interface StudySession {
   isExam: boolean;
   kind: 'text' | 'gram' | 'game' | 'movie' | 'free' | 'exam';
   label: string;
-  icon: string;
 }
 
 export interface MonthEval {

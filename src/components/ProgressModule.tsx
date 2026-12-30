@@ -33,9 +33,10 @@ export function ProgressModule({ state, onUpdateEval }: Props) {
 
     const level =
       overall >= 78 ? 'C1 · Compreensão Fluente' :
-      overall >= 52 ? 'B2 Alto · Autônomo em Jogos & Filmes' :
+      overall >= 52 ? 'B2 Alto · Autônomo em Jogos e Filmes' :
       overall >= 26 ? 'B1 Sólido · Leitor Independente' :
-      'A2 · Construindo Base';
+      overall >= 10 ? 'A2 · Base em Consolidação' :
+      'A1 · Primeiros Passos';
 
     return { studyMin, immersionMin, hoursTotal, reviews, mastered, doneSessions, overall, level };
   }, [state]);
@@ -131,7 +132,7 @@ export function ProgressModule({ state, onUpdateEval }: Props) {
           <div className="card-soft">
             <div className="kpi-label">Cartões Dominados (FSRS)</div>
             <div className="kpi-val">{totals.mastered}</div>
-            <div className="kpi-sub">Total revisões: {totals.reviews}</div>
+            <div className="kpi-sub">Total de revisões: {totals.reviews}</div>
           </div>
           <div className="card-soft">
             <div className="kpi-label">Recorde de Legendas</div>
@@ -239,19 +240,19 @@ export function ProgressModule({ state, onUpdateEval }: Props) {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
                 <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)' }}>
-                  📖 Leitura (%)
+                  Leitura (%)
                   <input className="input" style={{ marginTop: 3, padding: '7px 9px' }} type="number" min={0} max={100} value={ev.read || ''} onChange={(e) => onUpdateEval(mo.m, 'read', e.target.value)} />
                 </label>
                 <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)' }}>
-                  🎮 Jogos / 5
+                  Jogos / 5
                   <input className="input" style={{ marginTop: 3, padding: '7px 9px' }} type="number" min={0} max={5} step={0.5} value={ev.game || ''} onChange={(e) => onUpdateEval(mo.m, 'game', e.target.value)} />
                 </label>
                 <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)' }}>
-                  🎬 Legendas / 5
+                  Legendas / 5
                   <input className="input" style={{ marginTop: 3, padding: '7px 9px' }} type="number" min={0} max={5} step={0.5} value={ev.movie || ''} onChange={(e) => onUpdateEval(mo.m, 'movie', e.target.value)} />
                 </label>
                 <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)' }}>
-                  🔍 Gramática / 5
+                  Gramática / 5
                   <input className="input" style={{ marginTop: 3, padding: '7px 9px' }} type="number" min={0} max={5} step={0.5} value={ev.gram || ''} onChange={(e) => onUpdateEval(mo.m, 'gram', e.target.value)} />
                 </label>
               </div>

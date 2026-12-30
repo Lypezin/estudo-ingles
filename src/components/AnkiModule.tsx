@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Volume2, Plus, Download, Upload, Trash2, Layers, CheckCircle2, Sparkles } from 'lucide-react';
+import { Volume2, Plus, Download, Upload, Trash2, Layers, CheckCircle2, Sparkles, EyeOff, Eye, Info } from 'lucide-react';
 import type { AppState, DeckName, Rating, SRSCard } from '../types';
 import { ALL_DECKS } from '../data/starterDecks';
 import { isCardDue, isCardMastered, previewCardRatings } from '../lib/fsrs';
-import { downloadTextFile, speakEnglish } from '../lib/utils';
+import { downloadTextFile, speakEnglish, todayISO } from '../lib/utils';
 
 interface Props {
   state: AppState;
@@ -14,10 +14,23 @@ interface Props {
   onNotify: (msg: string) => void;
 }
 
+const DAILY_NEW_BASE = 10;
+
+function maskTermInContext(context: string, term: string): string {
+  if (!context || !term) return context;
+  const candidate = term.split(/[/(]/)[0].trim();
+  if (candidate.length < 2) return context;
+  const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`\\b${escaped}[a-z']*\\b`, 'gi');
+  return re.test(context) ? context.replace(re, '[ ... ]') : context;
+}
+
 export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleAutoSpeak, onNotify }: Props) {
   const [selectedDeck, setSelectedDeck] = useState<'ALL' | DeckName>('ALL');
   const [subView, setSubView] = useState<'study' | 'browse' | 'add'>('study');
   const [flipped, setFlipped] = useState(false);
+  const [clozeMode, setClozeMode] = useState(false);
+  const [extraNewAllowance, setExtraNewAllowance] = useState(0);
   const [search, setSearch] = useState('');
 
   // Form para novo cartão
@@ -29,27 +42,39 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
   const [source, setSource] = useState<SRSCard['source']>('Jogo');
 
   const now = new Date();
+  const today = todayISO();
 
   const deckFiltered = useMemo(
     () => (selectedDeck === 'ALL' ? state.cards : state.cards.filter((c) => c.deck === selectedDeck)),
     [state.cards, selectedDeck]
   );
 
-  // Prioridade da fila: 1) Em aprendizado/reaprendizado vencidos, 2) Revisões vencidas, 3) Novos (até 15 por sessão)
+  // Quantos cartões novos já foram iniciados hoje
+  const newStartedToday = useMemo(() => {
+    const todayIds = new Set(
+      state.reviewLogs.filter((l) => l.at.startsWith(today)).map((l) => l.cardId)
+    );
+    return state.cards.filter((c) => c.reps >= 1 && c.reps <= 2 && todayIds.has(c.id)).length;
+  }, [state.cards, state.reviewLogs, today]);
+
+  const remainingNewToday = Math.max(0, DAILY_NEW_BASE + extraNewAllowance - newStartedToday);
+
+  // Fila inteligente: 1) Em aprendizado vencidos, 2) Revisões vencidas, 3) Limite saudável de novos do dia
   const queue = useMemo(() => {
     const dueLearning = deckFiltered.filter((c) => (c.state === 1 || c.state === 3) && isCardDue(c, now));
     const dueReview = deckFiltered.filter((c) => c.state === 2 && isCardDue(c, now));
-    const newCards = deckFiltered.filter((c) => c.state === 0);
+    const newCards = deckFiltered.filter((c) => c.state === 0).slice(0, remainingNewToday);
     return [...dueLearning, ...dueReview, ...newCards];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deckFiltered, state.reviewLogs.length]);
+  }, [deckFiltered, state.reviewLogs.length, remainingNewToday]);
 
+  const totalNewAvailable = deckFiltered.filter((c) => c.state === 0).length;
   const currentCard = queue[0] || null;
   const previews = useMemo(() => (currentCard ? previewCardRatings(currentCard) : null), [currentCard]);
 
   // Estatísticas globais
   const dueCount = state.cards.filter((c) => c.state !== 0 && isCardDue(c, now)).length;
-  const newCount = state.cards.filter((c) => c.state === 0).length;
+  const reviewsToday = state.activity[today]?.reviews || 0;
   const masteredCount = state.cards.filter(isCardMastered).length;
   const recentLogs = state.reviewLogs.slice(0, 100);
   const retentionPct = recentLogs.length
@@ -58,7 +83,7 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
 
   // Previsão dos próximos 7 dias
   const forecast = useMemo(() => {
-    const days = Array.from({ length: 7 }, (_, i) => {
+    return Array.from({ length: 7 }, (_, i) => {
       const d = new Date();
       d.setHours(0, 0, 0, 0);
       d.setDate(d.getDate() + i);
@@ -71,10 +96,8 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
       const lbl = i === 0 ? 'Hoje' : new Intl.DateTimeFormat('pt-BR', { weekday: 'short' }).format(d).slice(0, 3);
       return { lbl, count };
     });
-    return days;
   }, [state.cards]);
 
-  // Atalhos de teclado estilo Anki (Espaço = virar, 1-4 = avaliar)
   useEffect(() => {
     if (subView !== 'study' || !currentCard) return;
     const onKey = (e: KeyboardEvent) => {
@@ -121,7 +144,7 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
       return `${front}\t${back}`;
     });
     downloadTextFile(lines.join('\n'), 'lexis-2027-anki.tsv', 'text/tab-separated-values;charset=utf-8');
-    onNotify('Baralhos exportados em formato .tsv compatível com o Anki!');
+    onNotify('Baralhos exportados em formato .tsv.');
   };
 
   const handleImportTSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -144,7 +167,7 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
       }
     }
     e.target.value = '';
-    onNotify(added ? `${added} cartões importados para Minhas Minerações!` : 'Nenhum par separado por TAB encontrado.');
+    onNotify(added ? `${added} cartões importados.` : 'Nenhum par separado por TAB encontrado.');
   };
 
   const browseList = useMemo(() => {
@@ -160,26 +183,25 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
     <div>
       <div className="page-intro">
         <div>
-          <span className="page-kicker">REPETIÇÃO ESPAÇADA · MOTOR FSRS-5</span>
-          <h1 className="page-title">Anki Próprio</h1>
+          <span className="page-kicker">REPETIÇÃO ESPAÇADA · FSRS-5</span>
+          <h1 className="page-title">Anki · Revisão Espaçada</h1>
           <p className="page-desc">
-            Faça 10 min por dia: leia a frase, aperte <b>Espaço</b> para revelar o significado e avalie de <b>1 a 4</b>. O sistema agenda o dia exato de revisar antes de você esquecer.
+            Meta diária saudável: revisões vencidas + {DAILY_NEW_BASE} cartões novos por dia. Use Espaço para revelar e as teclas 1 a 4 para avaliar.
           </p>
         </div>
       </div>
 
-      {/* BARRA SUPERIOR DE ESTATÍSTICAS FSRS */}
       <div className="topbar-metrics">
         <div className="kpi-card">
-          <div className="kpi-label">Revisões p/ Hoje</div>
-          <div className="kpi-val" style={{ color: dueCount > 0 ? 'var(--accent)' : 'var(--ok)' }}>
-            {dueCount}
+          <div className="kpi-label">Na fila de hoje</div>
+          <div className="kpi-val" style={{ color: queue.length > 0 ? 'var(--accent)' : 'var(--ok)' }}>
+            {queue.length}
           </div>
-          <div className="kpi-sub">Motor FSRS (retenção alvo 90%)</div>
+          <div className="kpi-sub">{dueCount} vencidos · {Math.min(remainingNewToday, totalNewAvailable)} novos</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">Cartões Novos</div>
-          <div className="kpi-val">{newCount}</div>
+          <div className="kpi-label">Feitas hoje</div>
+          <div className="kpi-val">{reviewsToday}</div>
           <div className="kpi-sub">Total no banco: {state.cards.length}</div>
         </div>
         <div className="kpi-card">
@@ -190,43 +212,49 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
           <div className="kpi-sub">Meta B2→C1: 4.000+ expressões</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">Taxa de Retenção</div>
+          <div className="kpi-label">Retenção</div>
           <div className="kpi-val">{recentLogs.length ? `${retentionPct}%` : '—'}</div>
           <div className="kpi-sub">Últimas {recentLogs.length} revisões</div>
         </div>
       </div>
 
-      {/* SELETOR DE BARALHOS + ABAS INTERNAS */}
       <div className="card">
         <div className="row-between" style={{ marginBottom: 14 }}>
           <div className="row-gap">
             <button className={`btn btn-sm ${subView === 'study' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('study')}>
-              <Sparkles size={14} /> Estudar Fila ({queue.length})
+              <Sparkles size={14} /> Estudar ({queue.length})
             </button>
             <button className={`btn btn-sm ${subView === 'browse' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('browse')}>
-              <Layers size={14} /> Explorar Cartões ({deckFiltered.length})
+              <Layers size={14} /> Biblioteca ({deckFiltered.length})
             </button>
             <button className={`btn btn-sm ${subView === 'add' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('add')}>
-              <Plus size={14} /> Novo Cartão
+              <Plus size={14} /> Novo cartão
             </button>
           </div>
           <div className="row-gap">
+            <button
+              className={`btn btn-sm ${clozeMode ? 'btn-primary' : 'btn-soft'}`}
+              onClick={() => setClozeMode((v) => !v)}
+              title="Oculta a expressão dentro da frase de contexto"
+            >
+              {clozeMode ? <><EyeOff size={14} /> Lacuna: ON</> : <><Eye size={14} /> Lacuna: OFF</>}
+            </button>
             <button className={`btn btn-sm ${state.autoSpeak ? 'btn-primary' : 'btn-soft'}`} onClick={onToggleAutoSpeak}>
               <Volume2 size={14} /> Auto-áudio: {state.autoSpeak ? 'ON' : 'OFF'}
             </button>
-            <button className="btn btn-soft btn-sm" onClick={handleExportTSV}>
+            <button className="btn btn-soft btn-sm" onClick={handleExportTSV} title="Exportar .tsv">
               <Download size={14} /> .TSV
             </button>
             <label className="btn btn-soft btn-sm" style={{ cursor: 'pointer' }}>
-              <Upload size={14} /> Importar .TSV
+              <Upload size={14} /> Importar
               <input type="file" accept=".tsv,.txt" hidden onChange={handleImportTSV} />
             </label>
           </div>
         </div>
 
-        <div className="row-gap" style={{ marginBottom: 16 }}>
+        <div className="row-gap" style={{ marginBottom: 18 }}>
           <button className={`chip ${selectedDeck === 'ALL' ? 'active' : ''}`} onClick={() => { setSelectedDeck('ALL'); setFlipped(false); }}>
-            Todos os Baralhos ({state.cards.length})
+            Todos ({state.cards.length})
           </button>
           {ALL_DECKS.map((d) => {
             const cnt = state.cards.filter((c) => c.deck === d).length;
@@ -238,7 +266,6 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
           })}
         </div>
 
-        {/* MODO 1: ESTUDO FSRS */}
         {subView === 'study' && (
           <div>
             {currentCard && previews ? (
@@ -252,39 +279,49 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
                     <button
                       className="btn btn-soft btn-sm"
                       onClick={() => speakEnglish(currentCard.context || currentCard.term)}
-                      title="Ouvir frase em inglês"
+                      title="Ouvir frase"
                     >
-                      <Volume2 size={15} /> Ouvir
+                      <Volume2 size={14} /> Ouvir
                     </button>
                   </div>
                 </div>
 
                 <div style={{ margin: '18px 0' }}>
-                  <div className="anki-term">{currentCard.term}</div>
-                  {currentCard.context && <div className="anki-context">“{currentCard.context}”</div>}
+                  {!clozeMode || flipped ? (
+                    <>
+                      <div className="anki-term">{currentCard.term}</div>
+                      {currentCard.context && <div className="anki-context">“{currentCard.context}”</div>}
+                    </>
+                  ) : (
+                    <>
+                      <div className="anki-context" style={{ fontSize: 22, color: 'var(--ink)', fontWeight: 600 }}>
+                        “{maskTermInContext(currentCard.context || currentCard.term, currentCard.term)}”
+                      </div>
+                      <p style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 8 }}>Complete mentalmente a expressão oculta</p>
+                    </>
+                  )}
                 </div>
 
                 {!flipped ? (
-                  <div style={{ width: '100%', maxWidth: 420 }}>
+                  <div style={{ width: '100%', maxWidth: 380 }}>
                     <button
-                      className="btn btn-primary"
-                      style={{ width: '100%', padding: '13px 20px', fontSize: 15.5 }}
+                      className="btn btn-primary btn-lg"
+                      style={{ width: '100%' }}
                       onClick={() => {
                         setFlipped(true);
                         if (state.autoSpeak) speakEnglish(currentCard.context || currentCard.term);
                       }}
                     >
-                      Mostrar significado (Espaço)
+                      Mostrar resposta (Espaço)
                     </button>
-                    <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 8 }}>
-                      Tente entender o sentido da frase inteira antes de virar. Atalhos: Espaço + teclas 1, 2, 3, 4.
-                    </p>
                   </div>
                 ) : (
                   <div className="anki-answer">
                     <div className="anki-meaning">{currentCard.meaning}</div>
                     {currentCard.notes && (
-                      <p style={{ fontSize: 13.5, color: 'var(--gold)', marginTop: 6 }}>💡 {currentCard.notes}</p>
+                      <p style={{ fontSize: 13.5, color: 'var(--gold)', marginTop: 8, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Info size={14} /> {currentCard.notes}
+                      </p>
                     )}
                     <div className="anki-ratings">
                       <button className="rate-btn rate-1" onClick={() => handleRate(1)}>
@@ -305,29 +342,37 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
               </div>
             ) : (
               <div className="card-soft" style={{ textAlign: 'center', padding: 36 }}>
-                <CheckCircle2 size={38} color="var(--ok)" style={{ marginBottom: 8 }} />
-                <h3>Fila zerada neste baralho!</h3>
-                <p style={{ color: 'var(--ink-soft)', marginTop: 6 }}>
-                  Todas as revisões devidas agora foram concluídas. Use o Leitor Interativo para minerar novas expressões reais ou escolha outro baralho acima.
+                <CheckCircle2 size={36} color="var(--ok)" style={{ marginBottom: 8 }} />
+                <h3>Meta diária concluída</h3>
+                <p style={{ color: 'var(--ink-soft)', marginTop: 6, maxWidth: 460, marginInline: 'auto' }}>
+                  Você concluiu as revisões vencidas e sua cota de novos cartões de hoje.
                 </p>
+                {totalNewAvailable > 0 && (
+                  <button
+                    className="btn btn-soft btn-sm"
+                    style={{ marginTop: 14 }}
+                    onClick={() => setExtraNewAllowance((n) => n + 5)}
+                  >
+                    <Plus size={14} /> Estudar mais 5 cartões novos ({totalNewAvailable} disponíveis)
+                  </button>
+                )}
               </div>
             )}
 
-            {/* PREVISÃO DE 7 DIAS */}
             <div className="card-soft" style={{ marginTop: 18 }}>
               <div className="row-between" style={{ marginBottom: 10 }}>
-                <strong style={{ fontSize: 14 }}>Previsão de Revisões (Próximos 7 dias)</strong>
-                <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Algoritmo FSRS-5</span>
+                <strong style={{ fontSize: 13.5 }}>Previsão de revisões (próximos 7 dias)</strong>
+                <span style={{ fontSize: 12, color: 'var(--ink-muted)', fontFamily: 'var(--font-mono)' }}>FSRS-5</span>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 8, alignItems: 'end', height: 96 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 8, alignItems: 'end', height: 92 }}>
                 {forecast.map((f, idx) => (
                   <div key={idx} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
                     <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink-soft)' }}>{f.count}</span>
                     <div
                       style={{
                         width: '100%',
-                        maxWidth: 34,
-                        height: `${Math.max(6, Math.round((f.count / maxForecast) * 58))}px`,
+                        maxWidth: 32,
+                        height: `${Math.max(6, Math.round((f.count / maxForecast) * 56))}px`,
                         borderRadius: 6,
                         background: idx === 0 ? 'var(--accent)' : 'var(--brand)'
                       }}
@@ -340,7 +385,6 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
           </div>
         )}
 
-        {/* MODO 2: EXPLORAR / BUSCAR CARTÕES */}
         {subView === 'browse' && (
           <div>
             <input
@@ -356,7 +400,7 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
                 <div key={c.id} className="card-soft">
                   <div className="row-between">
                     <div className="row-gap">
-                      <strong style={{ fontSize: 16, color: 'var(--brand-ink)' }}>{c.term}</strong>
+                      <strong style={{ fontSize: 15.5, color: 'var(--brand-ink)' }}>{c.term}</strong>
                       <span className="badge b-neutral">{c.deck}</span>
                       {isCardMastered(c) && <span className="badge b-ok">Dominado ({c.scheduledDays}d)</span>}
                     </div>
@@ -364,7 +408,7 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
                       <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(c.context || c.term)}>
                         <Volume2 size={14} />
                       </button>
-                      <button className="btn btn-ghost btn-sm" onClick={() => onDeleteCard(c.id)} title="Excluir cartão">
+                      <button className="btn btn-ghost btn-sm" onClick={() => onDeleteCard(c.id)} title="Excluir">
                         <Trash2 size={14} />
                       </button>
                     </div>
@@ -378,15 +422,14 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
           </div>
         )}
 
-        {/* MODO 3: ADICIONAR NOVO CARTÃO */}
         {subView === 'add' && (
           <form onSubmit={handleAddSubmit} style={{ maxWidth: 620 }}>
             <div className="field">
-              <label>Expressão / Palavra em inglês *</label>
+              <label>Expressão ou palavra em inglês *</label>
               <input className="input" required value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Ex: pull off / stagger / however" />
             </div>
             <div className="field">
-              <label>Frase real onde você viu (contexto de jogo, filme ou texto)</label>
+              <label>Frase de contexto (jogo, filme ou texto)</label>
               <input className="input" value={context} onChange={(e) => setContext(e.target.value)} placeholder="Ex: I can't believe we pulled that off!" />
             </div>
             <div className="field">
@@ -405,19 +448,19 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
               <div className="field">
                 <label>Origem</label>
                 <select className="select" value={source} onChange={(e) => setSource(e.target.value as SRSCard['source'])}>
-                  <option value="Jogo">🎮 Jogo</option>
-                  <option value="Legenda">🎬 Filme / Legenda</option>
-                  <option value="Texto">📖 Texto / Artigo</option>
-                  <option value="Mineração">⚡ Mineração</option>
+                  <option value="Jogo">Jogo</option>
+                  <option value="Legenda">Filme / Legenda</option>
+                  <option value="Texto">Texto / Artigo</option>
+                  <option value="Mineração">Mineração</option>
                 </select>
               </div>
             </div>
             <div className="field">
-              <label>Dica / Armadilha (opcional)</label>
-              <input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Ex: Cuidado para não confundir com..." />
+              <label>Observação (opcional)</label>
+              <input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Ex: Não confundir com..." />
             </div>
             <button className="btn btn-primary" type="submit">
-              <Plus size={15} /> Criar cartão FSRS
+              <Plus size={15} /> Criar cartão
             </button>
           </form>
         )}

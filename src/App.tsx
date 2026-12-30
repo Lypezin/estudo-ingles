@@ -71,7 +71,7 @@ export function App() {
             <span className="brand-mark">L</span>
             <span>
               <span className="brand-name">Lexis</span>
-              <span className="brand-year">INGLÊS 2027 · A1→C1</span>
+              <span className="brand-year" style={{ whiteSpace: 'nowrap' }}>2027 · A1→C1</span>
             </span>
           </button>
 
@@ -203,36 +203,36 @@ export function App() {
               </button>
             </div>
             <p style={{ color: 'var(--ink-soft)', marginBottom: 14 }}>
-              O <b>Lexis 2027</b> foi feito só para você <b>ler textos, jogar jogos e ver filmes com legendas em inglês</b> — sem falar e sem redações. Tudo salva automaticamente na nuvem.
+              O <b>Lexis 2027</b> é focado exclusivamente em <b>ler textos, jogar e assistir a filmes com legendas em inglês</b> — sem fala e sem redação. Todo progresso sincroniza automaticamente na nuvem.
             </p>
             <div style={{ display: 'grid', gap: 10 }}>
               <div className="card-soft">
-                <b>01 · Comece sempre na aba “Início”</b>
+                <b>01 · Comece pela aba Início</b>
                 <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
-                  Ela já abre exatamente no seu dia atual. Basta seguir os 4 blocos numerados de cima para baixo (Passo 1 → 2 → 3 → 4).
+                  Ela abre direto na sessão do dia. Siga os 4 blocos numerados de cima para baixo (01 → 04).
                 </p>
               </div>
               <div className="card-soft">
-                <b>02 · Use o “Anki” por 10 min todo dia</b>
+                <b>02 · Revise no Anki por 10 min por dia</b>
                 <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
-                  Ele agenda automaticamente quando você precisa revisar cada palavra ou expressão de jogo/filme. Use Espaço para virar e 1–4 para avaliar.
+                  O algoritmo FSRS agenda o momento ideal de cada revisão. Use Espaço para virar e 1–4 para avaliar.
                 </p>
               </div>
               <div className="card-soft">
-                <b>03 · Use “Leitor” e “Legendas” para praticar de verdade</b>
+                <b>03 · Pratique no Leitor e em Legendas</b>
                 <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
-                  No <b>Leitor</b>, clique em qualquer palavra para traduzir e mandar pro Anki. Em <b>Legendas</b>, treine velocidade de cinema (95 a 190 WPM) com tradução simultânea opcional.
+                  No <b>Leitor</b>, clique em qualquer palavra para traduzir e enviar para o Anki. Em <b>Legendas</b>, treine velocidade real (95 a 185 WPM) com tradução simultânea opcional.
                 </p>
               </div>
               <div className="card-soft">
-                <b>04 · Dia corrido? Ative o Modo Express (25 min)</b>
+                <b>04 · Dia corrido? Use o Modo Express (25 min)</b>
                 <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
-                  Nunca dobre a carga se faltar um dia. Constância diária (mais seus minutos extras de jogo/filme) é o que te leva ao B2 alto / C1.
+                  Nunca acumule sessões atrasadas. A constância diária somada aos seus minutos de jogos e filmes leva você ao B2 alto / C1.
                 </p>
               </div>
             </div>
             <button className="btn btn-primary" style={{ width: '100%', marginTop: 16 }} onClick={() => setShowHelp(false)}>
-              Entendi, vamos estudar!
+              Entendi, começar
             </button>
           </div>
         </div>

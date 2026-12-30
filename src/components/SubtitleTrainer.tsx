@@ -12,7 +12,9 @@ import {
   SkipBack,
   SkipForward,
   Plus,
-  FileText
+  FileText,
+  Film,
+  Info
 } from 'lucide-react';
 import type { DeckName, SRSCard } from '../types';
 import { SUBTITLE_SCENES, type SubtitleLine, type SubtitleScene } from '../data/readerLibrary';
@@ -189,7 +191,7 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
     setFinished(false);
     setPlaying(false);
     e.target.value = '';
-    onNotify(`${rawLines.length} falas carregadas! Ative Tradução PT para traduzir automaticamente.`);
+    onNotify(`${rawLines.length} falas carregadas. Ative a tradução PT para traduzir sob demanda.`);
   };
 
   const saveCurrentLineToAnki = () => {
@@ -198,7 +200,7 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
       deck: 'Filmes & Legendas EN',
       term: currentLine.note ? currentLine.note.split('=')[0].trim() : currentLine.en.slice(0, 48),
       context: currentLine.en,
-      meaning: resolvedPt || 'Revise o significado desta fala',
+      meaning: currentLine.pt || autoPtCache[currentLine.en] || 'Revise o significado desta fala',
       source: 'Legenda'
     });
   };
@@ -223,7 +225,7 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
           <span className="page-kicker">CINEMA BILÍNGUE · {SUBTITLE_SCENES.length} CENAS (A1→C1)</span>
           <h1 className="page-title">Treinador de Legendas</h1>
           <p className="page-desc">
-            Escolha uma cena à direita, ligue ou oculte a <b>tradução simultânea em português</b> (tecla <code>T</code>) e treine seus olhos no ritmo real de filmes e jogos.
+            Escolha uma cena à direita, ligue ou oculte a <b>tradução simultânea em português</b> (tecla <code>T</code>) e treine leitura no ritmo real de filmes e jogos.
           </p>
         </div>
         <div className="row-gap">
@@ -273,20 +275,12 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
             {/* TELA WIDESCREEN */}
             <div className="cinema-stage">
               <div className="row-between" style={{ fontSize: 12.5, opacity: 0.85, fontFamily: 'var(--font-mono)' }}>
-                <span>
-                  🎬 {scene.level} · {scene.title} ({scene.genre})
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Film size={13} /> {scene.level} · {scene.title} ({scene.genre})
                 </span>
                 <span>
                   Fala {Math.min(lineIdx + 1, scene.lines.length)} / {scene.lines.length} · {wpm} WPM
                 </span>
-              </div>
-
-              <div style={{ textAlign: 'center', margin: '14px 0', opacity: 0.65, fontSize: 13 }}>
-                {playing
-                  ? 'Olhe para o centro da frase — aperte T a qualquer momento para ligar/ocultar a tradução.'
-                  : finished
-                    ? 'Cena finalizada! Responda às 2 perguntas abaixo ou revise o roteiro bilíngue completo.'
-                    : 'Aperte Iniciar (ou Espaço) para rodar a cena no ritmo escolhido.'}
               </div>
 
               <div className="cinema-sub-stack">
@@ -295,7 +289,9 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
                     <div className="cinema-en">{currentLine.en}</div>
                     {(showTranslation || peekCurrent) && <div className="cinema-pt">{resolvedPt}</div>}
                     {currentLine.note && (showTranslation || peekCurrent) && (
-                      <span className="cinema-note">💡 {currentLine.note}</span>
+                      <span className="cinema-note" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <Info size={12} /> {currentLine.note}
+                      </span>
                     )}
                     {!showTranslation && !peekCurrent && (
                       <button
@@ -391,10 +387,10 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
           {finished && scene.questions.length > 0 && (
             <div className="card">
               <div className="row-between">
-                <h3>Checagem de Compreensão (sem voltar o texto!)</h3>
+                <h3>Checagem de Compreensão</h3>
                 {score && (
                   <span className={`badge ${score.pct >= 80 ? 'b-ok' : 'b-gram'}`}>
-                    {score.correct}/{score.total} ({score.pct}%) {score.pct >= 80 ? '— Recorde WPM validado!' : ''}
+                    {score.correct}/{score.total} ({score.pct}%) {score.pct >= 80 ? '· WPM validado' : ''}
                   </span>
                 )}
               </div>
@@ -425,7 +421,7 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
                     })}
                     {answered && (
                       <div style={{ marginTop: 8, fontSize: 13.5, color: 'var(--ink-soft)' }}>
-                        <b>{picked === q.a ? '✓ Correto:' : '✗ Explicação:'}</b> {q.e}
+                        <b>{picked === q.a ? 'Correto:' : 'Explicação:'}</b> {q.e}
                       </div>
                     )}
                   </div>
@@ -469,7 +465,11 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
                         {ln.pt || autoPtCache[ln.en]}
                       </div>
                     )}
-                    {ln.note && <div style={{ fontSize: 12, color: 'var(--gold)', marginTop: 4 }}>💡 {ln.note}</div>}
+                    {ln.note && (
+                      <div style={{ fontSize: 12, color: 'var(--gold)', marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Info size={12} /> {ln.note}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

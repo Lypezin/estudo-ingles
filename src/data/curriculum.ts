@@ -33,22 +33,22 @@ export const LINKS = {
 
 export const WEEKS: Record<number, WeekCurriculum> = {
   0: {
-    w: 0, tier: 'A2', title: 'Setup Acelerado 2027 (Meta B2→C1)', focus: 'diagnóstico · Anki FSRS · radar dos 5 detalhes',
-    guide: 'Bem-vindo à trilha acelerada rumo ao B2 alto / C1! Compactamos toda a gramática essencial de leitura no 1º semestre (Meses 1–6) para liberar o 2º semestre inteiro para vocabulário massivo, velocidade de legendas (160–185 WPM) e imersão real.',
-    trap: 'O segredo do C1 de leitura é somar 45–60 min de estudo guiado + 30–60 min de lazer real em inglês (jogos, filmes ou leitura) contabilizados todo dia aqui no Cockpit!',
+    w: 0, tier: 'A1', title: 'Setup e Calibragem Inicial', focus: 'diagnóstico · Anki FSRS · radar dos 5 detalhes',
+    guide: 'A trilha divide 2027 em duas metades: nos meses 1 a 6 você fecha toda a gramática essencial de leitura (A1 ao B1+); nos meses 7 a 12 você acelera em vocabulário, jogos, filmes e textos autênticos rumo ao B2 alto e C1.',
+    trap: 'Para chegar ao B2 alto ou C1, combine o estudo diário com 30 a 60 minutos de lazer real em inglês (jogos, séries ou leitura), registrando esse tempo no Passo 04.',
     ex: {
-      t: ['I replaced my PC because it was slow, to run modern games smoothly.', 'Troquei meu PC porque estava lento (motivo), para rodar jogos modernos liso (finalidade).'],
-      g: ['Collect 5 herbs before sunset to unlock the healing potion.', 'Colete 5 ervas (ação+qtd) antes do pôr do sol (prazo) para desbloquear a poção.'],
+      t: ['I replaced my PC because it was slow, to run modern games smoothly.', 'Troquei meu PC porque estava lento (motivo), para rodar jogos modernos com fluidez (finalidade).'],
+      g: ['Collect 5 herbs before sunset to unlock the healing potion.', 'Colete 5 ervas (ação e quantidade) antes do pôr do sol (prazo) para desbloquear a poção.'],
       m: ['I usually watch series with English subtitles, though I still miss fast jokes.', 'Geralmente assisto séries com legendas em inglês, embora ainda perca piadas rápidas.']
     },
-    mission: 'Faça sua primeira rodada de 10 cartões no Anki Próprio (aba Anki), teste o Leitor Interativo clicando em 3 palavras e meça seu WPM inicial no Treinador de Legendas!',
+    mission: 'Faça sua primeira rodada no Anki, teste o Leitor clicando em 3 palavras e experimente a cena A1 (95 WPM) na guia Legendas.',
     q: [
-      { p: 'Na frase "I bought a monitor because mine flickered, to read comfortably", qual foi a FINALIDADE?', o: ['Porque o antigo piscava', 'Ler com conforto', 'Gastar menos energia'], a: 1, e: '"Because" = motivo; "to + verbo" (to read) = finalidade.' },
-      { p: 'Na frase "Most players quit before the final boss", o que é correto afirmar?', o: ['Todos desistiram', 'A maioria desistiu, mas alguns podem ter seguido', 'Ninguém chegou ao chefe'], a: 1, e: '"Most" = maioria (nunca 100%).' }
+      { p: 'Na frase "I bought a monitor because mine flickered, to read comfortably", qual foi a finalidade?', o: ['Porque o antigo piscava', 'Ler com conforto', 'Gastar menos energia'], a: 1, e: '"Because" indica motivo; "to + verbo" (to read) indica finalidade.' },
+      { p: 'Na frase "Most players quit before the final boss", o que é correto afirmar?', o: ['Todos desistiram', 'A maioria desistiu, mas alguns podem ter seguido', 'Ninguém chegou ao chefe'], a: 1, e: '"Most" significa maioria, nunca totalidade.' }
     ]
   },
   1: {
-    w: 1, tier: 'A2', title: 'Pronomes, To Be & Presente Simples', focus: "I'm · it's · they're · he/she/it + -s · descrições de itens",
+    w: 1, tier: 'A1', title: 'Pronomes, To Be e Presente Simples', focus: "I'm · it's · they're · he/she/it + -s · descrições de itens",
     guide: 'Em inglês o sujeito é obrigatório ("It\'s raining") e o Presente Simples descreve rotinas, verdades e efeitos fixos de habilidades em jogos ("This ring restores mana"). Com he/she/it, o verbo leva -s.',
     trap: 'Não confunda "it\'s" (= it is) com "its" (dele/dela), nem "they\'re" (= they are) com "their" (deles). E não confunda -s de verbo (he plays) com plural!',
     ex: {
@@ -56,14 +56,14 @@ export const WEEKS: Record<number, WeekCurriculum> = {
       g: ['This amulet grants fire resistance and reduces poison duration by 50%.', 'Este amuleto concede resistência a fogo e reduz a duração de veneno em 50%.'],
       m: ["They're already inside — it's too late to turn back now.", 'Eles já estão lá dentro — é tarde demais para voltar agora.']
     },
-    mission: 'Abra a descrição de 5 itens ou habilidades num jogo em inglês e anote os verbos com "-s" no seu Anki Próprio (ex: grants, restores, deals, blocks).',
+    mission: 'Abra a descrição de 5 itens ou habilidades num jogo em inglês e anote os verbos com "-s" no Anki (ex: grants, restores, deals, blocks).',
     q: [
       { p: 'Item: "This cloak hides your footsteps and increases crouch speed." O que a capa faz?', o: ['Faz barulho ao andar', 'Esconde seus passos e aumenta a velocidade agachado', 'Só funcionou no passado'], a: 1, e: 'Verbos no presente simples com -s descrevem efeitos permanentes do equipamento.' },
       { p: 'Legenda: "The gate is rusted, and its lock is broken." O que significa "its"?', o: ['Ele é (it is)', 'Dele / dela (a fechadura DO portão)', 'Eles são'], a: 1, e: '"Its" (sem apóstrofo) indica posse de coisa/animal.' }
     ]
   },
   2: {
-    w: 2, tier: 'A2', title: "Negativas, Perguntas (Do/Does) & Frequência", focus: "don't · doesn't · always · usually · rarely · hardly ever · never",
+    w: 2, tier: 'A1', title: 'Negativas, Perguntas (Do/Does) e Frequência', focus: "don't · doesn't · always · usually · rarely · hardly ever · never",
     guide: '"Do/does" e "don\'t/doesn\'t" apenas sinalizam pergunta ou negação no presente — pule direto para o verbo principal ao ler! E domine a régua de frequência: always (100%) > usually > often > sometimes > rarely / hardly ever (quase nunca) > never (0%).',
     trap: '"Hardly ever" e "seldom" significam "quase nunca" — têm sentido negativo mesmo sem a palavra "not"!',
     ex: {
@@ -78,7 +78,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
     ]
   },
   3: {
-    w: 3, tier: 'A2', title: 'Agora vs. Rotina · Todos os Usos do -ING', focus: 'am/is/are + -ing · right now · currently · planos próximos · substantivo -ing',
+    w: 3, tier: 'A1', title: 'Agora vs. Rotina · Todos os Usos do -ING', focus: 'am/is/are + -ing · right now · currently · planos próximos · substantivo -ing',
     guide: '"Be + verbo-ing" mostra algo acontecendo AGORA ("Boss is charging!"). Mas na leitura, "-ing" aparece em mais 2 papéis essenciais: planos próximos ("We\'re leaving at six") e como nome da ação ("Reading daily builds fluency").',
     trap: 'Quando uma frase começa com verbo-ing ("Saving before bosses prevents frustration"), traduza como infinitivo ("Salvar antes de chefes evita frustração")!',
     ex: {
@@ -134,7 +134,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
     mission: 'Durante 20 min de série com legenda EN, conte quantas vezes aparecem "gonna", "about to" e "how come".',
     q: [
       { p: 'Jogo: "The shield is about to shatter!" Quando o escudo vai quebrar?', o: ['A qualquer segundo / prestes a quebrar', 'Daqui a 2 horas', 'Já quebrou ontem'], a: 0, e: '"Be about to" indica iminência imediata.' },
-      { p: 'Legenda: "How come the shop is closed?" Qual a tradução natural?', o: ['Como chegar à loja?', 'Por que / como assim a loja está fechada?', 'Quanto custa na loja?'], a: 1, e: '"How come...?" = "Por quê / como assim...?".' }
+      { p: 'Legenda: "How come the shop is closed?" Qual a tradução natural?', o: ['Como chegar à loja?', 'Por que / como assim a loja está fechada?', 'Quanto custa na loja?'], a: 1, e: '"How come...?" equivale a "Por que / como assim...?".' }
     ]
   },
   7: {
@@ -142,7 +142,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
     guide: 'Direto do seu diagnóstico! Separe sempre CAUSA (because / because of / since no início da frase) de FINALIDADE/OBJETIVO (to + verbo / in order to) e de CONSEQUÊNCIA (so = então).',
     trap: '"Because" pede frase com verbo ("because it lagged"); "because of" pede substantivo ("because of the lag"). E "since" no começo da frase geralmente significa "JÁ QUE" (motivo), não "desde"!',
     ex: {
-      t: ['The studio delayed launch because of server load, to guarantee a smooth debut.', 'O estúdio adiou o lançamento por causa da carga (motivo), para garantir estreia lisa (finalidade).'],
+      t: ['The studio delayed launch because of server load, to guarantee a smooth debut.', 'O estúdio adiou o lançamento por causa da carga no servidor (motivo), para garantir uma estreia estável (finalidade).'],
       g: ['Since your torch went out, use the flare to illuminate the cavern.', 'Já que sua tocha apagou (motivo), use o sinalizador para iluminar a caverna (objetivo).'],
       m: ["I came back to warn you, so grab your coat — we're leaving because they found us.", 'Voltei para te avisar, então pega o casaco — vamos sair porque nos acharam.']
     },
@@ -206,7 +206,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
       g: ["You don't have enough space, and you're carrying too many heavy potions.", 'Você não tem espaço suficiente e está carregando poções pesadas demais.'],
       m: ["There's little hope left, unless a few volunteers step forward.", 'Resta quase nenhuma esperança, a menos que alguns voluntários se apresentem.']
     },
-    mission: 'Revise os cartões de quantidade no baralho "Diagnóstico & Armadilhas" do Anki Próprio até o contraste "few vs. a few" ficar automático.',
+    mission: 'Revise os cartões de quantidade no baralho "Diagnóstico & Armadilhas" do Anki até o contraste "few vs. a few" ficar automático.',
     q: [
       { p: 'Texto: "Little time remained before the server shut down." Havia bastante tempo?', o: ['Sim, tempo confortável', 'Não — restava pouquíssimo / quase nenhum tempo', 'O servidor já tinha fechado'], a: 1, e: '"Little" (sem "a") indica escassez quase total.' },
       { p: 'Frase: "Most fans enjoyed the ending." Isso significa que TODOS gostaram?', o: ['Sim, 100% gostaram', 'Não — a maioria gostou, mas alguns podem não ter gostado', 'Ninguém gostou'], a: 1, e: '"Most" = maioria, nunca totalidade.' }
@@ -308,7 +308,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
     trap: 'Sempre troque "unless" mentalmente por "se não": "The trap won\'t disarm unless you cut the green wire" = "A armadilha não desarma SE NÃO cortar o fio verde".',
     ex: {
       t: ['The app syncs automatically as long as you are signed in, unless offline mode is enabled.', 'O app sincroniza automaticamente contanto que esteja logado, a menos que o modo offline esteja ligado.'],
-      g: ['Carry an antidote in case spiders ambush you. Even if you block, acid still drains armor.', 'Leve antídoto por precaução caso aranhas te emboquem. Mesmo que bloqueie, ácido ainda corrói armadura.'],
+      g: ['Carry an antidote in case spiders ambush you. Even if you block, acid still drains armor.', 'Leve antídoto por precaução caso aranhas te embosquem. Mesmo que bloqueie, o ácido ainda corrói a armadura.'],
       m: ["I'll help you, provided that nobody gets left behind.", 'Eu te ajudo, contanto que ninguém seja deixado para trás.']
     },
     mission: 'Leia 5 habilidades passivas de um jogo identificando cada condição ("If / Unless / While / Even if").',
@@ -371,7 +371,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
       g: ["I dunno, traveler — this swamp looks kinda cursed. You should've brought torches.", 'Sei lá, viajante — esse pântano parece meio amaldiçoado. Você devia ter trazido tochas.'],
       m: ["If I'd known they were coming, I'd have locked the vault! I ain't risking that again.", 'Se eu tivesse sabido que eles vinham, eu teria trancado o cofre! Não vou arriscar de novo.']
     },
-    mission: 'Leia "Scene: The Midnight Train" no Leitor Interativo e pratique o baralho "Filmes & Legendas EN" no Anki Próprio!',
+    mission: 'Leia "Scene: The Midnight Train" no Leitor Interativo e pratique o baralho "Filmes & Legendas EN" no Anki.',
     q: [
       { p: 'Compare: (1) "She\'d help us" vs. (2) "She\'d helped us". Qual é qual?', o: ['(1) had / (2) would', '(1) would (ela nos ajudaria) / (2) had (ela já tinha nos ajudado)', 'Ambas são futuro'], a: 1, e: 'Verbo base (help) → would; particípio (helped) → had.' },
       { p: 'Legenda: "We should\'ve checked the fuel gauge." Eles checaram o combustível?', o: ['Sim, checaram antes', 'Não — deveriam ter checado (arrependimento no passado)', 'Vão checar amanhã'], a: 1, e: '"Should\'ve" (should have) + particípio = algo que devia ter sido feito e não foi.' }
@@ -423,9 +423,9 @@ export const WEEKS: Record<number, WeekCurriculum> = {
     ]
   },
   26: {
-    w: 26, tier: 'B1', title: 'Marco Semestral · Fim da Gramática Base! (B1 Sólido)', focus: 'revisão geral A2→B1 · salto para o Acelerador B2→C1',
-    guide: 'MARCO GIGANTE! Em 6 meses você cobriu TODA a gramática essencial para ler inglês. A partir de julho, entramos no Semestre 2 — o Acelerador B2→C1: menos aula de regra, muito mais vocabulário de alta frequência, legendas em velocidade real (155–185 WPM) e leitura autêntica!',
-    trap: 'A maior barreira de B1 para B2 não é gramática — é vocabulário! Mantenha seu Anki FSRS em dia todo santo dia (10 min) e use o Leitor Interativo para minerar palavras reais.',
+    w: 26, tier: 'B1', title: 'Marco Semestral · Fim da Gramática Base (B1 Sólido)', focus: 'revisão geral A1→B1 · salto para o Acelerador B2→C1',
+    guide: 'Em 6 meses você cobriu toda a gramática essencial para ler inglês. A partir de julho, começa o Semestre 2 (Acelerador B2→C1): menos foco em regras e muito mais vocabulário de alta frequência, legendas em ritmo real (155–185 WPM) e leitura autêntica.',
+    trap: 'A principal barreira de B1 para B2 não é gramática, mas vocabulário. Mantenha o Anki em dia (10 minutos diários) e use o Leitor para minerar expressões reais.',
     ex: {
       t: ['Having built a solid grammar core, your biggest leap now comes from sheer reading volume.', 'Tendo construído uma base sólida de gramática, seu maior salto agora vem do puro volume de leitura.'],
       g: ['Chapter One complete: all core mechanics unlocked. Welcome to high-rank territory.', 'Capítulo Um concluído: todas as mecânicas centrais desbloqueadas. Bem-vindo ao território avançado.'],
@@ -441,11 +441,11 @@ export const WEEKS: Record<number, WeekCurriculum> = {
 
 Object.assign(WEEKS, {
   27: {
-    w: 27, tier: 'B2', title: 'Documentação, Versões & Limites Exatos', focus: 'at least · up to · at most · or later · no longer · prior to · threshold',
-    guide: 'BEM-VINDO AO ACELERADOR B2→C1! Começamos afinando a leitura de precisão em specs, jogos e contratos: "at least" (≥), "up to / at most" (≤), "or later" (dessa versão em diante), "no longer" (não mais), "prior to" (antes de).',
-    trap: '"Up to 4 players" permite no MÁXIMO 4 (nunca 5!). "Legacy saves are no longer supported" = não funcionam mais.',
+    w: 27, tier: 'B2', title: 'Documentação, Versões e Limites Exatos', focus: 'at least · up to · at most · or later · no longer · prior to · threshold',
+    guide: 'Início do Acelerador B2→C1. Começamos afinando a leitura de precisão em requisitos técnicos, jogos e contratos: "at least" (no mínimo), "up to / at most" (no máximo), "or later" (dessa versão em diante), "no longer" (não mais) e "prior to" (antes de).',
+    trap: '"Up to 4 players" permite no máximo 4 (nunca 5). "Legacy saves are no longer supported" significa que saves antigos não funcionam mais.',
     ex: {
-      t: ['Requires 16 GB RAM or higher; older 32-bit systems are no longer supported prior to v4.', 'Requer 16 GB de RAM ou mais; sistemas 32-bit antigos não têm mais suporte.'],
+      t: ['Requires 16 GB RAM or higher; older 32-bit systems are no longer supported from v4 onward.', 'Requer 16 GB de RAM ou mais; sistemas 32-bit antigos não têm mais suporte a partir da v4.'],
       g: ['Fury stacks up to 8 times; triggers automatically once health drops below the 25% threshold.', 'Fúria acumula até 8 vezes; dispara automaticamente quando a vida cai abaixo do limiar de 25%.'],
       m: ["This pass is no longer valid — you needed to renew it prior to March.", 'Este passe não é mais válido — você precisava renovar antes de março.']
     },
@@ -475,7 +475,7 @@ Object.assign(WEEKS, {
     guide: 'Em artigos longos e RPGs bem escritos, os conectores ficam mais ricos: "despite / in spite of" (apesar de), "whereas" (ao passo que), "nonetheless / nevertheless" (mesmo assim), "albeit" (embora / ainda que curto: "short, albeit brilliant"), "given that" (dado que / considerando que).',
     trap: '"Albeit" parece estranho mas é super fácil: sempre troque por "embora" ("It worked, albeit slowly" = Funcionou, embora devagar).',
     ex: {
-      t: ['The port runs smoothly, albeit with minor frame pacing dips; nonetheless, it is a triumph.', 'O port roda liso, embora com leves quedas de ritmo; mesmo assim, é um triunfo.'],
+      t: ['The port runs smoothly, albeit with minor frame pacing dips; nonetheless, it is a triumph.', 'A versão roda com fluidez, embora com leves quedas de ritmo; mesmo assim, é um triunfo.'],
       g: ['Given that fire mages excel at area damage, whereas rogues melt single targets, balance your party.', 'Dado que magos de fogo brilham em dano em área, ao passo que ladinos derretem alvos únicos, equilibre o grupo.'],
       m: ['Despite every warning, he walked straight into the ambush — nonetheless, he survived.', 'Apesar de todo aviso, ele entrou direto na emboscada — mesmo assim, sobreviveu.']
     },
@@ -494,7 +494,7 @@ Object.assign(WEEKS, {
       g: ['Between poison and frost, the latter slows bosses; choose wisely, otherwise phase two will overwhelm you.', 'Entre veneno e gelo, o segundo (gelo) desacelera chefes; escolha bem, caso contrário a fase dois vai te atropelar.'],
       m: ["Keep your voice down, otherwise security will spot us. Meanwhile, I'll disable the cameras.", 'Abaixe a voz, senão a segurança nos vê. Enquanto isso, vou desativar as câmeras.']
     },
-    mission: 'Complete sua revisão do baralho "Alta Frequência B1→C1" no Anki Próprio e confira sua retenção!',
+    mission: 'Complete sua revisão do baralho "Alta Frequência B1→C1" no Anki e confira sua retenção.',
     q: [
       { p: 'Texto: "The game offers Performance and Quality modes; the latter targets 4K." Qual modo mira 4K?', o: ['Performance', 'Quality (o segundo citado)', 'Nenhum'], a: 1, e: '"The latter" sempre retoma o último dos dois itens.' },
       { p: 'Frase: "He parried the blow, thereby opening the knight\'s guard." O que "thereby" indica?', o: ['Contraste', 'Resultado direto da ação anterior ("com isso / assim")', 'Dúvida'], a: 1, e: '"Thereby + -ing" conecta uma ação à sua consequência imediata.' }
@@ -509,7 +509,7 @@ Object.assign(WEEKS, {
       g: ['Damage scales with Intellect and inflicts Frostbite; heavy armor mitigates 30% of physical blows.', 'Dano escala com Intelecto e inflige Congelamento; armadura pesada mitiga 30% de golpes físicos.'],
       m: ['Our oxygen is nearly depleted — salvage whatever parts you can before we override the hatch!', 'Nosso oxigênio está quase esgotado — recupere as peças que puder antes de anularmos a trava da escotilha!']
     },
-    mission: 'Zere a fila do baralho "Jogos, RPG & Interfaces" no Anki Próprio e jogue 1 sessão inteira de RPG/Indie em inglês!',
+    mission: 'Zere a fila do baralho "Jogos, RPG & Interfaces" no Anki e jogue 1 sessão inteira de RPG/Indie em inglês.',
     q: [
       { p: 'Habilidade: "Heavy shields mitigate incoming blows, though stamina is quickly depleted." O que acontece?', o: ['Escudos aumentam dano recebido', 'Escudos reduzem o impacto dos golpes, mas a estamina esgota rápido', 'Estamina fica infinita'], a: 1, e: '"Mitigate" = reduzir/suavizar; "depleted" = esgotada.' },
       { p: 'Crafting: "Dismantling epic staves yields rare dust." O que "yields" significa aqui?', o: ['Destrói a poeira', 'Rende / produz poeira rara como resultado', 'Cede passagem'], a: 1, e: '"Yield" em jogos e finanças significa "render / gerar como retorno".' }
@@ -562,7 +562,7 @@ Object.assign(WEEKS, {
   },
   35: {
     w: 35, tier: 'B2', title: 'Elipses & Falas Cortadas em Legendas (155 WPM)', focus: 'Got it? · Been there · Might as well · Beats me · Sounds good · Long story short',
-    guide: 'MÊS DO CINEMA & LEGENDAS (B2+)! Na vida real e em filmes, as pessoas CORTAM sujeitos e auxiliares para falar rápido: "[Have you] Got it?", "[I have] Been there, done that", "[We] Might as well try", "[It] Beats me", "[It] Makes sense".',
+    guide: 'Mês focado em cinema e legendas (B2+). Na fala real, sujeitos e auxiliares são cortados para ganhar velocidade: "[Have you] Got it?", "[I have] Been there, done that", "[We] Might as well try", "[It] Beats me", "[It] Makes sense".',
     trap: 'Quando uma legenda começar direto no particípio ou verbo ("Seen him lately?", "Heard anything?", "Care for coffee?"), seu cérebro só precisa restaurar o "Have you / Do you" invisível!',
     ex: {
       t: ['Spoken English drops auxiliaries constantly — recognizing ellipsis makes subtitles effortless.', 'O inglês falado corta auxiliares o tempo todo — reconhecer elipses torna legendas sem esforço.'],
@@ -607,14 +607,14 @@ Object.assign(WEEKS, {
   },
   38: {
     w: 38, tier: 'B2', title: 'Expressões Idiomáticas I · As 25 Campeãs de Séries', focus: 'cut me some slack · wing it · fair enough · no big deal · bear with me · hang in there · out of the blue',
-    guide: 'Se você conhece cada palavra da legenda mas a frase não faz sentido literal, é um IDIOM! Aprender os 50 idiomas mais usados em Hollywood remove 80% das "travadas misteriosas" ao assistir séries.',
-    trap: '"Break a leg" (boa sorte!), "Under the weather" (meio indisposto/doente), "Bite the bullet" (encarar algo difícil logo de uma vez), "Miss the boat" (perder a chance).',
+    guide: 'Quando você conhece cada palavra da legenda mas a frase não faz sentido literal, trata-se de uma expressão idiomática (idiom). Dominar as 50 expressões mais usadas em filmes e séries elimina a maior parte das travadas.',
+    trap: '"Break a leg" (boa sorte), "Under the weather" (indisposto), "Bite the bullet" (encarar algo difícil de uma vez) e "Miss the boat" (perder a oportunidade).',
     ex: {
-      t: ['After months of silence, the studio dropped a trailer completely out of the blue.', 'Após meses de silêncio, o estúdio soltou um trailer completamente do nada.'],
-      g: ['Bear with me while I translate these runes — hang in there, we are close!', 'Aguenta aí enquanto traduzo estas runas — aguenta firme, estamos perto!'],
-      m: ["We're gonna have to bite the bullet and tell the boss we missed the deadline.", 'Vamos ter que encarar a bronca logo de uma vez e dizer ao chefe que perdemos o prazo.']
+      t: ['After months of silence, the studio dropped a trailer completely out of the blue.', 'Após meses de silêncio, o estúdio lançou um trailer completamente do nada.'],
+      g: ['Bear with me while I translate these runes — hang in there, we are close!', 'Tenha paciência enquanto traduzo estas runas — aguente firme, estamos perto!'],
+      m: ["We're gonna have to bite the bullet and tell the boss we missed the deadline.", 'Vamos ter que encarar a situação de uma vez e dizer ao chefe que perdemos o prazo.']
     },
-    mission: 'Zere todas as revisões do baralho "Filmes & Legendas EN" no Anki Próprio e importe uma legenda `.srt` real no Leitor!',
+    mission: 'Zere todas as revisões do baralho "Filmes & Legendas EN" no Anki e importe um arquivo .srt no Leitor.',
     q: [
       { p: 'Legenda: "I\'m feeling a bit under the weather today." Como a pessoa está?', o: ['Tomando chuva na rua', 'Meio indisposta / começando a ficar doente', 'Super empolgada'], a: 1, e: '"Under the weather" = indisposto / meio mal de saúde.' },
       { p: 'Diálogo: "Let\'s just bite the bullet and refactor the whole file." O que estão decidindo?', o: ['Desistir do projeto', 'Encarar a tarefa chata/difícil logo de uma vez', 'Morder uma bala'], a: 1, e: '"Bite the bullet" = engolir o desconforto e fazer logo o que precisa ser feito.' }
@@ -642,7 +642,7 @@ Object.assign(WEEKS, {
     ex: {
       t: ['Not only did the remake preserve the atmosphere, but it also refined every mechanic.', 'Não só o remake preservou a atmosfera, como também refinou cada mecânica.'],
       g: ['Little did the explorer know that the ruins had been sealed for a reason. Should you fall, return to the bell.', 'Mal sabia o explorador que as ruínas tinham sido seladas por um motivo. Caso você caia, volte ao sino.'],
-      m: ['Had I known you were undercover, I never would have blown the whistle!', 'Se eu tivesse sabido que você estava infiltrado, eu nunca teria dado o alarme!']
+      m: ['Had I known you were undercover, I never would have blown the whistle!', 'Se eu tivesse sabido que você estava infiltrado, eu nunca teria feito a denúncia!']
     },
     mission: 'Treine a cena C1 "Startup Pitch Gone Wrong" (185 WPM) no Treinador de Legendas — ela usa "Little did I know"!',
     q: [
@@ -674,7 +674,7 @@ Object.assign(WEEKS, {
       g: ['Press Start to resume your journey. The novel mechanic lets you rewind time.', 'Pressione Start para retomar sua jornada. A mecânica inovadora permite voltar no tempo.'],
       m: ["She was surprisingly sympathetic when I admitted I couldn't stand the noise anymore.", 'Ela foi surpreendentemente empática quando admiti que não aguentava mais o barulho.']
     },
-    mission: 'Revise cada um desses falsos amigos e crie cartões no Anki Próprio para os 3 que ainda te pegam de surpresa.',
+    mission: 'Revise cada um desses falsos amigos e crie cartões no Anki para os 3 que ainda pegam você de surpresa.',
     q: [
       { p: 'Review: "A comprehensive guide with sensible recommendations." Como é o guia?', o: ['Um guia simpático e sensível', 'Um guia abrangente/completo com recomendações sensatas', 'Um guia curto e difícil'], a: 1, e: '"Comprehensive" = completo/abrangente; "sensible" = sensato.' },
       { p: 'Legenda: "I can\'t put up with this lag anymore!" O que "put up with" significa?', o: ['Apoiar o lag', 'Aguentar / tolerar esse lag', 'Instalar o lag'], a: 1, e: '"Put up with" = suportar/tolerar algo irritante.' }
@@ -689,7 +689,7 @@ Object.assign(WEEKS, {
       g: ['Rather than spelling everything out, environmental storytelling conveys tragedy through subtle ruins.', 'Em vez de explicar tudo mastigado, a narrativa ambiental transmite tragédia por meio de ruínas sutis.'],
       m: ["You're glossing over the part where we almost got arrested!", 'Você está passando por cima da parte em que a gente quase foi preso!']
     },
-    mission: 'Abra "Why Great Subtitles Feel Invisible" (C1) no Leitor Interativo, leia inteiro e envie só as palavras inéditas pro Anki.',
+    mission: 'Abra "Why Great Subtitles Feel Invisible" (C1) no Leitor Interativo, leia inteiro e envie apenas as palavras inéditas para o Anki.',
     q: [
       { p: 'Crítica: "Excessive exposition undermines the film\'s tension." O que a exposição excessiva faz com a tensão?', o: ['Fortalece a tensão', 'Enfraquece / sabota a tensão', 'Cria tensão'], a: 1, e: '"Undermine" = minar, enfraquecer aos poucos.' },
       { p: 'Artigo: "The report glossed over the battery issues." Como o relatório tratou o problema da bateria?', o: ['Investigou em detalhes profundos', 'Passou por cima rapidamente, sem aprofundar', 'Resolveu o problema'], a: 1, e: '"Gloss over" = passar por cima, minimizar ou ignorar um problema.' }
@@ -712,7 +712,7 @@ Object.assign(WEEKS, {
   },
   45: {
     w: 45, tier: 'C1', title: 'Subtexto Profundo & Diálogos em Cinema C1', focus: 'closed captions [CC] · reticências · falas interrompidas · ironia fina',
-    guide: 'Em dramas e thrillers C1 (*Severance*, *Succession*, *True Detective*, *Oppenheimer*), metade da cena mora no que NÃO é dito: pausas, mudanças abruptas de assunto, perguntas respondidas com outra pergunta.',
+    guide: 'Em dramas e suspenses de nível C1 (Severance, Succession, True Detective, Oppenheimer), metade da cena está no que não é dito: pausas, desvios de assunto e perguntas respondidas com outra pergunta.',
     trap: 'Use legendas [CC] de vez em quando: as indicações entre colchetes ([scoffs], [exhales sharply], [voice trembling], [deadpan]) revelam o tom exato do ator!',
     ex: {
       t: ['In prestige television, characters often deflect uncomfortable questions rather than answering directly.', 'Na TV de prestígio, personagens costumam desviar de perguntas incômodas em vez de responder direto.'],
@@ -757,7 +757,7 @@ Object.assign(WEEKS, {
   },
   48: {
     w: 48, tier: 'C1', title: 'Sotaques & Variedades Escritas · Inglês Britânico vs. Americano', focus: 'mate · reckon · bloke · knackered · bloody · queue · flat · colour / realise',
-    guide: 'Séries britânicas (*Sherlock*, *Black Mirror*, *Peaky Blinders*, *Doctor Who*) e RPGs de fantasia (*Witcher*, *Baldur\'s Gate*, *Elden Ring*) usam vocabulário britânico! Ex: "reckon" (achar/acreditar), "knackered" (exausto), "queue" (fila), "flat" (apartamento), "rubbish" (lixo/bobagem), "cheers" (obrigado/saúde).',
+    guide: 'Séries britânicas (Sherlock, Black Mirror, Peaky Blinders) e RPGs de fantasia (The Witcher, Baldur\'s Gate, Elden Ring) usam vocabulário britânico com frequência: "reckon" (achar/acreditar), "knackered" (exausto), "queue" (fila), "flat" (apartamento), "rubbish" (bobagem) e "cheers" (obrigado).',
     trap: '"Quid" = libra esterlina (£), "dodgy" = suspeito/duvidoso (igual ao americano "sketchy"), "gutted" = arrasado/muito decepcionado!',
     ex: {
       t: ['British publications spell "colour" and "realise" differently and favour words like "whilst" and "amongst."', 'Publicações britânicas grafam "colour" e "realise" diferente e usam termos como "whilst" e "amongst".'],
@@ -772,7 +772,7 @@ Object.assign(WEEKS, {
   },
   49: {
     w: 49, tier: 'C1', title: 'Desafio RPG Pesado sem Tradutor (Nível C1)', focus: 'imersão integral · lore denso · escolhas narrativas complexas',
-    guide: 'Mês final de autonomia! Nesta semana, teste sua conquista no nível mais exigente de games: RPGs cheios de texto, política, filosofia e ironia (*Disco Elysium*, *Baldur\'s Gate 3*, *Cyberpunk*, *Witcher 3*, *Pentiment*, *Fallout*) 100% em inglês sem tradutor automático!',
+    guide: 'Mês final de autonomia. Teste sua evolução nos jogos mais densos em texto, política e ironia (Disco Elysium, Baldur\'s Gate 3, Cyberpunk, The Witcher 3, Pentiment) totalmente em inglês, sem tradutor automático.',
     trap: 'Lembre: palavras arcaicas/fantásticas inventadas ("eldritch", "aether", "thane") não precisam ir para o Anki — só salve vocabulário que você quer reconhecer na vida real!',
     ex: {
       t: ['Narrative-driven RPGs offer tens of thousands of words of rich dialogue — a goldmine for C1 readers.', 'RPGs narrativos oferecem dezenas de milhares de palavras de diálogo rico — mina de ouro para leitores C1.'],
@@ -787,7 +787,7 @@ Object.assign(WEEKS, {
   },
   50: {
     w: 50, tier: 'C1', title: 'Desafio Cinema Integral · Filme Inteiro com Legenda EN', focus: 'filme completo (90–120 min) · zero legenda em português · compreensão global',
-    guide: 'O teste que você sonhou no dia 1: escolha um filme que você AINDA NÃO VIU (ação, sci-fi, suspense ou drama) e assista do começo ao fim com **áudio em inglês + legenda APENAS em inglês**, sem pausar para traduzir!',
+    guide: 'Escolha um filme inédito de ação, ficção científica, suspense ou drama e assista do começo ao fim com áudio em inglês e legendas apenas em inglês, sem pausar para traduzir.',
     trap: 'Depois que os créditos subirem, pergunte a si mesmo: "Eu entendi a trama, as motivações, as viradas e as piadas principais?" Se sim (mesmo perdendo 5% de falas soltas), você ATINGIU fluência funcional em filmes!',
     ex: {
       t: ['Watching an unfamiliar two-hour film purely with English captions proves real-world comprehension.', 'Assistir a um filme inédito de duas horas só com legendas em inglês comprova compreensão no mundo real.'],
@@ -817,14 +817,14 @@ Object.assign(WEEKS, {
   },
   52: {
     w: 52, tier: 'C1', title: 'Check-up Final 2027 & Horizonte Livre 2028', focus: 'balanço anual · celebração · manutenção vitalícia por lazer',
-    guide: 'PARABÉNS, LUIZ!! Você completou a jornada de 2027! Faça o Check-up Final em 31/12, olhe seu Mapa de Calor anual, suas horas de imersão, seu recorde de WPM e quantas palavras domina no Anki FSRS. Daqui para frente, o inglês não é mais "matéria" — é o idioma em que você lê, joga e assiste o que ama!',
-    trap: 'Para manter (e continuar subindo até C1+/C2) em 2028 sem esforço: mantenha seus jogos em inglês, séries com legenda EN e 5–10 min de revisão no seu Anki Próprio quando quiser salvar algo novo!',
+    guide: 'Conclusão da jornada de 2027. Faça o Check-up Final em 31/12, revise seu mapa de constância, suas horas totais, seu recorde de WPM e quantas palavras domina no Anki. A partir daqui, o inglês se mantém naturalmente pelo seu lazer diário.',
+    trap: 'Para manter o nível (e continuar evoluindo) em 2028 sem esforço, mantenha jogos em inglês, filmes com legenda em inglês e revisões curtas no Anki sempre que encontrar expressões novas.',
     ex: {
-      t: ['Most tasks are behind you; however, fluency thrives whenever you keep reading for pure curiosity.', 'A maior parte das tarefas ficou para trás; porém, a fluência floresce sempre que você continua lendo por pura curiosidade.'],
-      g: ['New Game+ Unlocked: English is no longer a barrier — it is your native playground for every world ahead.', 'New Game+ Desbloqueado: inglês não é mais barreira — é seu campo livre para todo mundo pela frente.'],
+      t: ['Most tasks are behind you; however, fluency thrives whenever you keep reading for pure curiosity.', 'A maior parte das tarefas ficou para trás; porém, a fluência cresce sempre que você continua lendo por curiosidade.'],
+      g: ['New Game+ Unlocked: English is no longer a barrier — it is your native playground for every world ahead.', 'New Game+ desbloqueado: o inglês não é mais barreira — é seu território livre para todos os mundos à frente.'],
       m: ["Look how far you've come in one year — honestly, that's nothing short of remarkable.", 'Olha o quão longe você chegou em um ano — sinceramente, isso é nada menos que extraordinário.']
     },
-    mission: 'Faça o Check-up Final em 31/12 na aba Evolução e exporte um backup JSON de recordação do seu 2027 concluído!',
+    mission: 'Faça o Check-up Final em 31/12 na aba Evolução e compare seus números de janeiro com os de dezembro.',
     q: [
       { p: 'Fechando o ciclo de 01/01: "Most milestones are complete; however, one final check-up remains." Acabou tudo?', o: ['Sim, não falta nada', 'Não — a maioria terminou, porém ainda resta um último check-up', 'Nada começou'], a: 1, e: '"Most" + "however" + "remains": você domina cada nuance!' },
       { p: 'Expressão C1 final: "Your progress this year is nothing short of remarkable." O que significa "nothing short of"?', o: ['Nada próximo de', 'Nada menos que / verdadeiramente extraordinário', 'Muito curto'], a: 1, e: '"Nothing short of + adjetivo" = nada menos do que (super elogio enfático!).' }
@@ -862,26 +862,25 @@ export function buildSessions2027(): StudySession[] {
     const isExam = EXAM_DATES.has(id);
     let kind: StudySession['kind'] = 'text';
     let label = 'Leitura Guiada';
-    let icon = '📖';
 
     if (id === '2027-01-01') {
-      kind = 'text'; label = 'Ponto de Partida & Setup'; icon = '🚀';
+      kind = 'text'; label = 'Ponto de Partida';
     } else if (id === '2027-01-02') {
-      kind = 'game'; label = 'Radar de Jogos & WPM Inicial'; icon = '🎮';
+      kind = 'game'; label = 'Radar de Jogos e WPM';
     } else if (isExam) {
-      kind = 'exam'; label = `Check-up · ${mo.name}`; icon = '📝';
+      kind = 'exam'; label = `Check-up · ${mo.name}`;
     } else if (dow === 1) {
-      kind = 'text'; label = 'Leitura Guiada (Textos)'; icon = '📖';
+      kind = 'text'; label = 'Leitura Guiada';
     } else if (dow === 2) {
-      kind = 'gram'; label = 'Raio-X, Quiz & Leitor'; icon = '🔍';
+      kind = 'gram'; label = 'Raio-X no Leitor';
     } else if (dow === 3) {
-      kind = 'game'; label = 'Imersão em Jogos / RPG'; icon = '🎮';
+      kind = 'game'; label = 'Imersão em Jogos';
     } else if (dow === 4) {
-      kind = 'movie'; label = 'Filmes & Legendas EN'; icon = '🎬';
+      kind = 'movie'; label = 'Filmes e Legendas';
     } else if (dow === 5) {
-      kind = 'free'; label = 'Leitura Extensiva (Prazer)'; icon = '📚';
+      kind = 'free'; label = 'Leitura Extensiva';
     } else {
-      kind = 'free'; label = 'Laboratório & Revisão'; icon = '🧪';
+      kind = 'free'; label = 'Revisão e Prática Livre';
     }
 
     list.push({
@@ -891,7 +890,7 @@ export function buildSessions2027(): StudySession[] {
       phase: mo.phase,
       level: mo.level,
       monthName: mo.name,
-      isExam, kind, label, icon
+      isExam, kind, label
     });
   }
   return list;
@@ -926,120 +925,94 @@ export function getStepsForSession(s: StudySession, pace: '60' | '25'): SessionS
   if (s.id === '2027-01-01') {
     return express
       ? [
-          { min: 10, title: 'Leitura inicial sem dicionário (A2)', desc: 'Leia "A message to a new friend" e anote o % inicial de acertos.', link: 'https://learnenglish.britishcouncil.org/skills/reading/a2-reading/message-new-friend', linkText: 'Abrir texto inicial' },
-          { min: 10, title: 'Primeira rodada no Anki Próprio (FSRS)', desc: 'Revise 10 cartões do baralho "Diagnóstico & Armadilhas" direto aqui no app.', actionTab: 'anki', actionText: 'Abrir Anki Próprio' },
-          { min: 5, title: 'Testar o Leitor & Minerador', desc: 'Abra a aba Leitor, clique em 2 palavras e envie 1 cartão novo para o seu Anki.', actionTab: 'reader', actionText: 'Abrir Leitor' }
+          { min: 10, title: 'Primeira leitura no Leitor (A1)', desc: 'Leia o texto A1 "My Evening Routine and PC Games", clique em 2 palavras novas e salve no Anki.', actionTab: 'reader', actionText: 'Abrir Leitor' },
+          { min: 10, title: 'Estreia no Anki (10 cartões)', desc: 'Faça sua primeira meta diária no baralho Diagnóstico & Armadilhas.', actionTab: 'anki', actionText: 'Abrir Anki' },
+          { min: 5, title: 'Testar cena A1 em Legendas (95 WPM)', desc: 'Assista à cena "First Day at the Shop" com tradução simultânea.', actionTab: 'subtitles', actionText: 'Abrir Legendas' }
         ]
       : [
-          { min: 15, title: 'Leitura de calibragem (sem tradutor)', desc: 'Leia "A message to a new friend" (A2), responda às perguntas e guarde o % inicial.', link: 'https://learnenglish.britishcouncil.org/skills/reading/a2-reading/message-new-friend', linkText: 'Abrir texto A2' },
-          { min: 15, title: 'Estreia no Anki Próprio (FSRS)', desc: 'Faça 15 cartões do baralho Diagnóstico & Armadilhas usando as teclas Espaço e 1-4.', actionTab: 'anki', actionText: 'Abrir Anki Próprio' },
-          { min: 20, title: 'Configurar Language Reactor + 1ª cena EN', desc: 'Instale o Language Reactor (Chrome/Edge) e assista 15 min de uma série leve com legenda EN.', link: LINKS.lr, linkText: 'Language Reactor' },
-          { min: 10, title: 'Quiz inicial + Medir WPM de Legendas', desc: 'Responda às 2 perguntas ao lado e teste a cena A2 (115 WPM) no Treinador de Legendas.', actionTab: 'subtitles', actionText: 'Treinador de Legendas' }
+          { min: 15, title: 'Leitura de calibragem (A1 ou A2)', desc: 'Comece pelo texto A1 no Leitor ou teste "A message to a new friend" (A2) sem tradutor para medir seu ponto de partida.', actionTab: 'reader', actionText: 'Abrir Leitor A1', link: 'https://learnenglish.britishcouncil.org/skills/reading/a2-reading/message-new-friend', linkText: 'Testar texto A2' },
+          { min: 15, title: 'Estreia no Anki (meta de 10 novos)', desc: 'Estude os primeiros cartões de Diagnóstico & Armadilhas usando Espaço e as teclas 1 a 4.', actionTab: 'anki', actionText: 'Abrir Anki' },
+          { min: 20, title: 'Primeira sessão com legendas em inglês', desc: 'Rode 2 cenas A1 na guia Legendas (95–100 WPM) ou assista 15 min de série leve usando Language Reactor.', actionTab: 'subtitles', actionText: 'Abrir Legendas', link: LINKS.lr, linkText: 'Language Reactor' },
+          { min: 10, title: 'Escolher seu primeiro jogo em inglês', desc: 'Escolha um jogo com diálogo pausável (RPG ou indie) para começar amanhã.' }
         ];
   }
 
   if (s.id === '2027-01-02') {
     return express
       ? [
-          { min: 8, title: 'Anki Próprio (Revisão FSRS)', desc: 'Zere os cartões vencidos de hoje na aba Anki.', actionTab: 'anki', actionText: 'Ir para Anki' },
-          { min: 12, title: 'Radar dos 5 Detalhes em Jogo', desc: 'Abra um jogo em inglês e liste: Ação, Alvo, Quantidade, Condição e Exceção.' },
-          { min: 5, title: 'Minerar 2 termos no Anki', desc: 'Salve 2 expressões reais do jogo no seu baralho.' }
+          { min: 10, title: 'Revisão diária no Anki', desc: 'Conclua as revisões do dia na aba Anki.', actionTab: 'anki', actionText: 'Abrir Anki' },
+          { min: 15, title: 'Radar dos 5 Detalhes em jogo', desc: 'Em uma missão ou guia em inglês, identifique: Ação, Alvo, Quantidade, Condição e Exceção.' }
         ]
       : [
-          { min: 12, title: 'Anki Próprio (Revisão + Novos)', desc: 'Zere as revisões FSRS e estude 5 cartões do baralho "Jogos, RPG & Interfaces".', actionTab: 'anki', actionText: 'Abrir Anki Próprio' },
-          { min: 25, title: 'Primeira missão em inglês (Radar dos 5 Detalhes)', desc: 'Escolha um jogo com diálogo pausável em inglês e cheque Ação, Alvo, Quantidade, Prazo e Exceção.' },
-          { min: 13, title: 'Testar o Leitor & Minerador', desc: 'Leia "Why I Switched My Games to English" clicando em palavras novas para criar cartões em 1 clique.', actionTab: 'reader', actionText: 'Abrir Leitor' },
-          { min: 10, title: 'Registrar tempo de Lazer Imersivo', desc: 'Use o contador de imersão abaixo sempre que jogar ou assistir em inglês fora da hora de estudo!' }
+          { min: 12, title: 'Revisão diária no Anki', desc: 'Conclua os cartões vencidos e avance no baralho Jogos, RPG & Interfaces.', actionTab: 'anki', actionText: 'Abrir Anki' },
+          { min: 28, title: 'Primeira missão em inglês (Radar dos 5 Detalhes)', desc: 'Jogue em inglês ou leia um guia aplicando o radar: Ação, Alvo, Quantidade, Prazo/Condição e Exceção.' },
+          { min: 20, title: 'Leitura prática no Leitor Interativo', desc: 'Leia "Beginner Guide: Surviving Your First Night" (A2) e salve 3 termos novos para o Anki.', actionTab: 'reader', actionText: 'Abrir Leitor' }
         ];
   }
 
   if (s.isExam) {
     return express
       ? [
-          { min: 12, title: `Leitura inédita (${s.level}) sem dicionário`, desc: 'Faça 1 texto inédito com perguntas e anote o % na aba Evolução.', link: readUrl, linkText: `Leitura ${s.level}` },
-          { min: 8, title: 'Teste rápido: 1 missão + cena de legenda', desc: 'Cheque 5 detalhes de uma missão e teste uma cena no Treinador de Legendas.', actionTab: 'subtitles', actionText: 'Treinador WPM' },
-          { min: 5, title: 'Lançar notas do mês', desc: 'Preencha os 4 indicadores na aba Evolução para atualizar seu gráfico anual.', actionTab: 'progress', actionText: 'Abrir Evolução' }
+          { min: 12, title: `Leitura inédita (${s.level}) sem dicionário`, desc: 'Leia um texto inédito com perguntas e calcule seu percentual de acertos.', link: readUrl, linkText: `Leitura ${s.level}` },
+          { min: 8, title: 'Checagem rápida: jogo e legenda', desc: 'Verifique 5 detalhes de uma missão e rode uma cena nova em Legendas sem tradução.', actionTab: 'subtitles', actionText: 'Abrir Legendas' },
+          { min: 5, title: 'Registrar notas do mês', desc: 'Preencha os 4 indicadores na guia Evolução.', actionTab: 'progress', actionText: 'Abrir Evolução' }
         ]
       : [
-          { min: 20, title: `1. Leitura de Texto (${s.level}) — nota em %`, desc: 'Leia 1 texto inédito sem dicionário nem tradutor. Calcule: acertos ÷ total × 100.', link: readUrl, linkText: `Texto inédito ${s.level}` },
-          { min: 15, title: '2. Radar em Jogo — nota de 0 a 5', desc: 'Leia uma missão, habilidade ou patch note novo. Dê 1 ponto por cada um dos 5 detalhes corretos.' },
-          { min: 15, title: '3. Legendas em Filme/Série — nota de 0 a 5', desc: 'Assista 5 min de cena inédita com legenda EN em velocidade normal (ou faça o Treinador WPM).', actionTab: 'subtitles', actionText: 'Testar WPM' },
-          { min: 10, title: '4. Gramática (/5) + Atualizar Gráfico', desc: 'Revise 5 pegadinhas do mês e registre suas 4 notas na aba Evolução.', actionTab: 'progress', actionText: 'Lançar notas' }
+          { min: 20, title: `Leitura de texto (${s.level}) — nota em %`, desc: 'Faça uma leitura inédita sem dicionário. Calcule acertos divididos pelo total × 100.', link: readUrl, linkText: `Texto inédito ${s.level}` },
+          { min: 15, title: 'Precisão em jogo — nota de 0 a 5', desc: 'Leia uma missão, habilidade ou aviso novo em inglês. Dê 1 ponto por detalhe correto (ação, alvo, quantidade, condição, exceção).' },
+          { min: 15, title: 'Velocidade de legendas — nota de 0 a 5', desc: 'Assista a 5 min de cena inédita com legenda em inglês no ritmo normal ou faça um teste em Legendas.', actionTab: 'subtitles', actionText: 'Testar Legendas' },
+          { min: 10, title: 'Gramática do mês (/5) e registro', desc: 'Avalie seu domínio dos temas do mês e lance as 4 notas na guia Evolução.', actionTab: 'progress', actionText: 'Abrir Evolução' }
         ];
   }
 
-  const tAnki = express ? 6 : 12;
-  const tConcept = express ? 0 : s.phase <= 2 ? 10 : 6;
-  const tMain = express ? 14 : s.phase <= 2 ? 28 : 34;
-  const tMine = express ? 5 : s.phase <= 2 ? 10 : 8;
+  // Sem redundância com Passo 01 (Mini-Aula) nem Passo 03 (Quiz) — 3 blocos diretos!
+  const tAnki = express ? 8 : 12;
+  const tMain = express ? 12 : 36;
+  const tMine = express ? 5 : 12;
 
   if (s.dow === 1) {
-    const steps: SessionStep[] = [
-      { min: tAnki, title: 'Anki Próprio (FSRS · Revisão + 5 novos)', desc: 'Zere os cartões vencidos e avance nos baralhos curados rumo às 4.000–5.000 palavras.', actionTab: 'anki', actionText: 'Abrir Anki' }
+    return [
+      { min: tAnki, title: 'Anki — meta diária (FSRS)', desc: 'Conclua as revisões vencidas e os cartões novos do dia.', actionTab: 'anki', actionText: 'Abrir Anki' },
+      { min: tMain, title: `Leitura guiada inédita (${s.level})`, desc: 'Leia um texto completo sem dicionário na primeira passada e faça as questões. Pode colar o texto no Leitor.', link: readUrl, linkText: `Textos ${s.level}`, actionTab: 'reader', actionText: 'Abrir Leitor' },
+      { min: tMine, title: 'Minerar 3 a 5 expressões reais', desc: 'Clique nas palavras que travaram a leitura e salve-as com a frase de contexto no Anki.' }
     ];
-    if (!express) steps.push({ min: tConcept, title: `Mini-Cola: ${w.title}`, desc: 'Leia a explicação e a armadilha ao lado. Tente entender os 3 exemplos antes de revelar.' });
-    steps.push(
-      { min: tMain, title: `Leitura guiada inédita (${s.level})`, desc: 'Leia um artigo/texto completo SEM dicionário na 1ª passada e responda às questões. Pode colar o texto no Leitor!', link: readUrl, linkText: `Textos ${s.level}`, actionTab: 'reader', actionText: 'Abrir Leitor' },
-      { min: tMine, title: 'Minerar 3–5 frases reais para o Anki', desc: 'No Leitor Interativo, clique nas palavras-chave que travaram e mande direto para o FSRS com 1 clique.' }
-    );
-    return steps;
   }
 
   if (s.dow === 2) {
-    const steps: SessionStep[] = [
-      { min: tAnki, title: 'Anki Próprio (FSRS · Manutenção diária)', desc: 'Revise a fila do dia com foco em reconhecimento instantâneo na frase.', actionTab: 'anki', actionText: 'Abrir Anki' }
+    return [
+      { min: tAnki, title: 'Anki — manutenção diária', desc: 'Revise a fila do dia focando em reconhecimento rápido na frase.', actionTab: 'anki', actionText: 'Abrir Anki' },
+      { min: tMain, title: `Raio-X no Leitor (${w.tier})`, desc: `Abra um texto no Leitor (ou cole uma wiki/artigo) e identifique exemplos de: ${w.focus.split('·').slice(0, 3).join(' · ')}.`, actionTab: 'reader', actionText: 'Abrir Leitor', link: s.phase === 1 ? LINKS.gramA : LINKS.gramB, linkText: 'Referência gramatical' },
+      { min: tMine, title: 'Salvar 3 frases desafiadoras', desc: 'Envie para o Anki as 3 estruturas mais úteis que encontrou na leitura de hoje.' }
     ];
-    if (!express) steps.push({ min: tConcept, title: 'Mini-Quiz Interativo da Semana', desc: 'Resolva as questões no painel ao lado e leia o porquê de cada resposta.', link: s.phase === 1 ? LINKS.gramA : LINKS.gramB, linkText: 'Referência extra' });
-    steps.push(
-      { min: tMain, title: `Raio-X no Leitor Interativo (${w.tier})`, desc: `Cole um texto, wiki ou patch note no Leitor e cace a estrutura de hoje: ${w.focus.split('·').slice(0, 3).join(' · ')}.`, actionTab: 'reader', actionText: 'Abrir Leitor' },
-      { min: tMine, title: 'Criar 3 cartões de armadilhas', desc: 'Transforme as 3 frases mais traiçoeiras que encontrou hoje em cartões de contexto.' }
-    );
-    return steps;
   }
 
   if (s.dow === 3) {
-    const steps: SessionStep[] = [
-      { min: tAnki, title: 'Anki Próprio (Foco: Jogos, RPG & Interfaces)', desc: 'Revise seus vencidos + 5 cartões novos do baralho gamer.', actionTab: 'anki', actionText: 'Abrir Anki' }
+    return [
+      { min: tAnki, title: 'Anki — baralho Jogos, RPG & Interfaces', desc: 'Conclua as revisões vencidas e avance no vocabulário gamer.', actionTab: 'anki', actionText: 'Abrir Anki' },
+      { min: tMain, title: 'Imersão em jogos em inglês', desc: `${w.mission} Aplique o Radar dos 5 Detalhes (Ação, Alvo, Quantidade, Condição e Exceção).` },
+      { min: tMine, title: 'Registrar 3 termos do jogo', desc: 'Salve 3 palavras ou expressões de itens, menus ou diálogos no Anki.' }
     ];
-    if (!express) steps.push({ min: tConcept, title: 'Missão Gamer da Semana', desc: w.mission });
-    steps.push(
-      { min: tMain, title: 'Imersão em Jogos em Inglês (ou Wikis/Lore)', desc: 'Jogue em inglês aplicando o Radar dos 5 Detalhes (Ação · Alvo · Quantidade · Condição · Exceção). Se jogar mais depois, marque no Lazer Imersivo!' },
-      { min: tMine, title: 'Salvar 3 termos gamer no Anki', desc: 'Anote 3 expressões reais de itens, quests ou diálogos do jogo.' }
-    );
-    return steps;
   }
 
   if (s.dow === 4) {
-    const steps: SessionStep[] = [
-      { min: tAnki, title: 'Anki Próprio (Foco: Filmes & Legendas EN)', desc: 'Revise a fila com áudio ativado para ligar escrita + som das legendas.', actionTab: 'anki', actionText: 'Abrir Anki' }
+    return [
+      { min: tAnki, title: 'Anki — baralho Filmes & Legendas EN', desc: 'Revise os cartões com áudio ligado para associar escrita e som.', actionTab: 'anki', actionText: 'Abrir Anki' },
+      { min: tMain, title: 'Treino de legendas + filme ou série em inglês', desc: 'Aqueça com 1 cena na guia Legendas (com tradução oculta na segunda passada) e assista 25 min de série/filme com legenda em inglês.', actionTab: 'subtitles', actionText: 'Abrir Legendas', link: LINKS.lr, linkText: 'Language Reactor' },
+      { min: tMine, title: 'Minerar 1 cena curta (2–3 min)', desc: 'Volte em um trecho marcante ou importe um arquivo .srt no Leitor e salve 3 falas reais no Anki.' }
     ];
-    if (!express) steps.push({ min: tConcept, title: 'Aquecimento de Velocidade (WPM)', desc: 'Faça 1 cena rápida no Treinador de Legendas (suba o WPM aos poucos até 160–185 WPM!).', actionTab: 'subtitles', actionText: 'Treinador WPM' });
-    steps.push(
-      { min: tMain, title: 'Passada 1: Filme / Série / YouTube (Legenda EN)', desc: 'Assista com áudio EN + legenda EN sem pausar toda hora — treine seus olhos na velocidade real!', link: LINKS.lr, linkText: 'Language Reactor' },
-      { min: tMine, title: 'Passada 2: Minerar 1 cena curta (2–3 min)', desc: 'Volte 1 trecho marcante (ou importe um `.srt` no Leitor) e envie 3–4 expressões para o Anki!' }
-    );
-    return steps;
   }
 
   if (s.dow === 5) {
-    const steps: SessionStep[] = [
-      { min: tAnki, title: 'Anki Próprio (Revisão FSRS)', desc: 'Consolide tudo que minerou de segunda a quinta.', actionTab: 'anki', actionText: 'Abrir Anki' }
+    return [
+      { min: tAnki, title: 'Anki — consolidação da semana', desc: 'Revise as expressões mineradas de segunda a quinta.', actionTab: 'anki', actionText: 'Abrir Anki' },
+      { min: tMain, title: `Leitura extensiva por prazer (${s.level})`, desc: 'Leia contos, artigos, fóruns de jogos ou capítulos em fluxo contínuo. Só consulte palavras que travem o sentido ou se repitam 3 vezes.', link: s.phase >= 3 ? LINKS.arstechnica : LINKS.stories, linkText: s.phase >= 3 ? 'Ars Technica' : 'Contos Story Zone', actionTab: 'reader', actionText: 'Abrir Leitor' },
+      { min: tMine, title: 'Registrar palavras lidas', desc: 'Some a leitura no Leitor e salve apenas 2 ou 3 expressões realmente úteis.' }
     ];
-    if (!express) steps.push({ min: tConcept, title: 'Regra dos 3x (Leitura sem travar)', desc: 'Hoje o foco é VELOCIDADE e VOLUME de palavras lidas: só clique/consulte se bloquear a cena ou repetir 3+ vezes.' });
-    steps.push(
-      { min: tMain, title: `Leitura extensiva por prazer (${s.level})`, desc: 'Leia conto (Story Zone), mangá/HQ em inglês, fórum/Reddit de jogos, Ars Technica ou capítulo de livro — fluxo contínuo!', link: s.phase >= 3 ? LINKS.arstechnica : LINKS.stories, linkText: s.phase >= 3 ? 'Ars Technica' : 'Contos Story Zone' },
-      { min: tMine, title: 'Somar palavras lidas & 2 pérolas', desc: 'Registre o texto no Leitor (ou anote no diário) e salve apenas 2 expressões que adorou.' }
-    );
-    return steps;
   }
 
-  const steps: SessionStep[] = [
-    { min: tAnki, title: 'Limpeza de Anki FSRS', desc: 'Deixe sua fila em zero e veja sua previsão de revisões dos próximos 7 dias.', actionTab: 'anki', actionText: 'Abrir Anki' }
+  return [
+    { min: tAnki, title: 'Anki — limpeza semanal', desc: 'Zere a fila de revisões e confira sua previsão para os próximos 7 dias.', actionTab: 'anki', actionText: 'Abrir Anki' },
+    { min: tMain, title: 'Prática livre: jogo ou episódio em inglês', desc: 'Escolha jogar em inglês, assistir a um episódio com legenda em inglês ou recuperar alguma sessão leve da semana.', actionTab: 'subtitles', actionText: 'Treinar Legendas' },
+    { min: tMine, title: 'Fechamento leve da semana', desc: 'Anote em uma linha o que ficou mais claro esta semana. Domingo é livre.' }
   ];
-  if (!express) steps.push({ min: tConcept, title: 'Refazer Mini-Quiz + Revisar WPM', desc: `Confirme que a armadilha de "${w.title}" ficou automática e teste 1 cena no Treinador WPM.`, actionTab: 'subtitles', actionText: 'Treinador WPM' });
-  steps.push(
-    { min: tMain, title: 'Imersão Livre (Jogo OU Episódio/Filme EN)', desc: 'Escolha o que estiver mais a fim hoje ou recupere 1 sessão leve se faltou na semana.' },
-    { min: tMine, title: 'Fechamento da semana + Lazer', desc: 'Anote em 1 linha o que ficou mais claro esta semana. Amanhã é domingo livre!' }
-  );
-  return steps;
 }

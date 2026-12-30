@@ -62,7 +62,7 @@ export function ScheduleModule({ state, selectedMonth, onSelectMonth, onOpenSess
           <span className="page-kicker">MAPA ANUAL · 52 SEMANAS (313 SESSÕES)</span>
           <h1 className="page-title">Trilha 2027 · A1 → C1</h1>
           <p className="page-desc">
-            <b>Jan–Jun:</b> toda a gramática de leitura até B1+. <b>Jul–Dez:</b> acelerador B2→C1. Clique em qualquer dia para abri-lo no roteiro passo a passo.
+            <b>Jan–Jun:</b> gramática de leitura (A1→B1+). <b>Jul–Dez:</b> acelerador B2→C1. Clique em qualquer dia para abrir no roteiro.
           </p>
         </div>
         <button
@@ -72,7 +72,7 @@ export function ScheduleModule({ state, selectedMonth, onSelectMonth, onOpenSess
             if (next) onOpenSession(next.id);
           }}
         >
-          Ir para próxima pendente →
+          Próxima pendente →
         </button>
       </div>
 
@@ -121,10 +121,10 @@ export function ScheduleModule({ state, selectedMonth, onSelectMonth, onOpenSess
           [
             ['all', 'Tudo'],
             ['pending', 'Pendentes'],
-            ['game', '🎮 Jogos'],
-            ['movie', '🎬 Legendas'],
-            ['text', '📖 Textos'],
-            ['exam', '📝 Check-ups']
+            ['game', 'Jogos'],
+            ['movie', 'Legendas'],
+            ['text', 'Textos'],
+            ['exam', 'Check-ups']
           ] as const
         ).map(([k, lbl]) => (
           <button key={k} className={`chip ${filter === k ? 'active' : ''}`} onClick={() => setFilter(k)}>
@@ -170,9 +170,9 @@ export function ScheduleModule({ state, selectedMonth, onSelectMonth, onOpenSess
                   />
                   <div className="day-title" style={{ cursor: 'pointer' }} onClick={() => onOpenSession(s.id)}>
                     <span style={{ fontWeight: 600 }}>
-                      {s.dowName} {brDate(s.id)} · {s.icon} {s.label}
+                      {s.dowName} {brDate(s.id)} · {s.label}
                     </span>
-                    {state.notes[s.id] && <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>📝 {state.notes[s.id]}</div>}
+                    {state.notes[s.id] && <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Nota: {state.notes[s.id]}</div>}
                   </div>
                   <button className="btn btn-soft btn-sm" onClick={() => onOpenSession(s.id)}>
                     Abrir →

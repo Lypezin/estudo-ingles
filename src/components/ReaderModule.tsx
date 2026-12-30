@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Upload, Volume2, Plus, BookOpen, ExternalLink, CheckCircle2, Save } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Upload, Volume2, VolumeX, Plus, BookOpen, ExternalLink, CheckCircle2, Save, PenLine, Bookmark } from 'lucide-react';
 import type { AppState, DeckName, SRSCard } from '../types';
 import { SAMPLE_READINGS } from '../data/readerLibrary';
 import { ALL_DECKS } from '../data/starterDecks';
@@ -19,25 +19,45 @@ export function ReaderModule({ state, onAddCard, onAddWordsRead, onSaveText, onN
   const [level, setLevel] = useState<string>(SAMPLE_READINGS[0].level);
   const [text, setText] = useState(SAMPLE_READINGS[0].content);
   const [editMode, setEditMode] = useState(false);
+  const [readingAloud, setReadingAloud] = useState(false);
 
-  // Palavra selecionada + contexto
   const [selectedWord, setSelectedWord] = useState<string>('');
   const [selectedSentence, setSelectedSentence] = useState<string>('');
   const [lookup, setLookup] = useState<WordLookupResult | null>(null);
   const [loadingLookup, setLoadingLookup] = useState(false);
 
-  // Campos editáveis para envio 1-clique ao Anki
   const [cardTerm, setCardTerm] = useState('');
   const [cardMeaning, setCardMeaning] = useState('');
   const [cardDeck, setCardDeck] = useState<DeckName>('Minhas Minerações');
 
-  // Mapa de palavras já conhecidas/aprendendo no Anki Próprio (estilo LingQ!)
+  useEffect(() => {
+    return () => {
+      window.speechSynthesis?.cancel();
+    };
+  }, []);
+
+  const toggleReadAloud = () => {
+    if (readingAloud) {
+      window.speechSynthesis?.cancel();
+      setReadingAloud(false);
+      return;
+    }
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'en-US';
+    utter.rate = 0.92;
+    utter.onend = () => setReadingAloud(false);
+    utter.onerror = () => setReadingAloud(false);
+    setReadingAloud(true);
+    window.speechSynthesis.speak(utter);
+  };
+
   const vocabStatusMap = useMemo(() => {
     const map = new Map<string, 'known' | 'learning'>();
     for (const c of state.cards) {
       const status = isCardMastered(c) ? 'known' : 'learning';
       const tokens = c.term.toLowerCase().match(/[a-z']+/g) || [];
-      // Só marca palavras únicas ou primeira palavra se termo curto de 1 palavra
       if (tokens.length === 1 && tokens[0].length >= 3) {
         if (map.get(tokens[0]) !== 'known') map.set(tokens[0], status);
       }
@@ -88,10 +108,9 @@ export function ReaderModule({ state, onAddCard, onAddWordsRead, onSaveText, onN
     setText(parsed);
     setEditMode(false);
     e.target.value = '';
-    onNotify(isSrt ? 'Legenda .srt limpa e carregada! Clique em qualquer palavra para minerar.' : 'Texto carregado no Leitor!');
+    onNotify(isSrt ? 'Legenda .srt carregada.' : 'Texto carregado no Leitor.');
   };
 
-  // Tokeniza preservando pontuação e quebras de linha + índice exato
   const tokens = useMemo(() => {
     const out: { text: string; isWord: boolean; idx: number }[] = [];
     const re = /([A-Za-z]+(?:'[A-Za-z]+)?|[^A-Za-z]+)/g;
@@ -120,10 +139,10 @@ export function ReaderModule({ state, onAddCard, onAddWordsRead, onSaveText, onN
     <div>
       <div className="page-intro">
         <div>
-          <span className="page-kicker">LEITURA ATIVA &amp; MINERAÇÃO EM 1 CLIQUE</span>
+          <span className="page-kicker">LEITURA ATIVA · {SAMPLE_READINGS.length} TEXTOS GRADUADOS (A1→C1)</span>
           <h1 className="page-title">Leitor Interativo</h1>
           <p className="page-desc">
-            Escolha um texto graduado (A1→C1), cole um artigo ou importe uma legenda <code>.srt</code>. <b>Clique em qualquer palavra</b> para ver o sentido e enviá-la direto para o seu Anki.
+            Clique em qualquer palavra para ver o sentido e enviá-la ao Anki com a frase completa de contexto. Você também pode colar artigos ou importar arquivos .srt.
           </p>
         </div>
         <div className="row-gap">
@@ -132,19 +151,20 @@ export function ReaderModule({ state, onAddCard, onAddWordsRead, onSaveText, onN
             <input type="file" accept=".srt,.txt" hidden onChange={handleFileUpload} />
           </label>
           <button className="btn btn-soft btn-sm" onClick={() => setEditMode((m) => !m)}>
-            {editMode ? '📖 Modo Leitura' : '✏️ Colar novo texto'}
+            {editMode ? <><BookOpen size={14} /> Modo Leitura</> : <><PenLine size={14} /> Colar texto</>}
           </button>
         </div>
       </div>
 
-      {/* BARRA DE BIBLIOTECA */}
-      <div className="card" style={{ padding: 16 }}>
+      <div className="card" style={{ padding: 14 }}>
         <div className="row-gap">
           {SAMPLE_READINGS.map((s) => (
             <button
               key={s.id}
               className={`chip ${title === s.title ? 'active' : ''}`}
               onClick={() => {
+                window.speechSynthesis?.cancel();
+                setReadingAloud(false);
                 setTitle(s.title);
                 setLevel(s.level);
                 setText(s.content);
@@ -160,31 +180,38 @@ export function ReaderModule({ state, onAddCard, onAddWordsRead, onSaveText, onN
               key={st.id}
               className={`chip ${title === st.title ? 'active' : ''}`}
               onClick={() => {
+                window.speechSynthesis?.cancel();
+                setReadingAloud(false);
                 setTitle(st.title);
                 setLevel(st.level);
                 setText(st.content);
                 setEditMode(false);
               }}
             >
-              ★ {st.title.slice(0, 22)}
+              <Bookmark size={12} style={{ marginRight: 4, verticalAlign: 'middle' }} />
+              {st.title.slice(0, 22)}
             </button>
           ))}
         </div>
       </div>
 
       <div className="reader-layout">
-        {/* ÁREA DE LEITURA */}
         <article className="card">
           <div className="row-between" style={{ marginBottom: 12 }}>
-            <div>
-              <span className="badge b-text">{level}</span>{' '}
+            <div className="row-gap">
+              <span className="badge b-text">{level}</span>
               <span className="badge b-neutral">{wordCount} palavras</span>
             </div>
             <div className="row-gap">
               {!editMode && (
-                <button className="btn btn-ok btn-sm" onClick={() => onAddWordsRead(wordCount)}>
-                  <CheckCircle2 size={14} /> Concluí esta leitura (+{wordCount} pal.)
-                </button>
+                <>
+                  <button className="btn btn-soft btn-sm" onClick={toggleReadAloud}>
+                    {readingAloud ? <><VolumeX size={14} /> Parar áudio</> : <><Volume2 size={14} /> Ouvir texto</>}
+                  </button>
+                  <button className="btn btn-ok btn-sm" onClick={() => onAddWordsRead(wordCount)}>
+                    <CheckCircle2 size={14} /> Concluir (+{wordCount} pal.)
+                  </button>
+                </>
               )}
               {editMode && (
                 <button
@@ -194,7 +221,7 @@ export function ReaderModule({ state, onAddCard, onAddWordsRead, onSaveText, onN
                     setEditMode(false);
                   }}
                 >
-                  <Save size={14} /> Salvar e Ler
+                  <Save size={14} /> Salvar e ler
                 </button>
               )}
             </div>
@@ -203,23 +230,23 @@ export function ReaderModule({ state, onAddCard, onAddWordsRead, onSaveText, onN
           {editMode ? (
             <div>
               <div className="field">
-                <label>Título do texto ou filme</label>
+                <label>Título</label>
                 <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
               </div>
               <div className="field">
-                <label>Cole o texto em inglês (ou conteúdo de uma legenda .srt)</label>
+                <label>Texto em inglês</label>
                 <textarea
                   className="textarea"
                   rows={12}
                   value={text}
                   onChange={(e) => setText(e.target.value)}
-                  placeholder="Cole aqui qualquer artigo, diálogo de RPG ou legenda em inglês..."
+                  placeholder="Cole aqui qualquer artigo, diálogo de jogo ou legenda em inglês..."
                 />
               </div>
             </div>
           ) : (
             <div>
-              <h3 style={{ fontSize: 24, marginBottom: 12 }}>{title}</h3>
+              <h3 style={{ fontSize: 23, marginBottom: 12 }}>{title}</h3>
               <div className="reader-prose">
                 {tokens.map((tk, i) => {
                   if (!tk.isWord) return <span key={i}>{tk.text}</span>;
@@ -238,35 +265,28 @@ export function ReaderModule({ state, onAddCard, onAddWordsRead, onSaveText, onN
                 })}
               </div>
               <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 18 }}>
-                Legenda visual: <span className="r-word learning">sublinhado âmbar</span> = já está no seu Anki (aprendendo) ·{' '}
-                <span className="r-word known">sublinhado verde</span> = palavra dominada (14+ dias).
+                Legenda: <span className="r-word learning">âmbar</span> = no Anki (aprendendo) ·{' '}
+                <span className="r-word known">verde</span> = dominada (14+ dias).
               </p>
             </div>
           )}
         </article>
 
-        {/* PAINEL LATERAL DE INSPEÇÃO + ENVIO 1-CLIQUE PRO ANKI */}
-        <aside className="card" style={{ position: 'sticky', top: 20 }}>
+        <aside className="card" style={{ position: 'sticky', top: 76 }}>
           <div className="row-between" style={{ marginBottom: 10 }}>
-            <h3 style={{ fontSize: 19 }}>Inspetor de Palavra</h3>
-            <BookOpen size={18} color="var(--brand)" />
+            <h3 style={{ fontSize: 18 }}>Inspetor de Palavra</h3>
+            <BookOpen size={17} color="var(--brand)" />
           </div>
 
           {!selectedWord ? (
             <div className="card-soft" style={{ color: 'var(--ink-soft)', fontSize: 14 }}>
-              Clique em qualquer palavra do texto ao lado para:
-              <ul style={{ paddingLeft: 18, margin: '8px 0 0' }}>
-                <li>Ver tradução + definição em inglês</li>
-                <li>Ouvir a pronúncia da palavra e da frase</li>
-                <li>Capturar a frase inteira de contexto</li>
-                <li>Criar cartão FSRS no seu Anki Próprio com 1 clique</li>
-              </ul>
+              Clique em qualquer palavra do texto para consultar significado, ouvir a pronúncia e criar um cartão FSRS com a frase de contexto.
             </div>
           ) : (
             <div>
               <div className="row-between" style={{ marginBottom: 8 }}>
                 <div>
-                  <div style={{ fontFamily: 'var(--font-display)', fontSize: 26, color: 'var(--brand-ink)' }}>
+                  <div style={{ fontFamily: 'var(--font-display)', fontSize: 25, color: 'var(--brand-ink)' }}>
                     {selectedWord}
                   </div>
                   {lookup?.phonetic && (
@@ -276,10 +296,10 @@ export function ReaderModule({ state, onAddCard, onAddWordsRead, onSaveText, onN
                   )}
                 </div>
                 <div className="row-gap">
-                  <button className="btn btn-soft btn-sm" onClick={() => speakEnglish(selectedWord)} title="Ouvir palavra">
+                  <button className="btn btn-soft btn-sm" onClick={() => speakEnglish(selectedWord)}>
                     <Volume2 size={14} /> Palavra
                   </button>
-                  <button className="btn btn-soft btn-sm" onClick={() => speakEnglish(selectedSentence)} title="Ouvir frase inteira">
+                  <button className="btn btn-soft btn-sm" onClick={() => speakEnglish(selectedSentence)}>
                     <Volume2 size={14} /> Frase
                   </button>
                 </div>
@@ -300,7 +320,7 @@ export function ReaderModule({ state, onAddCard, onAddWordsRead, onSaveText, onN
               </div>
 
               <div className="field">
-                <label>Expressão para o cartão (pode editar para salvar um bloco ex: "run out of")</label>
+                <label>Expressão para o cartão</label>
                 <input className="input" value={cardTerm} onChange={(e) => setCardTerm(e.target.value)} />
               </div>
               <div className="field">
@@ -313,7 +333,7 @@ export function ReaderModule({ state, onAddCard, onAddWordsRead, onSaveText, onN
                 />
               </div>
               <div className="field">
-                <label>Salvar em qual baralho?</label>
+                <label>Baralho</label>
                 <select className="select" value={cardDeck} onChange={(e) => setCardDeck(e.target.value as DeckName)}>
                   {ALL_DECKS.map((d) => (
                     <option key={d} value={d}>{d}</option>
@@ -323,7 +343,7 @@ export function ReaderModule({ state, onAddCard, onAddWordsRead, onSaveText, onN
 
               <div className="row-gap">
                 <button className="btn btn-primary" style={{ flex: 1 }} disabled={loadingLookup} onClick={sendToAnki}>
-                  <Plus size={15} /> {loadingLookup ? 'Buscando tradução…' : 'Enviar pro Anki FSRS'}
+                  <Plus size={15} /> {loadingLookup ? 'Buscando tradução…' : 'Enviar ao Anki'}
                 </button>
                 <a
                   href={`https://dictionary.cambridge.org/dictionary/english/${encodeURIComponent(selectedWord.toLowerCase())}`}

@@ -14,7 +14,8 @@ export function brDate(iso: string): string {
 
 export function longBrDate(iso: string): string {
   const dt = new Date(iso + 'T12:00:00');
-  return new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).format(dt);
+  const text = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).format(dt);
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 export function formatClock(sec: number): string {

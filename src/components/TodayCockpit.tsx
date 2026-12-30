@@ -12,7 +12,12 @@ import {
   ChevronDown,
   ChevronUp,
   Check,
-  Sparkles
+  Clock,
+  AlertTriangle,
+  BookOpen,
+  Gamepad2,
+  Film,
+  Flame
 } from 'lucide-react';
 import type { AppState, DeckName, NavTab, SRSCard } from '../types';
 import { SESSIONS, SESSION_BY_ID, WEEKS, getStepsForSession } from '../data/curriculum';
@@ -63,23 +68,32 @@ export function TodayCockpit({
       return true;
     }
   });
-  const [activePhase, setActivePhase] = useState<PhaseNum>(1);
-  const [conceptRead, setConceptRead] = useState<Record<string, boolean>>({});
+
+  // Persiste leitura do conceito no AppState usando índice -1
+  const phase1Done = !!state.stepDone[`${session.id}:-1`] || isDone;
+  const completedStepsCount = steps.filter((_, i) => !!state.stepDone[`${session.id}:${i}`]).length;
+  const phase2Done = completedStepsCount === steps.length || isDone;
+  const answeredQuizCount = week.q.filter((_, qi) => state.quiz[`${week.w}-${qi}`] !== undefined).length;
+  const phase3Done = answeredQuizCount === week.q.length || isDone;
+  const phase4Done = isDone;
+
+  const initialOpenPhase: PhaseNum = !phase1Done ? 1 : !phase2Done ? 2 : !phase3Done ? 3 : 4;
+  const [activePhase, setActivePhase] = useState<PhaseNum>(initialOpenPhase);
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
 
-  // Timer discreto do Passo 02
+  // Timer do Passo 02
   const [timerSec, setTimerSec] = useState(steps[0].min * 60);
   const [timerBase, setTimerBase] = useState(steps[0].min * 60);
-  const [timerLabel, setTimerLabel] = useState(`${steps[0].title} (${steps[0].min}m)`);
+  const [timerLabel, setTimerLabel] = useState(`${steps[0].title} (${steps[0].min} min)`);
   const [running, setRunning] = useState(false);
 
   useEffect(() => {
     setRevealed({});
-    setActivePhase(1);
+    setActivePhase(!state.stepDone[`${session.id}:-1`] && !state.done[session.id] ? 1 : 2);
     if (!running) {
       setTimerBase(steps[0].min * 60);
       setTimerSec(steps[0].min * 60);
-      setTimerLabel(`${steps[0].title} (${steps[0].min}m)`);
+      setTimerLabel(`${steps[0].title} (${steps[0].min} min)`);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.id, state.pace]);
@@ -106,24 +120,16 @@ export function TodayCockpit({
     setRunning(true);
   };
 
-  // Status de cada uma das 4 etapas do roteiro guiado
-  const phase1Done = !!conceptRead[session.id] || isDone;
-  const completedStepsCount = steps.filter((_, i) => !!state.stepDone[`${session.id}:${i}`]).length;
-  const phase2Done = completedStepsCount === steps.length || isDone;
-  const answeredQuizCount = week.q.filter((_, qi) => state.quiz[`${week.w}-${qi}`] !== undefined).length;
-  const phase3Done = answeredQuizCount === week.q.length || isDone;
-  const phase4Done = isDone;
-
   const donePhasesCount = [phase1Done, phase2Done, phase3Done, phase4Done].filter(Boolean).length;
   const nextPending = SESSIONS.find((s) => !state.done[s.id]);
 
   const primaryCta = !phase1Done
-    ? { label: 'Começar pelo Passo 01 · Ler Mini-Aula (3 min)', phase: 1 as PhaseNum }
+    ? { label: 'Começar Passo 01 · Mini-Aula', phase: 1 as PhaseNum }
     : !phase2Done
-      ? { label: 'Continuar Passo 02 · Prática do Dia', phase: 2 as PhaseNum }
+      ? { label: 'Continuar Passo 02 · Prática', phase: 2 as PhaseNum }
       : !phase3Done
-        ? { label: 'Ir para Passo 03 · Mini-Quiz Rápido', phase: 3 as PhaseNum }
-        : { label: isDone ? 'Sessão Concluída ✓' : 'Passo 04 · Concluir Dia & Avançar', phase: 4 as PhaseNum };
+        ? { label: 'Ir para Passo 03 · Quiz', phase: 3 as PhaseNum }
+        : { label: isDone ? 'Sessão concluída' : 'Passo 04 · Concluir dia', phase: 4 as PhaseNum };
 
   const scrollToPhase = (p: PhaseNum) => {
     setActivePhase(p);
@@ -150,124 +156,127 @@ export function TodayCockpit({
     }
   };
 
-  const examples: { k: 't' | 'g' | 'm'; badge: string; tag: string; source: SRSCard['source']; deck: DeckName; pair: [string, string] }[] = [
-    { k: 't', badge: 'b-text', tag: '📖 Texto', source: 'Texto', deck: 'Alta Frequência B1→C1', pair: week.ex.t },
-    { k: 'g', badge: 'b-game', tag: '🎮 Jogo', source: 'Jogo', deck: 'Jogos, RPG & Interfaces', pair: week.ex.g },
-    { k: 'm', badge: 'b-movie', tag: '🎬 Legenda', source: 'Legenda', deck: 'Filmes & Legendas EN', pair: week.ex.m }
+  const examples: {
+    k: 't' | 'g' | 'm';
+    badge: string;
+    tag: string;
+    icon: typeof BookOpen;
+    source: SRSCard['source'];
+    deck: DeckName;
+    pair: [string, string];
+  }[] = [
+    { k: 't', badge: 'b-text', tag: 'Texto', icon: BookOpen, source: 'Texto', deck: 'Alta Frequência B1→C1', pair: week.ex.t },
+    { k: 'g', badge: 'b-game', tag: 'Jogo', icon: Gamepad2, source: 'Jogo', deck: 'Jogos, RPG & Interfaces', pair: week.ex.g },
+    { k: 'm', badge: 'b-movie', tag: 'Legenda', icon: Film, source: 'Legenda', deck: 'Filmes & Legendas EN', pair: week.ex.m }
   ];
 
   return (
     <div className="stepper-stack">
-      {/* GUIA RÁPIDO DIDÁTICO (DISPENSÁVEL) */}
+      {/* GUIA INICIAL ENXUTO (DISPENSÁVEL) */}
       {showOnboarding && (
         <div className="guide-banner">
           <div className="row-between">
             <div>
-              <span className="page-kicker" style={{ marginBottom: 2 }}>PRIMEIRA VEZ AQUI? COMECE ASSIM</span>
-              <h3 style={{ fontSize: 18 }}>Siga sempre os 4 passos numerados abaixo — sem precisar adivinhar nada</h3>
+              <span className="page-kicker" style={{ marginBottom: 2 }}>ROTEIRO DIÁRIO</span>
+              <h3 style={{ fontSize: 17 }}>Siga os 4 passos abaixo na ordem — sem precisar procurar nada fora</h3>
             </div>
             <button className="btn btn-ghost btn-sm" onClick={dismissOnboarding}>
-              Ocultar guia
+              Ocultar
             </button>
           </div>
           <div className="guide-steps-row">
             <div className="guide-mini-step">
-              <div className="guide-mini-num">PASSO 01 · 3 MIN</div>
-              <b>Leia a Mini-Aula</b>
-              <p style={{ color: 'var(--ink-soft)', marginTop: 2 }}>Entenda a regra do dia em português e veja 3 exemplos reais.</p>
+              <div className="guide-mini-num">01 · MINI-AULA</div>
+              <span style={{ color: 'var(--ink-soft)' }}>Leia o conceito da semana e os 3 exemplos.</span>
             </div>
             <div className="guide-mini-step">
-              <div className="guide-mini-num">PASSO 02 · PRÁTICA</div>
-              <b>Faça o Roteiro</b>
-              <p style={{ color: 'var(--ink-soft)', marginTop: 2 }}>Clique nos botões prontos (Anki, Leitor, Legendas ou Jogo).</p>
+              <div className="guide-mini-num">02 · PRÁTICA</div>
+              <span style={{ color: 'var(--ink-soft)' }}>Execute os blocos com Anki, Leitor, Jogo ou Legendas.</span>
             </div>
             <div className="guide-mini-step">
-              <div className="guide-mini-num">PASSO 03 · 2 MIN</div>
-              <b>Resolva o Quiz</b>
-              <p style={{ color: 'var(--ink-soft)', marginTop: 2 }}>2 pegadinhas rápidas para fixar o que você acabou de aprender.</p>
+              <div className="guide-mini-num">03 · QUIZ</div>
+              <span style={{ color: 'var(--ink-soft)' }}>Responda às 2 questões de fixação.</span>
             </div>
             <div className="guide-mini-step">
-              <div className="guide-mini-num">PASSO 04 · 1 MIN</div>
-              <b>Conclua o Dia</b>
-              <p style={{ color: 'var(--ink-soft)', marginTop: 2 }}>Marque como feito e some seu tempo extra de jogo ou filme!</p>
+              <div className="guide-mini-num">04 · FECHAMENTO</div>
+              <span style={{ color: 'var(--ink-soft)' }}>Conclua o dia e some seu lazer em inglês.</span>
             </div>
           </div>
         </div>
       )}
 
-      {/* CARTÃO DE COMANDO DO DIA (HERO LIMPO) */}
+      {/* CABEÇALHO DO DIA */}
       <section className="hero-mission">
         <div className="row-between" style={{ marginBottom: 12 }}>
           <div className="row-gap">
-            <span className="badge b-game">
-              {session.icon} {session.label}
-            </span>
+            <span className="badge b-game">{session.label}</span>
             <span className="badge b-neutral">Nível {session.level}</span>
-            <span className="badge b-neutral">{session.m <= 6 ? 'Semestre 1 · Base→B1' : 'Semestre 2 · B2→C1'}</span>
-            {isDone && <span className="badge b-ok">✓ Dia Concluído</span>}
+            {isDone && (
+              <span className="badge b-ok">
+                <Check size={12} /> Concluído
+              </span>
+            )}
           </div>
 
           <div className="row-gap">
             {idx > 0 && (
               <button className="btn btn-soft btn-sm" onClick={() => onSelectSession(SESSIONS[idx - 1].id)}>
-                <ArrowLeft size={14} /> Dia anterior
+                <ArrowLeft size={14} /> Anterior
               </button>
             )}
             {idx < SESSIONS.length - 1 && (
               <button className="btn btn-soft btn-sm" onClick={() => onSelectSession(SESSIONS[idx + 1].id)}>
-                Próximo dia <ArrowRight size={14} />
+                Próximo <ArrowRight size={14} />
               </button>
             )}
             {nextPending && nextPending.id !== session.id && (
               <button className="btn btn-ghost btn-sm" onClick={() => onSelectSession(nextPending.id)}>
-                Voltar p/ pendente ({brDate(nextPending.id)})
+                Ir para pendente ({brDate(nextPending.id)})
               </button>
             )}
           </div>
         </div>
 
         <span className="page-kicker">
-          DIA #{idx + 1} DE {SESSIONS.length} · {session.week === 0 ? 'PREPARAÇÃO INICIAL' : `SEMANA ${pad(session.week)}`}
+          DIA {idx + 1} DE {SESSIONS.length} · {session.week === 0 ? 'PREPARAÇÃO' : `SEMANA ${pad(session.week)}`}
         </span>
-        <h1 className="page-title" style={{ textTransform: 'capitalize' }}>
+        <h1 className="page-title">
           {longBrDate(session.id)}
         </h1>
         <p className="page-desc">
-          Tema da semana: <b>{week.title}</b> — foco em <code>{week.focus.split('·').slice(0, 3).join(' · ')}</code>.
+          <b>{week.title}</b> — {week.focus.split('·').slice(0, 3).join(' · ')}
         </p>
 
         <div className="row-between" style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--border)' }}>
           <div style={{ flex: '1 1 260px' }}>
             <div className="row-between" style={{ fontSize: 13, marginBottom: 6 }}>
-              <span style={{ color: 'var(--ink-soft)', fontWeight: 600 }}>Progresso desta sessão</span>
+              <span style={{ color: 'var(--ink-soft)', fontWeight: 600 }}>Progresso de hoje</span>
               <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--brand)' }}>
-                {donePhasesCount} / 4 passos
+                {donePhasesCount} / 4 etapas
               </span>
             </div>
-            <div className="mini-progress" style={{ height: 8 }}>
+            <div className="mini-progress" style={{ height: 7 }}>
               <div className="mini-progress-fill" style={{ width: `${Math.round((donePhasesCount / 4) * 100)}%` }} />
             </div>
           </div>
 
           <button className="btn btn-primary btn-lg" onClick={() => scrollToPhase(primaryCta.phase)}>
-            <Sparkles size={16} /> {primaryCta.label}
+            {primaryCta.label}
           </button>
         </div>
       </section>
 
-      {/* ==================== PASSO 01: MINI-AULA DO CONCEITO ==================== */}
+      {/* PASSO 01: MINI-AULA */}
       <section
         id="phase-1"
         className={`phase-card ${activePhase === 1 ? 'is-current' : ''} ${phase1Done ? 'is-complete' : ''}`}
       >
         <button className="phase-header" onClick={() => setActivePhase(activePhase === 1 ? 2 : 1)}>
           <div className="row-gap" style={{ gap: 14 }}>
-            <span className="phase-num">{phase1Done ? <Check size={18} /> : '01'}</span>
+            <span className="phase-num">{phase1Done ? <Check size={17} /> : '01'}</span>
             <div>
-              <div style={{ fontWeight: 700, fontSize: 16.5 }}>Entenda o Conceito (Mini-Aula de 3 min)</div>
-              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>
-                Leia a explicação rápida de “{week.title}” e teste os 3 exemplos antes de partir para a prática.
-              </div>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>Mini-Aula · {week.title}</div>
+              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>Conceito essencial e 3 exemplos reais</div>
             </div>
           </div>
           {activePhase === 1 ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
@@ -275,26 +284,25 @@ export function TodayCockpit({
 
         {activePhase === 1 && (
           <div className="phase-body">
-            <p style={{ fontSize: 15.5, marginTop: 12 }}>{week.guide}</p>
+            <p style={{ fontSize: 15, marginTop: 12 }}>{week.guide}</p>
 
             <div className="callout-trap">
-              <strong style={{ display: 'block', fontSize: 11.5, fontFamily: 'var(--font-mono)', textTransform: 'uppercase', color: 'var(--gold)', marginBottom: 3 }}>
-                ⚠ Atenção — Armadilha clássica de leitura
+              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontFamily: 'var(--font-mono)', textTransform: 'uppercase', color: 'var(--gold)', marginBottom: 4 }}>
+                <AlertTriangle size={13} /> Armadilha de leitura
               </strong>
-              {week.trap}
-            </div>
-
-            <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-soft)', marginTop: 16 }}>
-              Exemplos reais nos seus 3 objetivos (tente ler em inglês antes de clicar em “Ver tradução”):
+              <div>{week.trap}</div>
             </div>
 
             <div className="ex-grid">
               {examples.map((ex) => {
+                const Icon = ex.icon;
                 const open = !!revealed[ex.k];
                 return (
                   <div key={ex.k} className="ex-card">
                     <div className="row-between">
-                      <span className={`badge ${ex.badge}`}>{ex.tag}</span>
+                      <span className={`badge ${ex.badge}`}>
+                        <Icon size={12} /> {ex.tag}
+                      </span>
                       <div className="row-gap" style={{ gap: 4 }}>
                         <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(ex.pair[0])} title="Ouvir frase">
                           <Volume2 size={14} />
@@ -334,36 +342,44 @@ export function TodayCockpit({
             </div>
 
             <div className="row-between" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Pronto para colocar a mão na massa?</span>
-              <button
-                className="btn btn-primary"
-                onClick={() => {
-                  setConceptRead((c) => ({ ...c, [session.id]: true }));
-                  scrollToPhase(2);
-                }}
-              >
-                Entendi o conceito → Ir para Passo 02 <ArrowRight size={15} />
-              </button>
+              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Passo 1 de 4</span>
+              <div className="row-gap">
+                {state.stepDone[`${session.id}:-1`] && (
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => onToggleStep(session.id, -1)}
+                  >
+                    Desmarcar leitura
+                  </button>
+                )}
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    if (!state.stepDone[`${session.id}:-1`]) onToggleStep(session.id, -1);
+                    scrollToPhase(2);
+                  }}
+                >
+                  Avançar para Passo 02 <ArrowRight size={15} />
+                </button>
+              </div>
             </div>
           </div>
         )}
       </section>
 
-      {/* ==================== PASSO 02: ROTEIRO PRÁTICO DO DIA ==================== */}
+      {/* PASSO 02: PRÁTICA */}
       <section
         id="phase-2"
         className={`phase-card ${activePhase === 2 ? 'is-current' : ''} ${phase2Done ? 'is-complete' : ''}`}
       >
         <button className="phase-header" onClick={() => setActivePhase(activePhase === 2 ? 3 : 2)}>
           <div className="row-gap" style={{ gap: 14 }}>
-            <span className="phase-num">{phase2Done ? <Check size={18} /> : '02'}</span>
+            <span className="phase-num">{phase2Done ? <Check size={17} /> : '02'}</span>
             <div>
-              <div style={{ fontWeight: 700, fontSize: 16.5 }}>
-                Roteiro Prático de Hoje ({totalMins} min · {completedStepsCount}/{steps.length} feitos)
+              <div style={{ fontWeight: 700, fontSize: 16 }}>
+                Prática do Dia ({totalMins} min · {completedStepsCount}/{steps.length})
               </div>
-              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>
-                Faça na ordem abaixo. Se o dia estiver corrido, mude para o Modo Express (25 min).
-              </div>
+              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>Execute os blocos na ordem abaixo</div>
             </div>
           </div>
           {activePhase === 2 ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
@@ -377,13 +393,12 @@ export function TodayCockpit({
                   Padrão · 60 min
                 </button>
                 <button className={`pace-btn ${state.pace === '25' ? 'active' : ''}`} onClick={() => onSetPace('25')}>
-                  Express · 25 min (dia corrido)
+                  Express · 25 min
                 </button>
               </div>
-              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Marque cada caixa conforme terminar</span>
+              <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Marque ao concluir cada bloco</span>
             </div>
 
-            {/* CRONÔMETRO DISCRETO */}
             <div className="timer-strip">
               <div className="row-gap">
                 <span className="timer-clock">{formatClock(timerSec)}</span>
@@ -414,29 +429,31 @@ export function TodayCockpit({
                       type="checkbox"
                       checked={checked}
                       onChange={() => onToggleStep(session.id, i)}
-                      aria-label={`Concluir tarefa ${i + 1}`}
+                      aria-label={`Concluir bloco ${i + 1}`}
                     />
                     <div>
                       <span className="step-min">
-                        Atividade {i + 1} · {st.min} min
+                        Bloco {i + 1} · {st.min} min
                       </span>
                       <div style={{ fontWeight: 700, fontSize: 14.5 }}>{st.title}</div>
                       <div style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>{st.desc}</div>
-                      <div className="row-gap" style={{ marginTop: 8 }}>
-                        {st.actionTab && (
-                          <button className="btn btn-primary btn-sm" onClick={() => onNavigate(st.actionTab!)}>
-                            {st.actionText || 'Abrir ferramenta'} →
-                          </button>
-                        )}
-                        {st.link && (
-                          <a href={st.link} target="_blank" rel="noopener noreferrer" className="btn btn-soft btn-sm">
-                            <ExternalLink size={13} /> {st.linkText || 'Abrir leitura'}
-                          </a>
-                        )}
-                      </div>
+                      {(st.actionTab || st.link) && (
+                        <div className="row-gap" style={{ marginTop: 8 }}>
+                          {st.actionTab && (
+                            <button className="btn btn-primary btn-sm" onClick={() => onNavigate(st.actionTab!)}>
+                              {st.actionText || 'Abrir módulo'} <ArrowRight size={13} />
+                            </button>
+                          )}
+                          {st.link && (
+                            <a href={st.link} target="_blank" rel="noopener noreferrer" className="btn btn-soft btn-sm">
+                              <ExternalLink size={13} /> {st.linkText || 'Abrir leitura'}
+                            </a>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <button className="btn btn-soft btn-sm" onClick={() => startBlock(st.min, st.title)} title="Iniciar cronômetro para esta tarefa">
-                      ⏱ {st.min}m
+                    <button className="btn btn-soft btn-sm" onClick={() => startBlock(st.min, st.title)} title="Iniciar cronômetro">
+                      <Clock size={13} /> {st.min}m
                     </button>
                   </li>
                 );
@@ -444,30 +461,28 @@ export function TodayCockpit({
             </ul>
 
             <div className="row-between" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Terminou as atividades de hoje?</span>
+              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Passo 2 de 4</span>
               <button className="btn btn-primary" onClick={() => scrollToPhase(3)}>
-                Ir para o Quiz (Passo 03) <ArrowRight size={15} />
+                Ir para Passo 03 · Quiz <ArrowRight size={15} />
               </button>
             </div>
           </div>
         )}
       </section>
 
-      {/* ==================== PASSO 03: MINI-QUIZ DE FIXAÇÃO ==================== */}
+      {/* PASSO 03: QUIZ */}
       <section
         id="phase-3"
         className={`phase-card ${activePhase === 3 ? 'is-current' : ''} ${phase3Done ? 'is-complete' : ''}`}
       >
         <button className="phase-header" onClick={() => setActivePhase(activePhase === 3 ? 4 : 3)}>
           <div className="row-gap" style={{ gap: 14 }}>
-            <span className="phase-num">{phase3Done ? <Check size={18} /> : '03'}</span>
+            <span className="phase-num">{phase3Done ? <Check size={17} /> : '03'}</span>
             <div>
-              <div style={{ fontWeight: 700, fontSize: 16.5 }}>
-                Teste Rápido de Fixação ({answeredQuizCount}/{week.q.length} respondidas)
+              <div style={{ fontWeight: 700, fontSize: 16 }}>
+                Teste de Fixação ({answeredQuizCount}/{week.q.length})
               </div>
-              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>
-                Confirme se você não cai nas pegadinhas de leitura de “{week.title}”.
-              </div>
+              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>Verifique se o conceito ficou claro na prática</div>
             </div>
           </div>
           {activePhase === 3 ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
@@ -477,9 +492,9 @@ export function TodayCockpit({
           <div className="phase-body">
             {answeredQuizCount > 0 && (
               <div className="row-between" style={{ marginTop: 10 }}>
-                <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Responda sem medo de errar — a explicação aparece na hora.</span>
+                <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Clique na alternativa correta</span>
                 <button className="btn btn-ghost btn-sm" onClick={() => onResetQuiz(week.w, week.q.length)}>
-                  ↺ Refazer quiz
+                  <RotateCcw size={13} /> Refazer
                 </button>
               </div>
             )}
@@ -489,7 +504,7 @@ export function TodayCockpit({
               const answered = picked !== undefined;
               return (
                 <div key={qi} className="quiz-q">
-                  <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 6 }}>
+                  <div style={{ fontWeight: 600, fontSize: 14.5, marginBottom: 6 }}>
                     {qi + 1}. {q.p}
                   </div>
                   {q.o.map((opt, oi) => {
@@ -506,7 +521,7 @@ export function TodayCockpit({
                   })}
                   {answered && (
                     <div style={{ marginTop: 10, fontSize: 13.5, color: 'var(--ink-soft)', padding: '9px 12px', borderRadius: 9, background: 'var(--surface)', border: '1px solid var(--border)' }}>
-                      <b>{picked === q.a ? '✓ Acertou!' : '✗ Atenção:'}</b> {q.e}
+                      <b>{picked === q.a ? 'Correto:' : 'Atenção:'}</b> {q.e}
                     </div>
                   )}
                 </div>
@@ -514,28 +529,26 @@ export function TodayCockpit({
             })}
 
             <div className="row-between" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Última etapa: encerrar o dia!</span>
+              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Passo 3 de 4</span>
               <button className="btn btn-primary" onClick={() => scrollToPhase(4)}>
-                Ir para Fechamento (Passo 04) <ArrowRight size={15} />
+                Ir para Passo 04 · Fechamento <ArrowRight size={15} />
               </button>
             </div>
           </div>
         )}
       </section>
 
-      {/* ==================== PASSO 04: FECHAMENTO & LAZER IMERSIVO ==================== */}
+      {/* PASSO 04: FECHAMENTO */}
       <section
         id="phase-4"
         className={`phase-card ${activePhase === 4 ? 'is-current' : ''} ${phase4Done ? 'is-complete' : ''}`}
       >
         <button className="phase-header" onClick={() => setActivePhase(activePhase === 4 ? 1 : 4)}>
           <div className="row-gap" style={{ gap: 14 }}>
-            <span className="phase-num">{phase4Done ? <Check size={18} /> : '04'}</span>
+            <span className="phase-num">{phase4Done ? <Check size={17} /> : '04'}</span>
             <div>
-              <div style={{ fontWeight: 700, fontSize: 16.5 }}>Fechamento do Dia &amp; Lazer em Inglês</div>
-              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>
-                Marque a sessão como concluída e some seus minutos extras jogando ou assistindo séries em inglês.
-              </div>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>Fechamento e Imersão Extra</div>
+              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>Registre tempo extra de jogos ou filmes e encerre o dia</div>
             </div>
           </div>
           {activePhase === 4 ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
@@ -544,47 +557,44 @@ export function TodayCockpit({
         {activePhase === 4 && (
           <div className="phase-body">
             <div className="card-soft" style={{ marginTop: 14, marginBottom: 14 }}>
-              <strong style={{ fontSize: 14, display: 'block', marginBottom: 4 }}>
-                ⚡ Bônus de Imersão (o que acelera você até B2 Alto / C1)
+              <strong style={{ fontSize: 14, display: 'block', marginBottom: 6 }}>
+                Lazer em inglês (soma na meta de 550h rumo ao C1)
               </strong>
-              <p style={{ fontSize: 13, color: 'var(--ink-soft)', marginBottom: 10 }}>
-                Jogou em inglês ou assistiu filme/série com legenda em inglês fora do estudo? Clique para somar ao seu total anual:
-              </p>
               <div className="row-gap">
                 <button className="btn btn-soft btn-sm" onClick={() => onLogImmersion(30, 'Jogo em inglês')}>
-                  +30 min 🎮 Jogo
+                  <Gamepad2 size={14} /> +30 min Jogo
                 </button>
-                <button className="btn btn-soft btn-sm" onClick={() => onLogImmersion(45, 'Filme / Série EN')}>
-                  +45 min 🎬 Filme / Série
+                <button className="btn btn-soft btn-sm" onClick={() => onLogImmersion(45, 'Filme ou série')}>
+                  <Film size={14} /> +45 min Filme/Série
                 </button>
                 <button className="btn btn-soft btn-sm" onClick={() => onLogImmersion(20, 'Leitura livre')}>
-                  +20 min 📖 Leitura
+                  <BookOpen size={14} /> +20 min Leitura
                 </button>
-                <button className="btn btn-soft btn-sm" onClick={() => onLogImmersion(60, 'Maratona EN')}>
-                  +60 min 🔥 Maratona
+                <button className="btn btn-soft btn-sm" onClick={() => onLogImmersion(60, 'Sessão longa')}>
+                  <Flame size={14} /> +60 min Maratona
                 </button>
               </div>
             </div>
 
             <div className="field">
-              <label>Nota rápida do dia (opcional — qual jogo, filme ou texto você usou?)</label>
+              <label>Anotação do dia (opcional)</label>
               <textarea
                 className="textarea"
                 rows={2}
                 value={state.notes[session.id] || ''}
                 onChange={(e) => onSaveNote(session.id, e.target.value)}
-                placeholder="Ex: Joguei 40 min de Hades em inglês / Assisti 1 episódio com legenda EN…"
+                placeholder="Ex: Joguei 40 min de Hades em inglês / Vi um episódio com legenda em inglês"
               />
             </div>
 
             <div className="row-gap">
               <button className={`btn btn-lg ${isDone ? 'btn-soft' : 'btn-ok'}`} style={{ flex: 1 }} onClick={handleCompleteAndNext}>
                 <CheckCircle2 size={18} />
-                {isDone ? 'Desmarcar este dia' : 'Concluir Dia e Avançar para o Próximo →'}
+                {isDone ? 'Desmarcar este dia' : 'Concluir dia e avançar'}
               </button>
               {session.isExam && (
                 <button className="btn btn-accent btn-lg" onClick={() => onNavigate('progress')}>
-                  Lançar notas do Check-up →
+                  Lançar notas do Check-up <ArrowRight size={16} />
                 </button>
               )}
             </div>
