@@ -122,4 +122,4 @@ export interface AppState {
 
 export type SyncStatus = 'local' | 'connecting' | 'synced' | 'syncing' | 'error';
 
-export type NavTab = 'today' | 'anki' | 'reader' | 'subtitles' | 'schedule' | 'progress' | 'cloud';
+export type NavTab = 'today' | 'anki' | 'reader' | 'subtitles' | 'schedule' | 'progress';

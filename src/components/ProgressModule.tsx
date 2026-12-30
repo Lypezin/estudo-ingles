@@ -91,6 +91,16 @@ export function ProgressModule({ state, onUpdateEval }: Props) {
 
   return (
     <div>
+      <div className="page-intro">
+        <div>
+          <span className="page-kicker">PAINEL DE EVOLUÇÃO &amp; CHECK-UPS MENSAIS</span>
+          <h1 className="page-title">Seu Progresso até o C1</h1>
+          <p className="page-desc">
+            Acompanhe suas horas reais (estudo + jogos/filmes), constância anual e as notas dos check-ups de fim de mês.
+          </p>
+        </div>
+      </div>
+
       {/* MEDIDOR DE NÍVEL RUMO AO B2 / C1 */}
       <div className="card">
         <div className="row-between" style={{ marginBottom: 12 }}>

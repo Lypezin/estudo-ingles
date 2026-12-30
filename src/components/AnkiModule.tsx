@@ -158,6 +158,16 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
 
   return (
     <div>
+      <div className="page-intro">
+        <div>
+          <span className="page-kicker">REPETIÇÃO ESPAÇADA · MOTOR FSRS-5</span>
+          <h1 className="page-title">Anki Próprio</h1>
+          <p className="page-desc">
+            Faça 10 min por dia: leia a frase, aperte <b>Espaço</b> para revelar o significado e avalie de <b>1 a 4</b>. O sistema agenda o dia exato de revisar antes de você esquecer.
+          </p>
+        </div>
+      </div>
+
       {/* BARRA SUPERIOR DE ESTATÍSTICAS FSRS */}
       <div className="topbar-metrics">
         <div className="kpi-card">

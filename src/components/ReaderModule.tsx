@@ -118,26 +118,27 @@ export function ReaderModule({ state, onAddCard, onAddWordsRead, onSaveText, onN
 
   return (
     <div>
-      {/* BARRA DE BIBLIOTECA & IMPORTAÇÃO .SRT */}
-      <div className="card">
-        <div className="row-between" style={{ marginBottom: 12 }}>
-          <div>
-            <h2>Leitor &amp; Minerador Interativo</h2>
-            <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 3 }}>
-              Cole artigos, lore de jogos ou suba uma legenda <code>.srt</code>. Clique em qualquer palavra para ver o sentido e mandar pro Anki FSRS em 1 clique!
-            </p>
-          </div>
-          <div className="row-gap">
-            <label className="btn btn-accent btn-sm" style={{ cursor: 'pointer' }}>
-              <Upload size={14} /> Importar .SRT / .TXT
-              <input type="file" accept=".srt,.txt" hidden onChange={handleFileUpload} />
-            </label>
-            <button className="btn btn-soft btn-sm" onClick={() => setEditMode((m) => !m)}>
-              {editMode ? '📖 Modo Leitura' : '✏️ Colar novo texto'}
-            </button>
-          </div>
+      <div className="page-intro">
+        <div>
+          <span className="page-kicker">LEITURA ATIVA &amp; MINERAÇÃO EM 1 CLIQUE</span>
+          <h1 className="page-title">Leitor Interativo</h1>
+          <p className="page-desc">
+            Escolha um texto graduado (A1→C1), cole um artigo ou importe uma legenda <code>.srt</code>. <b>Clique em qualquer palavra</b> para ver o sentido e enviá-la direto para o seu Anki.
+          </p>
         </div>
+        <div className="row-gap">
+          <label className="btn btn-accent btn-sm" style={{ cursor: 'pointer' }}>
+            <Upload size={14} /> Importar .SRT / .TXT
+            <input type="file" accept=".srt,.txt" hidden onChange={handleFileUpload} />
+          </label>
+          <button className="btn btn-soft btn-sm" onClick={() => setEditMode((m) => !m)}>
+            {editMode ? '📖 Modo Leitura' : '✏️ Colar novo texto'}
+          </button>
+        </div>
+      </div>
 
+      {/* BARRA DE BIBLIOTECA */}
+      <div className="card" style={{ padding: 16 }}>
         <div className="row-gap">
           {SAMPLE_READINGS.map((s) => (
             <button

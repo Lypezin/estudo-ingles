@@ -83,7 +83,9 @@ export function useLexisStore() {
   }, []);
 
   useEffect(() => {
-    document.body.classList.toggle('night', state.theme === 'night');
+    const isNight = state.theme === 'night';
+    document.body.classList.toggle('night', isNight);
+    document.documentElement.classList.toggle('night', isNight);
   }, [state.theme]);
 
   // Pull inicial e sincronização inteligente (mais recente vence)

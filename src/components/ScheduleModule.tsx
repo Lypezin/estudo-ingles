@@ -56,16 +56,17 @@ export function ScheduleModule({ state, selectedMonth, onSelectMonth, onOpenSess
   const mo = MONTHS[selectedMonth - 1];
 
   return (
-    <div className="card">
-      <div className="row-between" style={{ marginBottom: 14 }}>
+    <div>
+      <div className="page-intro">
         <div>
-          <h2>Mapa 2027 · Trilha Acelerada (B2 Alto → C1)</h2>
-          <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 3 }}>
-            <b>Semestre 1 (Jan–Jun):</b> toda a gramática de leitura até B1+. <b>Semestre 2 (Jul–Dez):</b> acelerador B2→C1 (jogos, cinema 175+ WPM, vocabulário e livros).
+          <span className="page-kicker">MAPA ANUAL · 52 SEMANAS (313 SESSÕES)</span>
+          <h1 className="page-title">Trilha 2027 · A1 → C1</h1>
+          <p className="page-desc">
+            <b>Jan–Jun:</b> toda a gramática de leitura até B1+. <b>Jul–Dez:</b> acelerador B2→C1. Clique em qualquer dia para abri-lo no roteiro passo a passo.
           </p>
         </div>
         <button
-          className="btn btn-soft btn-sm"
+          className="btn btn-primary btn-sm"
           onClick={() => {
             const next = SESSIONS.find((s) => !state.done[s.id]);
             if (next) onOpenSession(next.id);
@@ -74,6 +75,8 @@ export function ScheduleModule({ state, selectedMonth, onSelectMonth, onOpenSess
           Ir para próxima pendente →
         </button>
       </div>
+
+      <div className="card">
 
       {/* 12 MESES */}
       <div className="month-strip">
@@ -186,6 +189,7 @@ export function ScheduleModule({ state, selectedMonth, onSelectMonth, onOpenSess
           Nenhuma sessão encontrada com esse filtro.
         </div>
       )}
+      </div>
     </div>
   );
 }
