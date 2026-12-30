@@ -11,9 +11,9 @@ export const MONTHS: MonthMeta[] = [
   { m: 7, name: 'Julho', short: 'Jul', semester: 2, phase: 3, level: 'B2', exam: '2027-07-31', goal: 'Início do Acelerador B2→C1: documentação técnica, variações (by/to) e conectores sofisticados.' },
   { m: 8, name: 'Agosto', short: 'Ago', semester: 2, phase: 3, level: 'B2', exam: '2027-08-28', goal: 'Domínio de Jogos/RPG & Vocabulário: verbos de mecânicas, inferência e morfologia multiplicadora.' },
   { m: 9, name: 'Setembro', short: 'Set', semester: 2, phase: 3, level: 'B2+', exam: '2027-09-25', goal: 'Filmes e Legendas a 155+ WPM: elipses, falas cortadas, sarcasmo, especulação e idioms I.' },
-  { m: 10, name: 'Outubro', short: 'Out', semester: 2, phase: 4, level: 'B2→C1', exam: '2027-10-30', goal: 'Artigos e Livros: leitura crítica, inversões literárias, collocations e falsos amigos C1.' },
-  { m: 11, name: 'Novembro', short: 'Nov', semester: 2, phase: 4, level: 'C1', exam: '2027-11-27', goal: 'Fluência real em mídia: subtexto, gírias modernas, textos longos (1.500+ palavras) e 175 WPM.' },
-  { m: 12, name: 'Dezembro', short: 'Dez', semester: 2, phase: 4, level: 'C1', exam: '2027-12-31', goal: 'Autonomia integral em RPGs densos, filmes sem pausa, jornalismo C1 e plano livre 2028.' }
+  { m: 10, name: 'Outubro', short: 'Out', semester: 2, phase: 4, level: 'B2+', exam: '2027-10-30', goal: 'Artigos e livros: leitura crítica, inversões literárias, collocations e falsos amigos.' },
+  { m: 11, name: 'Novembro', short: 'Nov', semester: 2, phase: 4, level: 'B2→C1', exam: '2027-11-27', goal: 'Fluência real em mídia: subtexto, gírias modernas, textos longos (1.500+ palavras) e 175 WPM.' },
+  { m: 12, name: 'Dezembro', short: 'Dez', semester: 2, phase: 4, level: 'C1', exam: '2027-12-31', goal: 'Autonomia integral em RPGs densos, filmes sem pausa, jornalismo C1 e manutenção livre em 2028.' }
 ];
 
 export const LINKS = {
@@ -39,7 +39,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
     ex: {
       t: ['I replaced my PC because it was slow, to run modern games smoothly.', 'Troquei meu PC porque estava lento (motivo), para rodar jogos modernos com fluidez (finalidade).'],
       g: ['Collect 5 herbs before sunset to unlock the healing potion.', 'Colete 5 ervas (ação e quantidade) antes do pôr do sol (prazo) para desbloquear a poção.'],
-      m: ['I usually watch series with English subtitles, though I still miss fast jokes.', 'Geralmente assisto séries com legendas em inglês, embora ainda perca piadas rápidas.']
+      m: ['I usually watch series with English subtitles, though I still miss fast jokes.', 'Geralmente assisto a séries com legendas em inglês, embora ainda perca piadas rápidas.']
     },
     mission: 'Faça sua primeira rodada no Anki, teste o Leitor clicando em 3 palavras e experimente a cena A1 (95 WPM) na guia Legendas.',
     q: [
@@ -98,7 +98,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
     trap: '"Left" pode ser "esquerda" OU passado de "leave" ("He left early" = saiu cedo). E "-ed" com "is/are" vira estado atual ("The door is locked" = está trancada), não ação passada!',
     ex: {
       t: ['The developer released a demo last month and quickly found a huge audience.', 'O desenvolvedor lançou uma demo mês passado e logo encontrou um público enorme.'],
-      g: ['A hooded stranger left this note and took the map before the guards woke up.', 'Um estranho encapuzado deixou este bilhete e levou o mapa antes dos guardas acordarem.'],
+      g: ['A hooded stranger left this note and took the map before the guards woke up.', 'Um estranho encapuzado deixou este bilhete e levou o mapa antes de os guardas acordarem.'],
       m: ['I knew it! She saw the whole thing and went straight to the captain.', 'Eu sabia! Ela viu tudo e foi direto falar com o capitão.']
     },
     mission: 'Abra uma página de lore no seu jogo ou um texto no Leitor Interativo e clique em qualquer verbo irregular passado que não reconhecer de primeira para salvar no Anki.',
@@ -114,7 +114,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
     ex: {
       t: ["The update didn't fix audio stutter, but the next hotfix will address it.", 'A atualização não corrigiu o travamento de áudio, mas o próximo hotfix vai resolver.'],
       g: ["Exiting now will cancel the raid, and enemies won't drop loot twice.", 'Sair agora vai cancelar a invasão, e inimigos não vão dropar saque duas vezes.'],
-      m: ["I DID warn you! Trust me, he won't listen to anyone tonight.", 'Eu AVISEI você sim! Confia em mim, ele não vai ouvir ninguém hoje à noite.']
+      m: ["I DID warn you! Trust me, he won't listen to anyone tonight.", 'Eu avisei você, sim! Confie em mim, ele não vai ouvir ninguém hoje à noite.']
     },
     mission: 'Treine a cena "The Tavern Quest" no Treinador de Legendas (115 WPM) reparando na velocidade com que você reconhece "\'ll" e "won\'t".',
     q: [
@@ -144,7 +144,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
     ex: {
       t: ['The studio delayed launch because of server load, to guarantee a smooth debut.', 'O estúdio adiou o lançamento por causa da carga no servidor (motivo), para garantir uma estreia estável (finalidade).'],
       g: ['Since your torch went out, use the flare to illuminate the cavern.', 'Já que sua tocha apagou (motivo), use o sinalizador para iluminar a caverna (objetivo).'],
-      m: ["I came back to warn you, so grab your coat — we're leaving because they found us.", 'Voltei para te avisar, então pega o casaco — vamos sair porque nos acharam.']
+      m: ["I came back to warn you, so grab your coat — we're leaving because they found us.", 'Voltei para avisar você, então pegue o casaco — vamos sair porque nos acharam.']
     },
     mission: 'Em 5 frases reais da sua leitura ou jogo desta semana, destaque mentalmente [CAUSA] vs. [OBJETIVO] vs. [CONSEQUÊNCIA].',
     q: [
@@ -189,7 +189,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
     ex: {
       t: ['Claim your free copy by Sunday; the event discount runs until midnight.', 'Resgate sua cópia grátis até domingo (prazo); o desconto vai até meia-noite (duração).'],
       g: ['Defeat the guardian within 90 seconds to unlock the secret achievement.', 'Derrote o guardião dentro de 90 segundos para liberar a conquista secreta.'],
-      m: ["Wait right here till I signal you — don't move a muscle before then.", 'Espere bem aqui até eu te dar sinal — não mova um músculo antes disso.']
+      m: ["Wait right here till I signal you — don't move a muscle before then.", 'Espere bem aqui até eu dar sinal — não mova um músculo antes disso.']
     },
     mission: 'Verifique prazos e durações reais em eventos de jogos ou avisos de serviço diferenciando "by", "until" e "within".',
     q: [
@@ -259,7 +259,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
   },
   15: {
     w: 15, tier: 'B1', title: 'Sequência & Instruções · Once, As Soon As, By The Time', focus: 'first · before · after · once · as soon as · while · by the time · make sure',
-    guide: 'Em tutoriais, puzzles e narrativas, a ordem das palavras nem sempre é a ordem do tempo! "Once" (no início) = assim que / uma vez que; "while" = enquanto; "by the time" = quando (algo JÁ tinha ocorrido antes!).',
+    guide: 'Em tutoriais, puzzles e narrativas, a ordem das palavras nem sempre é a ordem do tempo! "Once" (no início) = assim que / uma vez que; "while" = enquanto; "by the time" + Past Perfect ("had + particípio") marca algo que JÁ tinha ocorrido antes de outro evento passado.',
     trap: '"By the time we got there, the ship had sailed" = Quando chegamos, o navio JÁ tinha zarpado (chegamos atrasados!).',
     ex: {
       t: ['Make sure you back up your saves prior to installing; once updated, restart the app.', 'Certifique-se de fazer backup antes de instalar; uma vez atualizado, reinicie o app.'],
@@ -308,7 +308,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
     trap: 'Sempre troque "unless" mentalmente por "se não": "The trap won\'t disarm unless you cut the green wire" = "A armadilha não desarma SE NÃO cortar o fio verde".',
     ex: {
       t: ['The app syncs automatically as long as you are signed in, unless offline mode is enabled.', 'O app sincroniza automaticamente contanto que esteja logado, a menos que o modo offline esteja ligado.'],
-      g: ['Carry an antidote in case spiders ambush you. Even if you block, acid still drains armor.', 'Leve antídoto por precaução caso aranhas te embosquem. Mesmo que bloqueie, o ácido ainda corrói a armadura.'],
+      g: ['Carry an antidote in case spiders ambush you. Even if you block, acid still drains armor.', 'Leve antídoto por precaução caso aranhas embosquem você. Mesmo que bloqueie, o ácido ainda corrói a armadura.'],
       m: ["I'll help you, provided that nobody gets left behind.", 'Eu te ajudo, contanto que ninguém seja deixado para trás.']
     },
     mission: 'Leia 5 habilidades passivas de um jogo identificando cada condição ("If / Unless / While / Even if").',
@@ -399,7 +399,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
     ex: {
       t: ['What seemed like a small delay turned out to be a complete engine rewrite.', 'O que parecia um pequeno atraso acabou se revelando uma reescrita total da engine.'],
       g: ["Once you figure out the boss's rhythm, you can pull off a no-hit victory.", 'Assim que você decifrar o ritmo do chefe, consegue emplacar uma vitória sem tomar dano.'],
-      m: ["He never showed up, so we ended up watching two movies — don't bring it up tomorrow, okay?", 'Ele nem apareceu, então acabamos vendo dois filmes — não toca nesse assunto amanhã, tá?']
+      m: ["He never showed up, so we ended up watching two movies — don't bring it up tomorrow, okay?", 'Ele nem apareceu, então acabamos vendo dois filmes — não toque nesse assunto amanhã, combinado?']
     },
     mission: 'Assista a 25 min de série com legenda EN contando quantos desses 9 phrasal verbs aparecem — você vai se surpreender!',
     q: [
@@ -431,7 +431,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
       g: ['Chapter One complete: all core mechanics unlocked. Welcome to high-rank territory.', 'Capítulo Um concluído: todas as mecânicas centrais desbloqueadas. Bem-vindo ao território avançado.'],
       m: ["Look how far we've come — and we're just getting started.", 'Olha o quão longe chegamos — e estamos só começando.']
     },
-    mission: 'Faça o Check-up de Junho (nível B1), confira seu gráfico na aba Evolução e compare seu WPM atual com o de Janeiro!',
+    mission: 'Faça o Check-up de junho (nível B1), confira seu gráfico na aba Evolução e compare seu WPM atual com o de janeiro.',
     q: [
       { p: 'Qual é a principal alavanca para saltar de B1 para B2 alto / C1 em compreensão de leitura e legendas?', o: ['Decorar listas de regras raras', 'Volume de vocabulário em contexto + leitura extensa + ritmo de legendas (WPM)', 'Estudar pronúncia para falar'], a: 1, e: 'A partir do B1, vocabulário (3.000→5.000+ palavras) e exposição fluida definem o salto B2→C1.' },
       { p: 'Frase de revisão: "Despite losing our map, we eventually figured out the route." Eles acharam o caminho?', o: ['Não, se perderam para sempre', 'Sim — com o tempo acabaram descobrindo a rota, apesar de perder o mapa', 'Desistiram'], a: 1, e: '"Despite" (apesar de) + "eventually" (com o tempo/por fim) + "figured out" (descobriram).' }
@@ -472,7 +472,7 @@ Object.assign(WEEKS, {
   },
   29: {
     w: 29, tier: 'B2', title: 'Conectores B2 · Despite, Whereas, Nonetheless & Provided', focus: 'despite · in spite of · whereas · nevertheless · nonetheless · albeit · given that',
-    guide: 'Em artigos longos e RPGs bem escritos, os conectores ficam mais ricos: "despite / in spite of" (apesar de), "whereas" (ao passo que), "nonetheless / nevertheless" (mesmo assim), "albeit" (embora / ainda que curto: "short, albeit brilliant"), "given that" (dado que / considerando que).',
+    guide: 'Em artigos longos e RPGs bem escritos, os conectores ficam mais ricos: "despite / in spite of" (apesar de), "whereas" (ao passo que), "nonetheless / nevertheless" (mesmo assim), "albeit" (embora curto: "short, albeit brilliant"), "given that" (dado que). Atenção também aos 4 usos de "as": enquanto ("As I walked in"), já que ("As it was late"), conforme ("As expected") e comparação ("as fast as").',
     trap: '"Albeit" parece estranho mas é super fácil: sempre troque por "embora" ("It worked, albeit slowly" = Funcionou, embora devagar).',
     ex: {
       t: ['The port runs smoothly, albeit with minor frame pacing dips; nonetheless, it is a triumph.', 'A versão roda com fluidez, embora com leves quedas de ritmo; mesmo assim, é um triunfo.'],
@@ -491,7 +491,7 @@ Object.assign(WEEKS, {
     trap: 'Confundir "the former" (primeiro) com "the latter" (segundo/último) inverte toda a conclusão de comparações técnicas!',
     ex: {
       t: ['The update compresses audio assets, thereby cutting install size by 15 GB.', 'A atualização comprime arquivos de áudio, com isso reduzindo o tamanho instalado em 15 GB.'],
-      g: ['Between poison and frost, the latter slows bosses; choose wisely, otherwise phase two will overwhelm you.', 'Entre veneno e gelo, o segundo (gelo) desacelera chefes; escolha bem, caso contrário a fase dois vai te atropelar.'],
+      g: ['Between poison and frost, the latter slows bosses; choose wisely, otherwise phase two will overwhelm you.', 'Entre veneno e gelo, o segundo (gelo) desacelera chefes; escolha bem, caso contrário a fase dois vai atropelar você.'],
       m: ["Keep your voice down, otherwise security will spot us. Meanwhile, I'll disable the cameras.", 'Abaixe a voz, senão a segurança nos vê. Enquanto isso, vou desativar as câmeras.']
     },
     mission: 'Complete sua revisão do baralho "Alta Frequência B1→C1" no Anki e confira sua retenção.',
@@ -551,7 +551,7 @@ Object.assign(WEEKS, {
     trap: 'Verbos expressivos substituem "walk/look/say": "glanced" (deu uma olhada rápida), "stared" (encarou), "stumbled" (tropeçou), "crept" (rastejou/andou na ponta dos pés), "whispered / muttered / snapped".',
     ex: {
       t: ['Driven by curiosity, readers often dive into hundreds of pages of world-building lore.', 'Impulsionados pela curiosidade, leitores mergulham em centenas de páginas de construção de mundo.'],
-      g: ['Hidden beneath moss-covered stones, the inscription warned travelers not to linger after dusk.', 'Escondida sob pedras cobertas de musgo, a inscrição alertava viajantes a não permanecer após o anoitecer.'],
+      g: ['Hidden beneath moss-covered stones, the inscription warned travelers not to linger after dusk.', 'Escondida sob pedras cobertas de musgo, a inscrição alertava viajantes para não permanecerem após o anoitecer.'],
       m: ['Peeking through the blinds, she watched the black sedan pull away.', 'Espiando pela persiana, ela observou o sedã preto arrancar e sair.']
     },
     mission: 'Leia 3 entradas de codex/diário em um RPG (ou conto B2) no Leitor Interativo salvando verbos descritivos bacanas.',
@@ -582,9 +582,9 @@ Object.assign(WEEKS, {
     ex: {
       t: ['Understatement is a staple of British journalism: "somewhat disappointing" often signals failure.', 'Suavização é marca do jornalismo britânico: "um tanto decepcionante" costuma sinalizar fracasso.'],
       g: ['"Oh, lovely — another poisoned swamp," sighed the archer. "Just what I was hoping for."', '"Ah, adorável — outro pântano envenenado", suspirou a arqueira. "Era tudo que eu queria" (ironia!).'],
-      m: ['"Would you mind sliding over a bit?" — "Not at all, help yourself."', '"Se importaria de chegar um pouco pro lado?" — "De forma alguma, fique à vontade."']
+      m: ['"Would you mind sliding over a bit?" — "Not at all, help yourself."', '"Se importaria de chegar um pouco para o lado?" — "De forma alguma, fique à vontade."']
     },
-    mission: 'Assista 25 min de uma série de humor/sarcasmo (The Office, Brooklyn 99, Severance, House) com legenda EN pescando 3 falas irônicas.',
+    mission: 'Assista a 25 min de uma série de humor/sarcasmo (The Office, Brooklyn Nine-Nine, Severance, House) com legenda EN pescando 3 falas irônicas.',
     q: [
       { p: 'Diálogo: "Would you mind lowering the volume?" — "Not at all." A pessoa vai abaixar o volume?', o: ['Não, ela recusou', 'Sim — ela não se importa e vai abaixar', 'Ficou brava'], a: 1, e: '"Not at all" responde negativamente a "você se importaria?", concedendo o pedido.' },
       { p: 'Cena: o personagem derruba a única chave num ralo e o amigo diz "Nice going, genius." Qual o sentido?', o: ['Elogio sincero', 'Sarcasmo / bronca ("Mandou bem hein, gênio...")', 'Dúvida'], a: 1, e: '"Nice going" em contexto de erro é ironia clássica.' }
@@ -636,7 +636,7 @@ Object.assign(WEEKS, {
     ]
   },
   40: {
-    w: 40, tier: 'C1', title: 'Inversões & Ênfase em Livros e Artigos C1', focus: 'Not only did... · Never have I... · Little did he know · Had I known · Were it not for',
+    w: 40, tier: 'B2', title: 'Inversões & Ênfase em Livros e Artigos B2→C1', focus: 'Not only did... · Never have I... · Little did he know · Had I known · Were it not for',
     guide: 'Padrão clássico de livros, jornalismo C1 e RPGs épicos: quando a frase começa com expressão negativa ou restritiva ("Never", "Not only", "Rarely", "Little"), o inglês INVERTE o auxiliar antes do sujeito (como se fosse pergunta, mas NÃO é pergunta!).',
     trap: 'Também existe o "if" invisível com inversão: "Had I known..." = "If I had known..." (Se eu tivesse sabido!). "Should you need help..." = "If you should need help..." (Caso precise de ajuda!).',
     ex: {
@@ -651,7 +651,7 @@ Object.assign(WEEKS, {
     ]
   },
   41: {
-    w: 41, tier: 'C1', title: 'Expressões Idiomáticas II & Collocations de Alto Nível', focus: 'take for granted · pay off · make a point · on the verge of · at stake · in the long run · backfire',
+    w: 41, tier: 'B2', title: 'Expressões Idiomáticas II & Collocations de Alto Nível', focus: 'take for granted · pay off · make a point · on the verge of · at stake · in the long run · backfire',
     guide: 'Inglês C1 soa natural pelas "collocations" (combinações fixas que nativos usam juntas): "at stake" (em jogo/risco), "on the verge of" (à beira de), "in the long run" (a longo prazo), "backfire" (sair pela culatra), "take for granted" (dar como garantido).',
     trap: '"Backfire" é ótimo em filmes e games: "Our plan backfired!" = "Nosso plano saiu pela culatra / deu o efeito oposto!".',
     ex: {
@@ -666,7 +666,7 @@ Object.assign(WEEKS, {
     ]
   },
   42: {
-    w: 42, tier: 'C1', title: 'Falsos Amigos Avançados (Armadilhas para Brasileiros)', focus: 'actually · pretend · eventually · comprehensive · resume · sensible vs sensitive · sympathetic · assume · attend',
+    w: 42, tier: 'B2', title: 'Falsos Amigos Avançados (Armadilhas para Brasileiros)', focus: 'actually · pretend · eventually · comprehensive · resume · sensible vs sensitive · sympathetic · assume · attend',
     guide: 'Os falsos cognatos que derrubam até leitores experientes: "comprehensive" (abrangente/completo, NÃO compreensivo!), "sensible" (sensato/razoável) vs. "sensitive" (sensível), "sympathetic" (solidário/empático, NÃO simpático!), "resume" (retomar, ex: "Resume game"!), "assume" (presumir/supor).',
     trap: 'Também cuidado com "novel" (romance/livro OU inovador!), "support" (apoiar/dar suporte — NÃO "suportar" de aguentar, que é "stand / put up with"!), "fabric" (tecido, NÃO fábrica!).',
     ex: {
@@ -717,7 +717,7 @@ Object.assign(WEEKS, {
     ex: {
       t: ['In prestige television, characters often deflect uncomfortable questions rather than answering directly.', 'Na TV de prestígio, personagens costumam desviar de perguntas incômodas em vez de responder direto.'],
       g: ['"A curious choice of words," the chancellor murmured, his smile never reaching his eyes.', '"Curiosa escolha de palavras", murmurou o chanceler, o sorriso nunca chegando aos olhos (ameaça velada!).'],
-      m: ['[deadpan] "Yes, because hiding evidence has worked out so well for you in the past."', '[tom impassível/sério] "Sim, porque esconder provas deu super certo pra você no passado."']
+      m: ['[deadpan] "Yes, because hiding evidence has worked out so well for you in the past."', '[tom impassível/sério] "Sim, porque esconder provas deu muito certo para você no passado."']
     },
     mission: 'Assista a 30 min de um drama ou suspense complexo com legenda EN [CC] acompanhando tanto as falas quanto o subtexto.',
     q: [
@@ -747,7 +747,7 @@ Object.assign(WEEKS, {
     ex: {
       t: ['Peripheral reading lets your eyes absorb entire subtitle lines in two fixations rather than eight.', 'A leitura periférica permite que seus olhos absorvam linhas inteiras em duas fixações em vez de oito.'],
       g: ['Fast combat banter during boss fights mirrors movie subtitles — catch the core verb and move!', 'Falas rápidas durante chefes lembram legendas de filme — pegue o verbo principal e siga!'],
-      m: ["Wait — did he just say we're out of fuel, or that the gauge is busted? Either way, brace yourself!", 'Espera — ele acabou de dizer que estamos sem combustível ou que o marcador quebrou? De qualquer jeito, se segura!']
+      m: ["Wait — did he just say we're out of fuel, or that the gauge is busted? Either way, brace yourself!", 'Espera — ele acabou de dizer que estamos sem combustível ou que o marcador quebrou? De qualquer jeito, prepare-se!']
     },
     mission: 'Bata seu recorde no Treinador de Legendas (tente 175 ou 185 WPM com 100% nas perguntas!) e assista a 1 episódio inteiro SEM PAUSAR.',
     q: [
@@ -764,7 +764,7 @@ Object.assign(WEEKS, {
       g: ['"I reckon this path is dodgy, mate — better keep your blade drawn."', '"Eu acho que esse caminho é suspeito, parceiro — melhor manter a lâmina sacada."'],
       m: ["I'm absolutely knackered! That queue took ages, and the ending was total rubbish — I'm gutted.", 'Estou absolutamente exausto! Aquela fila levou séculos, e o final foi uma porcaria — estou arrasado.']
     },
-    mission: 'Assista 25 min de uma série ou filme britânico com legenda EN reparando em "reckon", "cheers", "dodgy" e "mate".',
+    mission: 'Assista a 25 min de uma série ou filme britânico com legenda EN reparando em "reckon", "cheers", "dodgy" e "mate".',
     q: [
       { p: 'Legenda britânica: "I reckon we\'ll make it before the pub closes." O que "reckon" significa?', o: ['Reconhecer', 'Achar / estimar / acreditar ("Eu acho que...")', 'Recusar'], a: 1, e: '"Reckon" é muito usado no Reino Unido e Austrália significando "achar/pensar".' },
       { p: 'Diálogo UK: "He was gutted when his team lost in the last minute." Como ele ficou?', o: ['Super feliz', 'Arrasado / muito decepcionado', 'Com fome'], a: 1, e: '"Gutted" = devastado / extremamente decepcionado.' }
@@ -779,7 +779,7 @@ Object.assign(WEEKS, {
       g: ['"Diplomacy is a fragile bargain, Commander. Break faith once, and neither faction will heed your counsel."', '"Diplomacia é um acordo frágil, Comandante. Quebre a confiança uma vez e nenhuma facção dará ouvidos ao seu conselho."'],
       m: ["We're past the point of no return — every alliance we've forged gets tested tonight.", 'Passamos do ponto sem volta — cada aliança que forjamos será testada hoje à noite.']
     },
-    mission: 'Faça 2 sessões de 45 min de um jogo rico em texto 100% em inglês, registrando o tempo no Rastreador de Imersão.',
+    mission: 'Faça 2 sessões de 45 min de um jogo rico em texto 100% em inglês, registrando o tempo em Lazer em inglês (Passo 04).',
     q: [
       { p: 'Diálogo de RPG: "Heed my warning, or pay the price." O que significa "heed"?', o: ['Ignorar', 'Dar ouvidos / prestar atenção cuidadosa a', 'Esconder'], a: 1, e: '"Heed" = dar atenção/seguir (muito comum em RPGs e literatura!).' },
       { p: 'Frase: "We\'re past the point of no return." Qual a situação?', o: ['Podemos cancelar e voltar fácil', 'Não há mais como voltar atrás', 'Ainda não começamos'], a: 1, e: '"Point of no return" = ponto sem volta.' }
@@ -802,8 +802,8 @@ Object.assign(WEEKS, {
   },
   51: {
     w: 51, tier: 'C1', title: 'Jornalismo, Essays & Documentação C1', focus: 'textos autênticos C1 · argumentos complexos · síntese de leitura',
-    guide: 'Penúltima semana! Teste seu nível de leitura nos textos mais desafiadores da internet real: reportagens investigativas, ensaios culturais, documentação técnica de software ou um capítulo de livro não-adaptado em inglês.',
-    trap: 'Compare como você lia em janeiro (texto A2 de 150 palavras) com o que lê agora sem esforço. O ganho de vocabulário composto ao longo do ano é silencioso até você olhar para trás!',
+    guide: 'Penúltima semana! Teste seu nível de leitura nos textos mais desafiadores da internet real: reportagens investigativas, ensaios culturais, documentação técnica de software ou um capítulo de livro não adaptado em inglês.',
+    trap: 'Compare como você lia em janeiro (texto A1/A2 de ~150 palavras) com o que lê agora sem esforço. O ganho de vocabulário composto ao longo do ano é silencioso até você olhar para trás.',
     ex: {
       t: ['Though daunting at first, sustained daily input compounds into effortless comprehension over twelve months.', 'Embora assustador no início, o contato diário sustentado se acumula em compreensão sem esforço ao longo de doze meses.'],
       g: ['Endgame content unlocked: you can now read wikis, guides, devlogs, and discussions straight from the source.', 'Conteúdo endgame liberado: agora você lê wikis, guias, devlogs e discussões direto da fonte.'],
@@ -932,7 +932,7 @@ export function getStepsForSession(s: StudySession, pace: '60' | '25'): SessionS
       : [
           { min: 15, title: 'Leitura de calibragem (A1 ou A2)', desc: 'Comece pelo texto A1 no Leitor ou teste "A message to a new friend" (A2) sem tradutor para medir seu ponto de partida.', actionTab: 'reader', actionText: 'Abrir Leitor A1', link: 'https://learnenglish.britishcouncil.org/skills/reading/a2-reading/message-new-friend', linkText: 'Testar texto A2' },
           { min: 15, title: 'Estreia no Anki (meta de 10 novos)', desc: 'Estude os primeiros cartões de Diagnóstico & Armadilhas usando Espaço e as teclas 1 a 4.', actionTab: 'anki', actionText: 'Abrir Anki' },
-          { min: 20, title: 'Primeira sessão com legendas em inglês', desc: 'Rode 2 cenas A1 na guia Legendas (95–100 WPM) ou assista 15 min de série leve usando Language Reactor.', actionTab: 'subtitles', actionText: 'Abrir Legendas', link: LINKS.lr, linkText: 'Language Reactor' },
+          { min: 20, title: 'Primeira sessão com legendas em inglês', desc: 'Rode 2 cenas A1 na guia Legendas (95–100 WPM) ou assista a 15 min de série leve usando Language Reactor.', actionTab: 'subtitles', actionText: 'Abrir Legendas', link: LINKS.lr, linkText: 'Language Reactor' },
           { min: 10, title: 'Escolher seu primeiro jogo em inglês', desc: 'Escolha um jogo com diálogo pausável (RPG ou indie) para começar amanhã.' }
         ];
   }
@@ -997,7 +997,7 @@ export function getStepsForSession(s: StudySession, pace: '60' | '25'): SessionS
   if (s.dow === 4) {
     return [
       { min: tAnki, title: 'Anki — baralho Filmes & Legendas EN', desc: 'Revise os cartões com áudio ligado para associar escrita e som.', actionTab: 'anki', actionText: 'Abrir Anki' },
-      { min: tMain, title: 'Treino de legendas + filme ou série em inglês', desc: 'Aqueça com 1 cena na guia Legendas (com tradução oculta na segunda passada) e assista 25 min de série/filme com legenda em inglês.', actionTab: 'subtitles', actionText: 'Abrir Legendas', link: LINKS.lr, linkText: 'Language Reactor' },
+      { min: tMain, title: 'Treino de legendas + filme ou série em inglês', desc: 'Aqueça com 1 cena na guia Legendas (com tradução oculta na segunda passada) e assista a 25 min de série ou filme com legenda em inglês.', actionTab: 'subtitles', actionText: 'Abrir Legendas', link: LINKS.lr, linkText: 'Language Reactor' },
       { min: tMine, title: 'Minerar 1 cena curta (2–3 min)', desc: 'Volte em um trecho marcante ou importe um arquivo .srt no Leitor e salve 3 falas reais no Anki.' }
     ];
   }

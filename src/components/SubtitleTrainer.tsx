@@ -14,14 +14,22 @@ import {
   Plus,
   FileText,
   Film,
-  Info
+  Info,
+  Compass,
+  X
 } from 'lucide-react';
 import type { DeckName, SRSCard } from '../types';
 import { SUBTITLE_SCENES, type SubtitleLine, type SubtitleScene } from '../data/readerLibrary';
-import { parseSrtContent, speakEnglish } from '../lib/utils';
+import type { CefrLevel } from '../data/immersionGuide';
+import { lookupEnglishWord, normalizeWord, parseSrtContent, speakEnglish, type WordLookupResult } from '../lib/utils';
+import { ImmersionGuide } from './ImmersionGuide';
 
 interface Props {
   bestWpm: number;
+  currentLevel?: CefrLevel;
+  initialSubMode?: 'trainer' | 'guide';
+  initialGuideLevel?: CefrLevel;
+  onConsumeDeepLink?: () => void;
   onRecordWpm: (wpm: number) => void;
   onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; source: SRSCard['source'] }) => void;
   onNotify: (msg: string) => void;
@@ -35,24 +43,58 @@ const SPEED_PRESETS = [
   { wpm: 185, label: '185 WPM · C1' }
 ];
 
-type LevelFilter = 'ALL' | 'A1' | 'A2' | 'B1' | 'B2' | 'C1';
+type LevelFilter = 'ALL' | CefrLevel;
 
-export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: Props) {
+export function SubtitleTrainer({
+  bestWpm,
+  currentLevel = 'A1',
+  initialSubMode = 'trainer',
+  initialGuideLevel,
+  onConsumeDeepLink,
+  onRecordWpm,
+  onAddCard,
+  onNotify
+}: Props) {
+  const [subMode, setSubMode] = useState<'trainer' | 'guide'>(initialSubMode);
+  const [guideLevel, setGuideLevel] = useState<CefrLevel>(initialGuideLevel || currentLevel);
+
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('ALL');
   const [scene, setScene] = useState<SubtitleScene>(SUBTITLE_SCENES[0]);
   const [wpm, setWpm] = useState<number>(SUBTITLE_SCENES[0].recommendedWpm);
   const [playing, setPlaying] = useState(false);
+  const [hasStarted, setHasStarted] = useState(false);
   const [lineIdx, setLineIdx] = useState(0);
   const [finished, setFinished] = useState(false);
   const [withVoice, setWithVoice] = useState(true);
 
-  // Tradução simultânea (ON / OFF) + espiar apenas a fala atual + tradutor on-the-fly para .SRT importado
   const [showTranslation, setShowTranslation] = useState(true);
   const [peekCurrent, setPeekCurrent] = useState(false);
   const [autoPtCache, setAutoPtCache] = useState<Record<string, string>>({});
   const [showFullScript, setShowFullScript] = useState(false);
   const [answers, setAnswers] = useState<Record<number, number>>({});
+
+  // Popover interativo ao clicar em palavras dentro da legenda (estilo FluentU / Language Reactor)
+  const [clickedWord, setClickedWord] = useState<string>('');
+  const [wordLookup, setWordLookup] = useState<WordLookupResult | null>(null);
+  const [loadingWord, setLoadingWord] = useState(false);
+
   const timerRef = useRef<number | null>(null);
+  const recordedRunRef = useRef(false);
+
+  useEffect(() => {
+    if (initialSubMode === 'guide') {
+      setSubMode('guide');
+      if (initialGuideLevel) setGuideLevel(initialGuideLevel);
+      onConsumeDeepLink?.();
+    }
+  }, [initialSubMode, initialGuideLevel, onConsumeDeepLink]);
+
+  // Cancela áudio ao sair da aba
+  useEffect(() => {
+    return () => {
+      window.speechSynthesis?.cancel();
+    };
+  }, []);
 
   const currentLine: SubtitleLine | undefined = scene.lines[lineIdx];
   const visibleScenes = useMemo(
@@ -60,7 +102,6 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
     [levelFilter]
   );
 
-  // Tradução automática sob demanda quando o usuário importa um .SRT sem tradução PT
   useEffect(() => {
     if (!currentLine || currentLine.pt || (!showTranslation && !peekCurrent)) return;
     if (autoPtCache[currentLine.en]) return;
@@ -82,25 +123,36 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
   const resolvedPt = currentLine ? currentLine.pt || autoPtCache[currentLine.en] || 'Traduzindo fala…' : '';
 
   const durationMsForLine = (line: string, speedWpm: number) => {
-    const words = Math.max(4, (line.match(/[A-Za-z']+/g) || []).length);
+    const words = Math.max(4, (line.match(/[A-Za-z'\u2019]+/g) || []).length);
     return Math.max(1500, Math.round((words / speedWpm) * 60000));
   };
 
   useEffect(() => {
     setPeekCurrent(false);
+    setClickedWord('');
+    setWordLookup(null);
   }, [lineIdx, scene.id]);
 
-  // Atalhos de teclado: Espaço = Play/Pause · T = Tradução simultânea · Setas = Fala anterior/próxima
+  // Atalhos de teclado ativos apenas no Simulador
   useEffect(() => {
+    if (subMode !== 'trainer') return;
     const onKey = (e: KeyboardEvent) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return;
+      if (document.querySelector('.modal-backdrop')) return;
       if (e.key === 't' || e.key === 'T') {
         e.preventDefault();
         setShowTranslation((v) => !v);
       } else if (e.code === 'Space') {
         e.preventDefault();
+        setClickedWord('');
         setPlaying((p) => {
-          if (!p && lineIdx >= scene.lines.length - 1) setLineIdx(0);
+          if (!p) {
+            setHasStarted(true);
+            if (lineIdx >= scene.lines.length - 1) {
+              setLineIdx(0);
+              recordedRunRef.current = false;
+            }
+          }
           setFinished(false);
           return !p;
         });
@@ -112,7 +164,7 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [lineIdx, scene.lines.length]);
+  }, [subMode, lineIdx, scene.lines.length]);
 
   useEffect(() => {
     if (!playing) {
@@ -150,24 +202,35 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
   const startScene = () => {
     setFinished(false);
     setAnswers({});
-    if (lineIdx >= scene.lines.length - 1) setLineIdx(0);
+    setClickedWord('');
+    setHasStarted(true);
+    if (lineIdx >= scene.lines.length - 1) {
+      setLineIdx(0);
+      recordedRunRef.current = false;
+    }
     setPlaying(true);
   };
 
   const resetScene = () => {
     setPlaying(false);
+    setHasStarted(false);
     setFinished(false);
     setLineIdx(0);
     setAnswers({});
+    setClickedWord('');
+    recordedRunRef.current = false;
     window.speechSynthesis?.cancel();
   };
 
   const selectBuiltIn = (sc: SubtitleScene) => {
     setPlaying(false);
+    setHasStarted(false);
     setFinished(false);
     setShowFullScript(false);
     setLineIdx(0);
     setAnswers({});
+    setClickedWord('');
+    recordedRunRef.current = false;
     setScene(sc);
     setWpm(sc.recommendedWpm);
     window.speechSynthesis?.cancel();
@@ -188,8 +251,11 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
       questions: []
     });
     setLineIdx(0);
+    setHasStarted(false);
     setFinished(false);
     setPlaying(false);
+    setSubMode('trainer');
+    recordedRunRef.current = false;
     e.target.value = '';
     onNotify(`${rawLines.length} falas carregadas. Ative a tradução PT para traduzir sob demanda.`);
   };
@@ -205,6 +271,33 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
     });
   };
 
+  const handleInspectSubtitleWord = async (rawToken: string) => {
+    const clean = normalizeWord(rawToken);
+    if (!clean || clean.length < 2) return;
+    setPlaying(false);
+    window.speechSynthesis?.cancel();
+    setClickedWord(clean);
+    setWordLookup(null);
+    setLoadingWord(true);
+    try {
+      const res = await lookupEnglishWord(clean);
+      setWordLookup(res);
+    } finally {
+      setLoadingWord(false);
+    }
+  };
+
+  const subtitleTokens = useMemo(() => {
+    if (!currentLine) return [];
+    const out: { text: string; isWord: boolean }[] = [];
+    const re = /([A-Za-z]+(?:['\u2019][A-Za-z]+)?|[^A-Za-z]+)/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(currentLine.en)) !== null) {
+      out.push({ text: m[0], isWord: /^[A-Za-z]/.test(m[0]) });
+    }
+    return out;
+  }, [currentLine]);
+
   const score = useMemo(() => {
     if (!scene.questions.length) return null;
     if (Object.keys(answers).length < scene.questions.length) return null;
@@ -213,19 +306,32 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
   }, [answers, scene.questions]);
 
   useEffect(() => {
-    if (score && score.pct >= 80) onRecordWpm(wpm);
-    else if (finished && scene.questions.length === 0) onRecordWpm(wpm);
+    if (recordedRunRef.current) return;
+    if (score && score.pct >= 80) {
+      recordedRunRef.current = true;
+      onRecordWpm(wpm);
+    } else if (finished && scene.questions.length === 0) {
+      recordedRunRef.current = true;
+      onRecordWpm(wpm);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [score, finished]);
+
+  const jumpToLevelInTrainer = (lv: CefrLevel) => {
+    setLevelFilter(lv);
+    const match = SUBTITLE_SCENES.find((s) => s.level === lv);
+    if (match) selectBuiltIn(match);
+    setSubMode('trainer');
+  };
 
   return (
     <div>
       <div className="page-intro">
         <div>
-          <span className="page-kicker">CINEMA BILÍNGUE · {SUBTITLE_SCENES.length} CENAS (A1→C1)</span>
-          <h1 className="page-title">Treinador de Legendas</h1>
+          <span className="page-kicker">CINEMA BILÍNGUE · {SUBTITLE_SCENES.length} CENAS + GUIA DE FILMES E JOGOS</span>
+          <h1 className="page-title">Legendas e Imersão</h1>
           <p className="page-desc">
-            Escolha uma cena à direita, ligue ou oculte a <b>tradução simultânea em português</b> (tecla <code>T</code>) e treine leitura no ritmo real de filmes e jogos.
+            Treine velocidade com tradução simultânea opcional (tecla <code>T</code>), clique em qualquer palavra da legenda ou explore filmes, séries e jogos para o seu nível.
           </p>
         </div>
         <div className="row-gap">
@@ -239,286 +345,394 @@ export function SubtitleTrainer({ bestWpm, onRecordWpm, onAddCard, onNotify }: P
         </div>
       </div>
 
-      <div className="cinema-layout">
-        {/* COLUNA ESQUERDA: PLAYER CINEMA BILÍNGUE */}
-        <div>
-          <div className="card" style={{ padding: 16 }}>
-            {/* CONTROLES DE TRADUÇÃO SIMULTÂNEA, VOZ E VELOCIDADE */}
-            <div className="row-between" style={{ marginBottom: 14 }}>
-              <div className="row-gap">
-                <button
-                  className={`btn btn-sm ${showTranslation ? 'btn-primary' : 'btn-soft'}`}
-                  onClick={() => setShowTranslation((v) => !v)}
-                  title="Atalho: tecla T"
-                >
-                  {showTranslation ? <><Eye size={14} /> Tradução PT: SIMULTÂNEA</> : <><EyeOff size={14} /> Tradução PT: OCULTA</>}
-                </button>
-                <button className={`btn btn-sm ${withVoice ? 'btn-soft' : 'btn-ghost'}`} onClick={() => setWithVoice((v) => !v)}>
-                  {withVoice ? <><Volume2 size={14} /> Voz EN</> : <><VolumeX size={14} /> Mudo</>}
-                </button>
-              </div>
-
-              <div className="row-gap" style={{ gap: 5 }}>
-                {SPEED_PRESETS.map((p) => (
-                  <button
-                    key={p.wpm}
-                    className={`btn btn-sm ${wpm === p.wpm ? 'btn-accent' : 'btn-soft'}`}
-                    onClick={() => setWpm(p.wpm)}
-                  >
-                    {p.wpm}
-                  </button>
-                ))}
-                <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}>WPM</span>
-              </div>
-            </div>
-
-            {/* TELA WIDESCREEN */}
-            <div className="cinema-stage">
-              <div className="row-between" style={{ fontSize: 12.5, opacity: 0.85, fontFamily: 'var(--font-mono)' }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <Film size={13} /> {scene.level} · {scene.title} ({scene.genre})
-                </span>
-                <span>
-                  Fala {Math.min(lineIdx + 1, scene.lines.length)} / {scene.lines.length} · {wpm} WPM
-                </span>
-              </div>
-
-              <div className="cinema-sub-stack">
-                {currentLine && (playing || lineIdx > 0 || finished) ? (
-                  <>
-                    <div className="cinema-en">{currentLine.en}</div>
-                    {(showTranslation || peekCurrent) && <div className="cinema-pt">{resolvedPt}</div>}
-                    {currentLine.note && (showTranslation || peekCurrent) && (
-                      <span className="cinema-note" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                        <Info size={12} /> {currentLine.note}
-                      </span>
-                    )}
-                    {!showTranslation && !peekCurrent && (
-                      <button
-                        className="btn btn-sm"
-                        style={{ background: 'rgba(255,255,255,0.1)', color: '#cbd5e1', border: '1px solid rgba(255,255,255,0.16)' }}
-                        onClick={() => setPeekCurrent(true)}
-                      >
-                        <Eye size={13} /> Espiar tradução desta fala
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <div style={{ color: '#cbd5e1' }}>
-                    <div style={{ fontSize: 20, fontWeight: 700, color: '#fffde7', marginBottom: 6 }}>{scene.title}</div>
-                    <div style={{ fontSize: 14 }}>
-                      {scene.lines.length} falas · Nível {scene.level} · Velocidade {wpm} WPM · Tradução{' '}
-                      {showTranslation ? 'Simultânea ligada' : 'Oculta (modo desafio)'}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* BARRA DO PLAYER */}
-              <div style={{ marginTop: 16 }}>
-                <div className="mini-progress" style={{ background: 'rgba(255,255,255,0.14)', marginBottom: 12 }}>
-                  <div
-                    className="mini-progress-fill"
-                    style={{ width: `${Math.round(((finished ? scene.lines.length : lineIdx + (playing ? 1 : 0)) / scene.lines.length) * 100)}%` }}
-                  />
-                </div>
-
-                <div className="row-between">
-                  <div className="row-gap">
-                    <button
-                      className="btn btn-sm"
-                      style={{ background: 'rgba(255,255,255,0.1)', color: '#fff' }}
-                      onClick={() => setLineIdx((i) => Math.max(0, i - 1))}
-                      title="Fala anterior (←)"
-                    >
-                      <SkipBack size={14} />
-                    </button>
-                    {!playing ? (
-                      <button className="btn btn-primary btn-sm" onClick={startScene}>
-                        <Play size={14} /> {finished ? 'Assistir de novo' : lineIdx > 0 ? 'Continuar' : 'Iniciar cena'}
-                      </button>
-                    ) : (
-                      <button className="btn btn-accent btn-sm" onClick={() => setPlaying(false)}>
-                        <Pause size={14} /> Pausar
-                      </button>
-                    )}
-                    <button
-                      className="btn btn-sm"
-                      style={{ background: 'rgba(255,255,255,0.1)', color: '#fff' }}
-                      onClick={() => setLineIdx((i) => Math.min(scene.lines.length - 1, i + 1))}
-                      title="Próxima fala (→)"
-                    >
-                      <SkipForward size={14} />
-                    </button>
-                    <button
-                      className="btn btn-sm"
-                      style={{ background: 'rgba(255,255,255,0.08)', color: '#cbd5e1' }}
-                      onClick={resetScene}
-                    >
-                      <RotateCcw size={14} />
-                    </button>
-                  </div>
-
-                  <div className="row-gap">
-                    {currentLine && (
-                      <button
-                        className="btn btn-sm"
-                        style={{ background: 'rgba(45, 212, 191, 0.2)', color: '#7af0e0', border: '1px solid rgba(45, 212, 191, 0.35)' }}
-                        onClick={saveCurrentLineToAnki}
-                        title="Salvar fala atual + tradução direto no Anki"
-                      >
-                        <Plus size={14} /> Salvar fala no Anki
-                      </button>
-                    )}
-                    <button
-                      className="btn btn-sm"
-                      style={{ background: 'rgba(255,255,255,0.08)', color: '#cbd5e1' }}
-                      onClick={() => setShowFullScript((s) => !s)}
-                    >
-                      <FileText size={14} /> {showFullScript ? 'Ocultar roteiro' : 'Roteiro completo'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* PERGUNTAS PÓS-CENA */}
-          {finished && scene.questions.length > 0 && (
-            <div className="card">
-              <div className="row-between">
-                <h3>Checagem de Compreensão</h3>
-                {score && (
-                  <span className={`badge ${score.pct >= 80 ? 'b-ok' : 'b-gram'}`}>
-                    {score.correct}/{score.total} ({score.pct}%) {score.pct >= 80 ? '· WPM validado' : ''}
-                  </span>
-                )}
-              </div>
-              {scene.questions.map((q, qi) => {
-                const picked = answers[qi];
-                const answered = picked !== undefined;
-                return (
-                  <div key={qi} className="quiz-q">
-                    <div style={{ fontWeight: 600, marginBottom: 6 }}>
-                      {qi + 1}. {q.p}
-                    </div>
-                    {q.o.map((opt, oi) => {
-                      let cls = '';
-                      if (answered) {
-                        if (oi === q.a) cls = 'correct';
-                        else if (oi === picked) cls = 'wrong';
-                      }
-                      return (
-                        <button
-                          key={oi}
-                          className={`quiz-opt ${cls}`}
-                          disabled={answered}
-                          onClick={() => setAnswers((prev) => ({ ...prev, [qi]: oi }))}
-                        >
-                          {opt}
-                        </button>
-                      );
-                    })}
-                    {answered && (
-                      <div style={{ marginTop: 8, fontSize: 13.5, color: 'var(--ink-soft)' }}>
-                        <b>{picked === q.a ? 'Correto:' : 'Explicação:'}</b> {q.e}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* ROTEIRO BILÍNGUE COMPLETO (EXPANSÍVEL) */}
-          {showFullScript && (
-            <div className="card">
-              <h3 style={{ marginBottom: 12 }}>Roteiro Bilíngue Completo · {scene.title}</h3>
-              <div style={{ display: 'grid', gap: 10 }}>
-                {scene.lines.map((ln, i) => (
-                  <div key={i} className="card-soft">
-                    <div className="row-between" style={{ marginBottom: 4 }}>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--brand)' }}>Fala #{i + 1}</span>
-                      <div className="row-gap">
-                        <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(ln.en)}>
-                          <Volume2 size={14} />
-                        </button>
-                        <button
-                          className="btn btn-ghost btn-sm"
-                          onClick={() =>
-                            onAddCard({
-                              deck: 'Filmes & Legendas EN',
-                              term: ln.note ? ln.note.split('=')[0].trim() : ln.en.slice(0, 48),
-                              context: ln.en,
-                              meaning: ln.pt || autoPtCache[ln.en] || '',
-                              source: 'Legenda'
-                            })
-                          }
-                        >
-                          <Plus size={14} /> Anki
-                        </button>
-                      </div>
-                    </div>
-                    <div style={{ fontWeight: 600 }}>{ln.en}</div>
-                    {showTranslation && (ln.pt || autoPtCache[ln.en]) && (
-                      <div style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 3 }}>
-                        {ln.pt || autoPtCache[ln.en]}
-                      </div>
-                    )}
-                    {ln.note && (
-                      <div style={{ fontSize: 12, color: 'var(--gold)', marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                        <Info size={12} /> {ln.note}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* COLUNA DIREITA: CATÁLOGO DE 18 CENAS POR NÍVEL */}
-        <aside className="card" style={{ padding: 16 }}>
-          <div className="row-between" style={{ marginBottom: 10 }}>
-            <h3 style={{ fontSize: 18 }}>Catálogo de Cenas</h3>
-            <span className="badge b-neutral">{visibleScenes.length} cenas</span>
-          </div>
-
-          <div className="row-gap" style={{ gap: 5, marginBottom: 12 }}>
-            {(['ALL', 'A1', 'A2', 'B1', 'B2', 'C1'] as LevelFilter[]).map((lv) => (
-              <button
-                key={lv}
-                className={`chip ${levelFilter === lv ? 'active' : ''}`}
-                style={{ padding: '4px 10px', fontSize: 12 }}
-                onClick={() => setLevelFilter(lv)}
-              >
-                {lv === 'ALL' ? 'Todos' : lv}
-              </button>
-            ))}
-          </div>
-
-          <div className="scene-list-scroll">
-            {visibleScenes.map((sc) => (
-              <button
-                key={sc.id}
-                className={`scene-item-btn ${scene.id === sc.id ? 'active' : ''}`}
-                onClick={() => selectBuiltIn(sc)}
-              >
-                <div className="row-between" style={{ marginBottom: 3 }}>
-                  <span className={`badge ${sc.level === 'A1' || sc.level === 'A2' ? 'b-text' : sc.level === 'B1' ? 'b-game' : sc.level === 'B2' ? 'b-movie' : 'b-exam'}`}>
-                    {sc.level}
-                  </span>
-                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                    {sc.recommendedWpm} WPM · {sc.lines.length} falas
-                  </span>
-                </div>
-                <div style={{ fontWeight: 700, fontSize: 14.5 }}>{sc.title}</div>
-                <div style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>{sc.genre}</div>
-              </button>
-            ))}
-          </div>
-        </aside>
+      {/* SELETOR DE MODO: SIMULADOR vs CATÁLOGO E MÉTODO DE FILMES */}
+      <div className="row-gap" style={{ marginBottom: 18 }}>
+        <button
+          className={`btn btn-sm ${subMode === 'trainer' ? 'btn-primary' : 'btn-soft'}`}
+          onClick={() => setSubMode('trainer')}
+        >
+          <Film size={14} /> Simulador de Legendas ({SUBTITLE_SCENES.length} cenas)
+        </button>
+        <button
+          className={`btn btn-sm ${subMode === 'guide' ? 'btn-primary' : 'btn-soft'}`}
+          onClick={() => {
+            setPlaying(false);
+            window.speechSynthesis?.cancel();
+            setSubMode('guide');
+          }}
+        >
+          <Compass size={14} /> Filmes, Séries e Jogos por Nível
+        </button>
       </div>
+
+      {subMode === 'guide' ? (
+        <ImmersionGuide initialLevel={guideLevel} onStartSubtitleTrainer={jumpToLevelInTrainer} />
+      ) : (
+        <div className="cinema-layout">
+          {/* COLUNA ESQUERDA: PLAYER CINEMA BILÍNGUE */}
+          <div>
+            <div className="card" style={{ padding: 16 }}>
+              <div className="row-between" style={{ marginBottom: 14 }}>
+                <div className="row-gap">
+                  <button
+                    className={`btn btn-sm ${showTranslation ? 'btn-primary' : 'btn-soft'}`}
+                    onClick={() => setShowTranslation((v) => !v)}
+                    title="Atalho: tecla T"
+                  >
+                    {showTranslation ? <><Eye size={14} /> Tradução PT: SIMULTÂNEA</> : <><EyeOff size={14} /> Tradução PT: OCULTA</>}
+                  </button>
+                  <button className={`btn btn-sm ${withVoice ? 'btn-soft' : 'btn-ghost'}`} onClick={() => setWithVoice((v) => !v)}>
+                    {withVoice ? <><Volume2 size={14} /> Voz EN</> : <><VolumeX size={14} /> Mudo</>}
+                  </button>
+                </div>
+
+                <div className="row-gap" style={{ gap: 5 }}>
+                  {SPEED_PRESETS.map((p) => (
+                    <button
+                      key={p.wpm}
+                      className={`btn btn-sm ${wpm === p.wpm ? 'btn-accent' : 'btn-soft'}`}
+                      onClick={() => setWpm(p.wpm)}
+                    >
+                      {p.wpm}
+                    </button>
+                  ))}
+                  <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}>WPM</span>
+                </div>
+              </div>
+
+              {/* TELA WIDESCREEN COM PALAVRAS CLICÁVEIS (ESTILO FLUENTU / LANGUAGE REACTOR) */}
+              <div className="cinema-stage">
+                <div className="row-between" style={{ fontSize: 12.5, opacity: 0.85, fontFamily: 'var(--font-mono)' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Film size={13} /> {scene.level} · {scene.title} ({scene.genre})
+                  </span>
+                  <span>
+                    Fala {Math.min(lineIdx + 1, scene.lines.length)} / {scene.lines.length} · {wpm} WPM
+                  </span>
+                </div>
+
+                <div className="cinema-sub-stack">
+                  {currentLine && (hasStarted || playing || lineIdx > 0 || finished || !!clickedWord) ? (
+                    <>
+                      <div className="cinema-en" title="Clique em qualquer palavra para pausar e consultar">
+                        {subtitleTokens.map((tk, ti) =>
+                          tk.isWord ? (
+                            <span
+                              key={ti}
+                              className={`cinema-word ${clickedWord === normalizeWord(tk.text) ? 'active' : ''}`}
+                              onClick={() => void handleInspectSubtitleWord(tk.text)}
+                            >
+                              {tk.text}
+                            </span>
+                          ) : (
+                            <span key={ti}>{tk.text}</span>
+                          )
+                        )}
+                      </div>
+                      {(showTranslation || peekCurrent) && <div className="cinema-pt">{resolvedPt}</div>}
+                      {currentLine.note && (showTranslation || peekCurrent) && (
+                        <span className="cinema-note" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <Info size={12} /> {currentLine.note}
+                        </span>
+                      )}
+                      {!showTranslation && !peekCurrent && (
+                        <button
+                          className="btn btn-sm"
+                          style={{ background: 'rgba(255,255,255,0.1)', color: '#cbd5e1', border: '1px solid rgba(255,255,255,0.16)' }}
+                          onClick={() => setPeekCurrent(true)}
+                        >
+                          <Eye size={13} /> Espiar tradução desta fala
+                        </button>
+                      )}
+
+                      {/* POPOVER INLINE DE PALAVRA CLICADA NA LEGENDA */}
+                      {clickedWord && (
+                        <div className="cinema-popover">
+                          <div className="row-between" style={{ marginBottom: 6 }}>
+                            <div className="row-gap">
+                              <strong style={{ fontSize: 16, color: '#fffde7' }}>{clickedWord}</strong>
+                              {wordLookup?.phonetic && (
+                                <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: '#94a3b8' }}>
+                                  {wordLookup.phonetic}
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              className="btn btn-sm"
+                              style={{ background: 'transparent', color: '#94a3b8', padding: '2px 6px' }}
+                              onClick={() => setClickedWord('')}
+                              aria-label="Fechar tradução"
+                            >
+                              <X size={14} />
+                            </button>
+                          </div>
+
+                          <div style={{ fontSize: 13.5, color: '#7ee8d8', marginBottom: 8, textAlign: 'left' }}>
+                            {loadingWord
+                              ? 'Consultando palavra…'
+                              : wordLookup?.translationPt || wordLookup?.definitionEn || 'Significado indisponível offline.'}
+                          </div>
+
+                          <div className="row-gap" style={{ justifyContent: 'space-between' }}>
+                            <div className="row-gap">
+                              <button
+                                className="btn btn-sm"
+                                style={{ background: 'rgba(255,255,255,0.12)', color: '#fff' }}
+                                onClick={() => speakEnglish(clickedWord)}
+                              >
+                                <Volume2 size={13} /> Ouvir
+                              </button>
+                              <button
+                                className="btn btn-primary btn-sm"
+                                disabled={loadingWord}
+                                onClick={() => {
+                                  onAddCard({
+                                    deck: 'Filmes & Legendas EN',
+                                    term: clickedWord,
+                                    context: currentLine.en,
+                                    meaning: wordLookup?.translationPt || wordLookup?.definitionEn || 'Revise o sentido desta palavra',
+                                    source: 'Legenda'
+                                  });
+                                  setClickedWord('');
+                                }}
+                              >
+                                <Plus size={13} /> Salvar no Anki
+                              </button>
+                            </div>
+                            <button
+                              className="btn btn-sm"
+                              style={{ background: 'rgba(255,255,255,0.08)', color: '#e2e8f0' }}
+                              onClick={() => {
+                                setClickedWord('');
+                                setPlaying(true);
+                              }}
+                            >
+                              <Play size={13} /> Continuar
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div style={{ color: '#cbd5e1' }}>
+                      <div style={{ fontSize: 20, fontWeight: 700, color: '#fffde7', marginBottom: 6 }}>{scene.title}</div>
+                      <div style={{ fontSize: 14 }}>
+                        {scene.lines.length} falas · Nível {scene.level} · Velocidade {wpm} WPM · Tradução{' '}
+                        {showTranslation ? 'Simultânea ligada' : 'Oculta (modo desafio)'}
+                      </div>
+                      <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 8 }}>
+                        Clique em qualquer palavra durante a cena para pausar, traduzir e enviar ao Anki.
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* BARRA DO PLAYER */}
+                <div style={{ marginTop: 16 }}>
+                  <div className="mini-progress" style={{ background: 'rgba(255,255,255,0.14)', marginBottom: 12 }}>
+                    <div
+                      className="mini-progress-fill"
+                      style={{ width: `${Math.round(((finished ? scene.lines.length : lineIdx + (playing ? 1 : 0)) / scene.lines.length) * 100)}%` }}
+                    />
+                  </div>
+
+                  <div className="row-between">
+                    <div className="row-gap">
+                      <button
+                        className="btn btn-sm"
+                        style={{ background: 'rgba(255,255,255,0.1)', color: '#fff' }}
+                        onClick={() => setLineIdx((i) => Math.max(0, i - 1))}
+                        title="Fala anterior (←)"
+                      >
+                        <SkipBack size={14} />
+                      </button>
+                      {!playing ? (
+                        <button className="btn btn-primary btn-sm" onClick={startScene}>
+                          <Play size={14} /> {finished ? 'Assistir de novo' : lineIdx > 0 ? 'Continuar' : 'Iniciar cena'}
+                        </button>
+                      ) : (
+                        <button className="btn btn-accent btn-sm" onClick={() => setPlaying(false)}>
+                          <Pause size={14} /> Pausar
+                        </button>
+                      )}
+                      <button
+                        className="btn btn-sm"
+                        style={{ background: 'rgba(255,255,255,0.1)', color: '#fff' }}
+                        onClick={() => setLineIdx((i) => Math.min(scene.lines.length - 1, i + 1))}
+                        title="Próxima fala (→)"
+                      >
+                        <SkipForward size={14} />
+                      </button>
+                      <button
+                        className="btn btn-sm"
+                        style={{ background: 'rgba(255,255,255,0.08)', color: '#cbd5e1' }}
+                        onClick={resetScene}
+                      >
+                        <RotateCcw size={14} />
+                      </button>
+                    </div>
+
+                    <div className="row-gap">
+                      {currentLine && (
+                        <button
+                          className="btn btn-sm"
+                          style={{ background: 'rgba(45, 212, 191, 0.2)', color: '#7af0e0', border: '1px solid rgba(45, 212, 191, 0.35)' }}
+                          onClick={saveCurrentLineToAnki}
+                          title="Salvar fala atual + tradução direto no Anki"
+                        >
+                          <Plus size={14} /> Salvar fala no Anki
+                        </button>
+                      )}
+                      <button
+                        className="btn btn-sm"
+                        style={{ background: 'rgba(255,255,255,0.08)', color: '#cbd5e1' }}
+                        onClick={() => setShowFullScript((s) => !s)}
+                      >
+                        <FileText size={14} /> {showFullScript ? 'Ocultar roteiro' : 'Roteiro completo'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* PERGUNTAS PÓS-CENA */}
+            {finished && scene.questions.length > 0 && (
+              <div className="card">
+                <div className="row-between">
+                  <h3>Checagem de Compreensão</h3>
+                  {score && (
+                    <span className={`badge ${score.pct >= 80 ? 'b-ok' : 'b-gram'}`}>
+                      {score.correct}/{score.total} ({score.pct}%) {score.pct >= 80 ? '· WPM validado' : ''}
+                    </span>
+                  )}
+                </div>
+                {scene.questions.map((q, qi) => {
+                  const picked = answers[qi];
+                  const answered = picked !== undefined;
+                  return (
+                    <div key={qi} className="quiz-q">
+                      <div style={{ fontWeight: 600, marginBottom: 6 }}>
+                        {qi + 1}. {q.p}
+                      </div>
+                      {q.o.map((opt, oi) => {
+                        let cls = '';
+                        if (answered) {
+                          if (oi === q.a) cls = 'correct';
+                          else if (oi === picked) cls = 'wrong';
+                        }
+                        return (
+                          <button
+                            key={oi}
+                            className={`quiz-opt ${cls}`}
+                            disabled={answered}
+                            onClick={() => setAnswers((prev) => ({ ...prev, [qi]: oi }))}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                      {answered && (
+                        <div style={{ marginTop: 8, fontSize: 13.5, color: 'var(--ink-soft)' }}>
+                          <b>{picked === q.a ? 'Correto:' : 'Explicação:'}</b> {q.e}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* ROTEIRO BILÍNGUE COMPLETO (EXPANSÍVEL) */}
+            {showFullScript && (
+              <div className="card">
+                <h3 style={{ marginBottom: 12 }}>Roteiro Bilíngue Completo · {scene.title}</h3>
+                <div style={{ display: 'grid', gap: 10 }}>
+                  {scene.lines.map((ln, i) => (
+                    <div key={i} className="card-soft">
+                      <div className="row-between" style={{ marginBottom: 4 }}>
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--brand)' }}>Fala #{i + 1}</span>
+                        <div className="row-gap">
+                          <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(ln.en)}>
+                            <Volume2 size={14} />
+                          </button>
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            onClick={() =>
+                              onAddCard({
+                                deck: 'Filmes & Legendas EN',
+                                term: ln.note ? ln.note.split('=')[0].trim() : ln.en.slice(0, 48),
+                                context: ln.en,
+                                meaning: ln.pt || autoPtCache[ln.en] || '',
+                                source: 'Legenda'
+                              })
+                            }
+                          >
+                            <Plus size={14} /> Anki
+                          </button>
+                        </div>
+                      </div>
+                      <div style={{ fontWeight: 600 }}>{ln.en}</div>
+                      {showTranslation && (ln.pt || autoPtCache[ln.en]) && (
+                        <div style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 3 }}>
+                          {ln.pt || autoPtCache[ln.en]}
+                        </div>
+                      )}
+                      {ln.note && (
+                        <div style={{ fontSize: 12, color: 'var(--gold)', marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <Info size={12} /> {ln.note}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* COLUNA DIREITA: CATÁLOGO DE 18 CENAS POR NÍVEL */}
+          <aside className="card" style={{ padding: 16 }}>
+            <div className="row-between" style={{ marginBottom: 10 }}>
+              <h3 style={{ fontSize: 18 }}>Catálogo de Cenas</h3>
+              <span className="badge b-neutral">{visibleScenes.length} cenas</span>
+            </div>
+
+            <div className="row-gap" style={{ gap: 5, marginBottom: 12 }}>
+              {(['ALL', 'A1', 'A2', 'B1', 'B2', 'C1'] as LevelFilter[]).map((lv) => (
+                <button
+                  key={lv}
+                  className={`chip ${levelFilter === lv ? 'active' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 12 }}
+                  onClick={() => setLevelFilter(lv)}
+                >
+                  {lv === 'ALL' ? 'Todos' : lv}
+                </button>
+              ))}
+            </div>
+
+            <div className="scene-list-scroll">
+              {visibleScenes.map((sc) => (
+                <button
+                  key={sc.id}
+                  className={`scene-item-btn ${scene.id === sc.id ? 'active' : ''}`}
+                  onClick={() => selectBuiltIn(sc)}
+                >
+                  <div className="row-between" style={{ marginBottom: 3 }}>
+                    <span className={`badge ${sc.level === 'A1' || sc.level === 'A2' ? 'b-text' : sc.level === 'B1' ? 'b-game' : sc.level === 'B2' ? 'b-movie' : 'b-exam'}`}>
+                      {sc.level}
+                    </span>
+                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                      {sc.recommendedWpm} WPM · {sc.lines.length} falas
+                    </span>
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: 14.5 }}>{sc.title}</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>{sc.genre}</div>
+                </button>
+              ))}
+            </div>
+          </aside>
+        </div>
+      )}
     </div>
   );
 }

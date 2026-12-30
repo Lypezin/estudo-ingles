@@ -1,16 +1,23 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { Award, ArrowRight, CheckCircle2, RotateCcw } from 'lucide-react';
 import type { AppState, MonthEval } from '../types';
 import { MONTHS, SESSIONS } from '../data/curriculum';
+import { evaluatePlacement, PLACEMENT_QUESTIONS, type CefrLevel } from '../data/immersionGuide';
 import { isCardMastered } from '../lib/fsrs';
 import { brDate, pad } from '../lib/utils';
 
 interface Props {
   state: AppState;
   onUpdateEval: (month: number, field: keyof MonthEval, val: string) => void;
+  onSavePlacement: (res: { level: CefrLevel; score: number; total: number }) => void;
+  onOpenWeek: (weekNum: number) => void;
 }
 
-export function ProgressModule({ state, onUpdateEval }: Props) {
-  // Métricas compostas para estimar nível real (A2 -> B1 -> B2 -> C1)
+export function ProgressModule({ state, onUpdateEval, onSavePlacement, onOpenWeek }: Props) {
+  const [testOpen, setTestOpen] = useState(false);
+  const [testAnswers, setTestAnswers] = useState<Record<number, number>>({});
+
+  // Métricas compostas para estimar nível real (A1 -> A2 -> B1 -> B2 -> C1)
   const totals = useMemo(() => {
     let studyMin = 0;
     let immersionMin = 0;
@@ -22,11 +29,13 @@ export function ProgressModule({ state, onUpdateEval }: Props) {
     });
     const hoursTotal = Number(((studyMin + immersionMin) / 60).toFixed(1));
     const mastered = state.cards.filter(isCardMastered).length;
+    const knownWordsCount = (state.knownWords || []).length;
+    const vocabTotal = mastered + knownWordsCount;
     const doneSessions = SESSIONS.filter((s) => state.done[s.id]).length;
 
-    // Índice composto rumo ao C1 (0..100)
+    // Índice composto realista rumo ao B2 Alto / C1 (0..100)
     const hoursScore = Math.min(35, (hoursTotal / 550) * 35);
-    const vocabScore = Math.min(30, (mastered / 1500) * 30);
+    const vocabScore = Math.min(30, (vocabTotal / 2500) * 30);
     const wpmScore = Math.min(15, (Math.max(0, state.bestWpm - 90) / 90) * 15);
     const sessScore = Math.min(20, (doneSessions / 313) * 20);
     const overall = Math.round(hoursScore + vocabScore + wpmScore + sessScore);
@@ -38,8 +47,21 @@ export function ProgressModule({ state, onUpdateEval }: Props) {
       overall >= 10 ? 'A2 · Base em Consolidação' :
       'A1 · Primeiros Passos';
 
-    return { studyMin, immersionMin, hoursTotal, reviews, mastered, doneSessions, overall, level };
+    return { studyMin, immersionMin, hoursTotal, reviews, mastered, knownWordsCount, vocabTotal, doneSessions, overall, level };
   }, [state]);
+
+  // Diagnóstico de nivelamento (10 questões A1→C1)
+  const answeredCount = Object.keys(testAnswers).length;
+  const testCompleted = answeredCount === PLACEMENT_QUESTIONS.length;
+  const testScore = testCompleted
+    ? PLACEMENT_QUESTIONS.filter((q, idx) => testAnswers[idx] === q.a).length
+    : 0;
+  const testDiagnosis = testCompleted ? evaluatePlacement(testScore) : null;
+
+  const handleFinishPlacement = () => {
+    if (!testDiagnosis) return;
+    onSavePlacement({ level: testDiagnosis.level, score: testScore, total: PLACEMENT_QUESTIONS.length });
+  };
 
   // Mapa de calor dos últimos 364 dias (52 semanas x 7 dias)
   const heatmapCols = useMemo(() => {
@@ -97,7 +119,7 @@ export function ProgressModule({ state, onUpdateEval }: Props) {
           <span className="page-kicker">PAINEL DE EVOLUÇÃO &amp; CHECK-UPS MENSAIS</span>
           <h1 className="page-title">Seu Progresso até o C1</h1>
           <p className="page-desc">
-            Acompanhe suas horas reais (estudo + jogos/filmes), constância anual e as notas dos check-ups de fim de mês.
+            Acompanhe suas horas reais (estudo + jogos/filmes), vocabulário conhecido, teste de nível e os check-ups de fim de mês.
           </p>
         </div>
       </div>
@@ -130,9 +152,9 @@ export function ProgressModule({ state, onUpdateEval }: Props) {
             <div className="kpi-sub">Meta anual: 250.000 palavras</div>
           </div>
           <div className="card-soft">
-            <div className="kpi-label">Cartões Dominados (FSRS)</div>
-            <div className="kpi-val">{totals.mastered}</div>
-            <div className="kpi-sub">Total de revisões: {totals.reviews}</div>
+            <div className="kpi-label">Vocabulário Dominado</div>
+            <div className="kpi-val">{totals.vocabTotal.toLocaleString('pt-BR')}</div>
+            <div className="kpi-sub">{totals.mastered} Anki · {totals.knownWordsCount} Leitor ({totals.reviews} rev.)</div>
           </div>
           <div className="card-soft">
             <div className="kpi-label">Recorde de Legendas</div>
@@ -140,6 +162,112 @@ export function ProgressModule({ state, onUpdateEval }: Props) {
             <div className="kpi-sub">Alvo cinema C1: 175+ WPM</div>
           </div>
         </div>
+      </div>
+
+      {/* TESTE RÁPIDO DE NIVELAMENTO RECEPTIVO (A1 → C1) */}
+      <div className="card">
+        <div className="row-between">
+          <div>
+            <span className="kpi-label" style={{ color: 'var(--brand)' }}>DIAGNÓSTICO DE LEITURA (10 QUESTÕES · A1→C1)</span>
+            <h3 style={{ fontSize: 20, marginTop: 2 }}>Teste de Nivelamento Rápido</h3>
+            <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 3 }}>
+              {state.placement
+                ? `Último resultado salvo: Nível ${state.placement.level} (${state.placement.score}/${state.placement.total}). Refaça a cada trimestre para medir seu salto.`
+                : 'Descubra em 3 minutos qual é o seu nível real de compreensão em leitura, jogos e legendas.'}
+            </p>
+          </div>
+          <div className="row-gap">
+            {state.placement && (
+              <span className="badge b-ok">
+                <Award size={13} /> Nível {state.placement.level}
+              </span>
+            )}
+            <button
+              className={`btn btn-sm ${testOpen ? 'btn-soft' : 'btn-primary'}`}
+              onClick={() => setTestOpen((v) => !v)}
+            >
+              {testOpen ? 'Fechar teste' : state.placement ? 'Refazer teste' : 'Fazer teste agora'}
+            </button>
+          </div>
+        </div>
+
+        {testOpen && (
+          <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--border)' }}>
+            <div className="row-between" style={{ marginBottom: 10 }}>
+              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                Respondidas: {answeredCount} / {PLACEMENT_QUESTIONS.length}
+              </span>
+              {answeredCount > 0 && (
+                <button className="btn btn-ghost btn-sm" onClick={() => setTestAnswers({})}>
+                  <RotateCcw size={13} /> Limpar respostas
+                </button>
+              )}
+            </div>
+
+            {PLACEMENT_QUESTIONS.map((q, qi) => {
+              const picked = testAnswers[qi];
+              const answered = picked !== undefined;
+              return (
+                <div key={qi} className="quiz-q">
+                  <div style={{ fontWeight: 600, fontSize: 14.5, marginBottom: 6 }}>
+                    {qi + 1}. {q.p}
+                  </div>
+                  {q.o.map((opt, oi) => {
+                    let cls = '';
+                    if (answered) {
+                      if (oi === q.a) cls = 'correct';
+                      else if (oi === picked) cls = 'wrong';
+                    }
+                    return (
+                      <button
+                        key={oi}
+                        className={`quiz-opt ${cls}`}
+                        disabled={answered}
+                        onClick={() => setTestAnswers((prev) => ({ ...prev, [qi]: oi }))}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                  {answered && (
+                    <div style={{ marginTop: 8, fontSize: 13, color: 'var(--ink-soft)' }}>
+                      <b>{picked === q.a ? 'Correto:' : 'Explicação:'}</b> {q.e}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {testCompleted && testDiagnosis && (
+              <div className="card-soft" style={{ marginTop: 16, borderColor: 'var(--brand)' }}>
+                <div className="row-between" style={{ marginBottom: 8 }}>
+                  <div>
+                    <span className="kpi-label" style={{ color: 'var(--brand)' }}>RESULTADO DO DIAGNÓSTICO</span>
+                    <h3 style={{ fontSize: 22, marginTop: 2 }}>
+                      Nível {testDiagnosis.level} · {testScore}/{PLACEMENT_QUESTIONS.length} acertos
+                    </h3>
+                  </div>
+                  <CheckCircle2 size={24} color="var(--ok)" />
+                </div>
+                <p style={{ fontSize: 14, color: 'var(--ink-soft)', marginBottom: 12 }}>{testDiagnosis.summary}</p>
+                <div className="row-gap">
+                  <button className="btn btn-primary btn-sm" onClick={handleFinishPlacement}>
+                    Salvar resultado no perfil
+                  </button>
+                  <button
+                    className="btn btn-soft btn-sm"
+                    onClick={() => {
+                      handleFinishPlacement();
+                      onOpenWeek(testDiagnosis.suggestedWeek);
+                    }}
+                  >
+                    Abrir Semana {testDiagnosis.suggestedWeek} <ArrowRight size={13} />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* MAPA DE CALOR ANUAL */}

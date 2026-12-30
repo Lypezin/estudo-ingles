@@ -7,6 +7,41 @@ export function todayISO(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+export function isoToLocalDay(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export function normalizeWord(raw: string): string {
+  return raw
+    .replace(/[\u2018\u2019]/g, "'")
+    .toLowerCase()
+    .replace(/^[^a-z']+|[^a-z']+$/g, '');
+}
+
+export function getWordCandidates(raw: string): string[] {
+  const w = normalizeWord(raw);
+  if (!w) return [];
+  const out = new Set<string>([w]);
+  if (w.endsWith("'s") && w.length > 3) out.add(w.slice(0, -2));
+  if (w.endsWith('ies') && w.length > 4) out.add(`${w.slice(0, -3)}y`);
+  if (w.endsWith('ied') && w.length > 4) out.add(`${w.slice(0, -3)}y`);
+  if (w.endsWith('es') && w.length > 4) out.add(w.slice(0, -2));
+  if (w.endsWith('s') && !w.endsWith('ss') && w.length > 3) out.add(w.slice(0, -1));
+  if (w.endsWith('ed') && w.length > 4) {
+    out.add(w.slice(0, -2));
+    out.add(w.slice(0, -1));
+    if (w.length > 5 && w[w.length - 3] === w[w.length - 4]) out.add(w.slice(0, -3));
+  }
+  if (w.endsWith('ing') && w.length > 5) {
+    out.add(w.slice(0, -3));
+    out.add(`${w.slice(0, -3)}e`);
+    if (w.length > 6 && w[w.length - 4] === w[w.length - 5]) out.add(w.slice(0, -4));
+  }
+  return Array.from(out);
+}
+
 export function brDate(iso: string): string {
   const [, m, d] = iso.split('-');
   return `${d}/${m}`;
@@ -86,7 +121,18 @@ export function parseSrtContent(raw: string): string[] {
     const parts = b.split('\n').map((l) => l.trim()).filter(Boolean);
     const cleaned = parts
       .filter((l) => !/^\d+$/.test(l) && !/^\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->/.test(l))
-      .map((l) => l.replace(/<[^>]+>/g, '').replace(/\{\\[^}]+\}/g, '').trim())
+      .map((l) =>
+        l
+          .replace(/<[^>]+>/g, '')
+          .replace(/\{\\[^}]+\}/g, '')
+          .replace(/&apos;|&#39;/gi, "'")
+          .replace(/&quot;/gi, '"')
+          .replace(/&amp;/gi, '&')
+          .replace(/&nbsp;/gi, ' ')
+          .replace(/&lt;/gi, '<')
+          .replace(/&gt;/gi, '>')
+          .trim()
+      )
       .filter(Boolean);
     if (cleaned.length) {
       lines.push(cleaned.join(' '));
@@ -109,7 +155,7 @@ export interface WordLookupResult {
 }
 
 export async function lookupEnglishWord(rawWord: string): Promise<WordLookupResult> {
-  const word = rawWord.toLowerCase().replace(/^[^a-z']+|[^a-z']+$/gi, '');
+  const word = normalizeWord(rawWord);
   const result: WordLookupResult = { word };
   if (!word) return result;
 
@@ -135,4 +181,18 @@ export async function lookupEnglishWord(rawWord: string): Promise<WordLookupResu
   }
 
   return result;
+}
+
+export async function translateEnglishText(text: string): Promise<string | null> {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return null;
+  try {
+    const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean.slice(0, 480))}&langpair=en|pt-BR`);
+    if (!res.ok) return null;
+    const json = await res.json();
+    const pt = json?.responseData?.translatedText;
+    return pt ? String(pt) : null;
+  } catch {
+    return null;
+  }
 }

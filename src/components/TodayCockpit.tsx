@@ -17,10 +17,12 @@ import {
   BookOpen,
   Gamepad2,
   Film,
-  Flame
+  Flame,
+  Compass
 } from 'lucide-react';
 import type { AppState, DeckName, NavTab, SRSCard } from '../types';
 import { SESSIONS, SESSION_BY_ID, WEEKS, getStepsForSession } from '../data/curriculum';
+import { LEVEL_SUMMARIES, MEDIA_CATALOG, type CefrLevel } from '../data/immersionGuide';
 import { brDate, formatClock, longBrDate, pad, playGentleChime, speakEnglish } from '../lib/utils';
 
 interface Props {
@@ -36,6 +38,7 @@ interface Props {
   onResetQuiz: (w: number, count: number) => void;
   onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; source: SRSCard['source'] }) => void;
   onNavigate: (tab: NavTab) => void;
+  onOpenGuide: (level: CefrLevel) => void;
 }
 
 type PhaseNum = 1 | 2 | 3 | 4;
@@ -52,7 +55,8 @@ export function TodayCockpit({
   onAnswerQuiz,
   onResetQuiz,
   onAddCard,
-  onNavigate
+  onNavigate,
+  onOpenGuide
 }: Props) {
   const session = SESSION_BY_ID[selectedSessionId] || SESSIONS[0];
   const idx = SESSIONS.findIndex((x) => x.id === session.id);
@@ -89,14 +93,20 @@ export function TodayCockpit({
 
   useEffect(() => {
     setRevealed({});
-    setActivePhase(!state.stepDone[`${session.id}:-1`] && !state.done[session.id] ? 1 : 2);
-    if (!running) {
-      setTimerBase(steps[0].min * 60);
-      setTimerSec(steps[0].min * 60);
-      setTimerLabel(`${steps[0].title} (${steps[0].min} min)`);
-    }
+    const p1 = !!state.stepDone[`${session.id}:-1`] || !!state.done[session.id];
+    const p2 = steps.every((_, i) => !!state.stepDone[`${session.id}:${i}`]) || !!state.done[session.id];
+    const p3 = week.q.every((_, qi) => state.quiz[`${week.w}-${qi}`] !== undefined) || !!state.done[session.id];
+    setActivePhase(!p1 ? 1 : !p2 ? 2 : !p3 ? 3 : 4);
+    setRunning(false);
+    setTimerBase(steps[0].min * 60);
+    setTimerSec(steps[0].min * 60);
+    setTimerLabel(`${steps[0].title} (${steps[0].min} min)`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.id, state.pace]);
+
+  const levelMovies = MEDIA_CATALOG.filter((m) => m.level === week.tier && (m.kind === 'Filme' || m.kind === 'Série')).slice(0, 1);
+  const levelGames = MEDIA_CATALOG.filter((m) => m.level === week.tier && m.kind === 'Jogo').slice(0, 1);
+  const levelMeta = LEVEL_SUMMARIES[week.tier];
 
   useEffect(() => {
     if (!running) return;
@@ -600,6 +610,34 @@ export function TodayCockpit({
             </div>
           </div>
         )}
+      </section>
+
+      {/* RECOMENDAÇÃO DE IMERSÃO PARA O NÍVEL ATUAL */}
+      <section className="card" style={{ marginBottom: 0 }}>
+        <div className="row-between" style={{ marginBottom: 10 }}>
+          <div>
+            <span className="kpi-label" style={{ color: 'var(--brand)' }}>
+              IMERSÃO RECOMENDADA · NÍVEL {week.tier} ({levelMeta.targetWpm})
+            </span>
+            <h3 style={{ fontSize: 18, marginTop: 2 }}>O que assistir e jogar nesta fase</h3>
+          </div>
+          <button className="btn btn-soft btn-sm" onClick={() => onOpenGuide(week.tier)}>
+            <Compass size={14} /> Catálogo e método <ArrowRight size={13} />
+          </button>
+        </div>
+
+        <div className="grid-even">
+          {[...levelMovies, ...levelGames].map((rec) => (
+            <div key={rec.id} className="card-soft">
+              <div className="row-between" style={{ marginBottom: 4 }}>
+                <span className={`badge ${rec.kind === 'Jogo' ? 'b-game' : 'b-movie'}`}>{rec.kind}</span>
+                <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}>{rec.wpm}</span>
+              </div>
+              <strong style={{ fontSize: 15, display: 'block', marginBottom: 3 }}>{rec.title}</strong>
+              <p style={{ fontSize: 13, color: 'var(--ink-soft)' }}>{rec.whyItWorks}</p>
+            </div>
+          ))}
+        </div>
       </section>
     </div>
   );

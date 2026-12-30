@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Compass,
   Layers,
@@ -12,7 +12,8 @@ import {
   X
 } from 'lucide-react';
 import type { NavTab } from './types';
-import { SESSIONS, SESSION_BY_ID } from './data/curriculum';
+import { SESSIONS, SESSION_BY_ID, WEEKS } from './data/curriculum';
+import type { CefrLevel } from './data/immersionGuide';
 import { isCardDue } from './lib/fsrs';
 import { useLexisStore } from './store/useLexisStore';
 import { TodayCockpit } from './components/TodayCockpit';
@@ -36,14 +37,44 @@ export function App() {
   const [selectedMonth, setSelectedMonth] = useState<number>(SESSION_BY_ID[firstPendingId]?.m || 1);
   const [showHelp, setShowHelp] = useState(false);
 
+  // Deep-link direto para o Guia de Filmes, Séries e Jogos no nível atual
+  const [subtitleDeepLink, setSubtitleDeepLink] = useState<{ mode: 'trainer' | 'guide'; level?: CefrLevel }>({
+    mode: 'trainer'
+  });
+
+  // Se o pull inicial da nuvem trouxer sessões concluídas em outro dispositivo, atualiza automaticamente o dia atual
+  const userPickedSessionRef = useRef(false);
+  useEffect(() => {
+    if (!userPickedSessionRef.current && selectedSessionId !== firstPendingId) {
+      setSelectedSessionId(firstPendingId);
+      const s = SESSION_BY_ID[firstPendingId];
+      if (s) setSelectedMonth(s.m);
+    }
+  }, [firstPendingId, selectedSessionId]);
+
+  const currentSession = SESSION_BY_ID[selectedSessionId] || SESSIONS[0];
+  const currentLevel: CefrLevel = WEEKS[currentSession.week]?.tier || 'A1';
+
   const doneCount = useMemo(() => SESSIONS.filter((s) => state.done[s.id]).length, [state.done]);
   const dueCards = useMemo(() => state.cards.filter((c) => c.state !== 0 && isCardDue(c)).length, [state.cards]);
 
   const openSession = (id: string) => {
+    userPickedSessionRef.current = true;
     setSelectedSessionId(id);
     const s = SESSION_BY_ID[id];
     if (s) setSelectedMonth(s.m);
     setTab('today');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openWeek = (weekNum: number) => {
+    const target = SESSIONS.find((s) => s.week === weekNum) || SESSIONS[0];
+    openSession(target.id);
+  };
+
+  const openImmersionGuide = (level: CefrLevel) => {
+    setSubtitleDeepLink({ mode: 'guide', level });
+    setTab('subtitles');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -120,6 +151,7 @@ export function App() {
             state={state}
             selectedSessionId={selectedSessionId}
             onSelectSession={(id) => {
+              userPickedSessionRef.current = true;
               setSelectedSessionId(id);
               const s = SESSION_BY_ID[id];
               if (s) setSelectedMonth(s.m);
@@ -133,6 +165,7 @@ export function App() {
             onResetQuiz={store.resetWeekQuiz}
             onAddCard={store.addCard}
             onNavigate={setTab}
+            onOpenGuide={openImmersionGuide}
           />
         )}
 
@@ -152,6 +185,8 @@ export function App() {
             state={state}
             onAddCard={store.addCard}
             onAddWordsRead={store.addWordsRead}
+            onToggleKnownWord={store.toggleKnownWord}
+            onMarkWordsKnown={store.markWordsKnown}
             onSaveText={store.saveCustomText}
             onNotify={store.notify}
           />
@@ -160,6 +195,10 @@ export function App() {
         {tab === 'subtitles' && (
           <SubtitleTrainer
             bestWpm={state.bestWpm}
+            currentLevel={currentLevel}
+            initialSubMode={subtitleDeepLink.mode}
+            initialGuideLevel={subtitleDeepLink.level}
+            onConsumeDeepLink={() => setSubtitleDeepLink({ mode: 'trainer' })}
             onRecordWpm={store.recordWpm}
             onAddCard={store.addCard}
             onNotify={store.notify}
@@ -176,7 +215,14 @@ export function App() {
           />
         )}
 
-        {tab === 'progress' && <ProgressModule state={state} onUpdateEval={store.updateEval} />}
+        {tab === 'progress' && (
+          <ProgressModule
+            state={state}
+            onUpdateEval={store.updateEval}
+            onSavePlacement={store.savePlacement}
+            onOpenWeek={openWeek}
+          />
+        )}
       </main>
 
       {/* BOTTOM NAV MOBILE */}
@@ -192,7 +238,7 @@ export function App() {
         })}
       </nav>
 
-      {/* MODAL RÁPIDO: COMO ESTUDAR EM 30 SEGUNDOS */}
+      {/* MODAL RÁPIDO: COMO ESTUDAR EM 4 PASSOS */}
       {showHelp && (
         <div className="modal-backdrop" onClick={() => setShowHelp(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
@@ -221,7 +267,7 @@ export function App() {
               <div className="card-soft">
                 <b>03 · Pratique no Leitor e em Legendas</b>
                 <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
-                  No <b>Leitor</b>, clique em qualquer palavra para traduzir e enviar para o Anki. Em <b>Legendas</b>, treine velocidade real (95 a 185 WPM) com tradução simultânea opcional.
+                  No <b>Leitor</b>, clique em palavras ou selecione expressões inteiras para traduzir, marcar como conhecidas e enviar ao Anki. Em <b>Legendas</b>, treine velocidade (95 a 185 WPM) e veja filmes e jogos ideais para o seu nível.
                 </p>
               </div>
               <div className="card-soft">

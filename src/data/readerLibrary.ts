@@ -50,7 +50,7 @@ Warning: legacy save files from version 1.8 or earlier are no longer compatible.
     title: 'Codex Entry: The Lighthouse Keeper',
     level: 'B1',
     category: 'Jogo / Lore',
-    content: `For forty years, Jonas kept the iron lantern burning above the cliffs of Red Harbor. Sailors who passed through the fog knew that as long as the amber beam swept across the water, the rocks beneath were safe to avoid.
+    content: `For forty years, Jonas kept the iron lantern burning above the cliffs of Red Harbor. Sailors who passed through the fog knew that as long as the amber beam swept across the water, the rocks beneath were easy to avoid.
 
 On the night of November twelfth, however, the light went out before midnight. When local fishermen climbed the stone stairs at dawn, they found the watch room empty. A cup of tea still sat on the desk, and the logbook lay open to a single unfinished sentence: "Someone is knocking at the sea gate."`
   },
@@ -120,7 +120,7 @@ export const SUBTITLE_SCENES: SubtitleScene[] = [
       { en: 'We usually open at eight and close at six.', pt: 'Nós geralmente abrimos às oito e fechamos às seis.', note: 'usually = geralmente (não é sempre)' },
       { en: 'Most customers buy coffee in the morning.', pt: 'A maioria dos clientes compra café de manhã.', note: 'most = a maioria' },
       { en: 'However, today is quiet because it is raining.', pt: 'Porém, hoje está calmo porque está chovendo.', note: 'however = porém · because = motivo' },
-      { en: 'Here is your key and your blue jacket.', pt: 'Aqui está sua chave e sua jaqueta azul.' },
+      { en: 'Here are your key and your blue jacket.', pt: 'Aqui estão sua chave e sua jaqueta azul.' },
       { en: 'Do you have any questions before we start?', pt: 'Você tem alguma pergunta antes de começarmos?' },
       { en: "Great! Let's turn on the lights and open the door.", pt: 'Ótimo! Vamos acender as luzes e abrir a porta.', note: 'turn on = ligar / acender' }
     ],
@@ -360,7 +360,7 @@ export const SUBTITLE_SCENES: SubtitleScene[] = [
       { en: 'Fair enough. What about the caterer who showed up late?', pt: 'Justo. E quanto ao funcionário do buffet que apareceu atrasado?', note: 'fair enough = justo / faz sentido' },
       { en: 'Beats me, I barely spoke to him. Though something felt off when he left.', pt: 'Sei lá, mal falei com ele. Mas algo pareceu estranho quando ele saiu.', note: 'beats me = sei lá · felt off = pareceu suspeito' },
       { en: "Wait a second — didn't he ask to borrow Elena's keycard?", pt: 'Espera um segundo — ele não pediu emprestado o cartão-chave da Elena?' },
-      { en: 'Oh, no! It completely slipped my mind! She gave it to him around ten.', pt: 'Ah, não! Me escapou completamente da mente! Ela deu a ele por volta das dez.', note: 'slipped my mind = esqueci completamente' },
+      { en: 'Oh, no! It completely slipped my mind! She gave it to him around ten.', pt: 'Ah, não! Fugiu completamente da minha cabeça! Ela deu a ele por volta das dez.', note: 'slipped my mind = esqueci completamente' },
       { en: "We'd better check the security footage before it gets overwritten.", pt: 'É melhor checarmos as gravações de segurança antes que sejam sobrescritas.', note: "'d better = aviso sério (é melhor...)" },
       { en: "Right behind you. Let's figure out where he went.", pt: 'Logo atrás de você. Vamos descobrir para onde ele foi.' }
     ],
@@ -377,12 +377,12 @@ export const SUBTITLE_SCENES: SubtitleScene[] = [
     recommendedWpm: 165,
     lines: [
       { en: "Wait — you're telling me we missed the last train? Oh, fantastic.", pt: 'Espera — tá me dizendo que perdemos o último trem? Ah, fantástico (sarcasmo!).', note: 'Sarcasmo clássico de cinema' },
-      { en: 'Cut me some slack! The bridge was blocked, so we ended up taking the long road.', pt: 'Me dá um desconto! A ponte estava bloqueada, então acabamos pegando o caminho longo.', note: 'cut me some slack = pega leve comigo' },
+      { en: 'Cut me some slack! The bridge was blocked, so we ended up taking the long road.', pt: 'Pegue leve comigo! A ponte estava bloqueada, então acabamos pegando o caminho longo.', note: 'cut me some slack = pegue leve comigo' },
       { en: "I dunno what else I could've done back there.", pt: 'Sei lá o que mais eu poderia ter feito lá atrás.', note: "dunno = don't know · could've = poderia ter" },
       { en: "You should've checked the traffic app before we left!", pt: 'Você devia ter checado o app de trânsito antes de sairmos!', note: "should've = arrependimento/cobrança no passado" },
       { en: "Fair enough. Look, there's a 24-hour diner across the street.", pt: 'Justo. Olha, tem uma lanchonete 24h do outro lado da rua.' },
       { en: "Since we're already soaked, we might as well grab coffee and warm up.", pt: 'Já que já estamos encharcados, bem que podemos tomar um café e nos aquecer.' },
-      { en: '[sighs] Fine. Do you mind if I call a cab while we wait?', pt: '[suspira] Tá bom. Você se importa se eu chamar um táxi enquanto esperamos?' },
+      { en: '[sighs] Fine. Do you mind if I call a cab while we wait?', pt: '[suspira] Tudo bem. Você se importa se eu chamar um táxi enquanto esperamos?' },
       { en: 'Not at all, go ahead. Otherwise we will have to wing it at nine.', pt: 'De forma alguma, vai lá. Caso contrário vamos ter que improvisar às nove.', note: 'Not at all = SIM, pode fazer! · wing it = improvisar' }
     ],
     questions: [

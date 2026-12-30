@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Volume2, Plus, Download, Upload, Trash2, Layers, CheckCircle2, Sparkles, EyeOff, Eye, Info } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Volume2, Plus, Download, Upload, Trash2, Layers, CheckCircle2, Sparkles, EyeOff, Eye, Info, AlertCircle } from 'lucide-react';
 import type { AppState, DeckName, Rating, SRSCard } from '../types';
 import { ALL_DECKS } from '../data/starterDecks';
 import { isCardDue, isCardMastered, previewCardRatings } from '../lib/fsrs';
-import { downloadTextFile, speakEnglish, todayISO } from '../lib/utils';
+import { downloadTextFile, isoToLocalDay, speakEnglish, todayISO } from '../lib/utils';
 
 interface Props {
   state: AppState;
@@ -16,13 +16,38 @@ interface Props {
 
 const DAILY_NEW_BASE = 10;
 
+function extractTargetPattern(term: string): RegExp | null {
+  const candidate = term
+    .split(/\/|\bvs\.?\b|\(|→/i)[0]
+    .replace(/\[.*?\]/g, '')
+    .trim();
+  if (candidate.length < 2) return null;
+  const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(\\b${escaped}[a-z']*)`, 'gi');
+}
+
 function maskTermInContext(context: string, term: string): string {
   if (!context || !term) return context;
-  const candidate = term.split(/[/(]/)[0].trim();
-  if (candidate.length < 2) return context;
-  const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(`\\b${escaped}[a-z']*\\b`, 'gi');
+  const re = extractTargetPattern(term);
+  if (!re) return context;
   return re.test(context) ? context.replace(re, '[ ... ]') : context;
+}
+
+function highlightTermInContext(context: string, term: string): ReactNode {
+  if (!context || !term) return context;
+  const re = extractTargetPattern(term);
+  if (!re) return context;
+  const parts = context.split(re);
+  if (parts.length === 1) return context;
+  return parts.map((part, i) =>
+    i % 2 === 1 ? (
+      <mark key={i} className="anki-hl">
+        {part}
+      </mark>
+    ) : (
+      <span key={i}>{part}</span>
+    )
+  );
 }
 
 export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleAutoSpeak, onNotify }: Props) {
@@ -31,6 +56,7 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
   const [flipped, setFlipped] = useState(false);
   const [clozeMode, setClozeMode] = useState(false);
   const [extraNewAllowance, setExtraNewAllowance] = useState(0);
+  const [onlyLeeches, setOnlyLeeches] = useState(false);
   const [search, setSearch] = useState('');
 
   // Form para novo cartão
@@ -49,31 +75,54 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
     [state.cards, selectedDeck]
   );
 
-  // Quantos cartões novos já foram iniciados hoje
+  // Corrige contagem de cartões novos iniciados hoje usando fuso horário local + flag wasNew
   const newStartedToday = useMemo(() => {
-    const todayIds = new Set(
-      state.reviewLogs.filter((l) => l.at.startsWith(today)).map((l) => l.cardId)
-    );
-    return state.cards.filter((c) => c.reps >= 1 && c.reps <= 2 && todayIds.has(c.id)).length;
+    const startedIds = new Set<string>();
+    const cardById = new Map(state.cards.map((c) => [c.id, c]));
+    for (const log of state.reviewLogs) {
+      if (isoToLocalDay(log.at) !== today) continue;
+      if (log.wasNew === true) {
+        startedIds.add(log.cardId);
+      } else if (log.wasNew === undefined) {
+        // Fallback seguro para registros legados anteriores à v4
+        const c = cardById.get(log.cardId);
+        if (c && c.reps === 1) startedIds.add(log.cardId);
+      }
+    }
+    return startedIds.size;
   }, [state.cards, state.reviewLogs, today]);
 
   const remainingNewToday = Math.max(0, DAILY_NEW_BASE + extraNewAllowance - newStartedToday);
 
-  // Fila inteligente: 1) Em aprendizado vencidos, 2) Revisões vencidas, 3) Limite saudável de novos do dia
-  const queue = useMemo(() => {
+  // Fila inteligente FSRS: vencidos em aprendizado → revisões vencidas → cota de novos → aprendizado antecipado (<25 min)
+  const { queue, dueInDeck, newInQueue } = useMemo(() => {
     const dueLearning = deckFiltered.filter((c) => (c.state === 1 || c.state === 3) && isCardDue(c, now));
     const dueReview = deckFiltered.filter((c) => c.state === 2 && isCardDue(c, now));
     const newCards = deckFiltered.filter((c) => c.state === 0).slice(0, remainingNewToday);
-    return [...dueLearning, ...dueReview, ...newCards];
+
+    let list = [...dueLearning, ...dueReview, ...newCards];
+    // Se não há vencidos nem novos, mas há cartões recém-errados vencendo em até 25 min, libera revisão antecipada
+    if (list.length === 0) {
+      const soonCutoff = now.getTime() + 25 * 60000;
+      const soonLearning = deckFiltered
+        .filter((c) => (c.state === 1 || c.state === 3) && new Date(c.due).getTime() <= soonCutoff)
+        .sort((a, b) => new Date(a.due).getTime() - new Date(b.due).getTime());
+      list = soonLearning;
+    }
+
+    return {
+      queue: list,
+      dueInDeck: dueLearning.length + dueReview.length,
+      newInQueue: newCards.length
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deckFiltered, state.reviewLogs.length, remainingNewToday]);
 
   const totalNewAvailable = deckFiltered.filter((c) => c.state === 0).length;
+  const leechCount = deckFiltered.filter((c) => c.lapses >= 2).length;
   const currentCard = queue[0] || null;
   const previews = useMemo(() => (currentCard ? previewCardRatings(currentCard) : null), [currentCard]);
 
-  // Estatísticas globais
-  const dueCount = state.cards.filter((c) => c.state !== 0 && isCardDue(c, now)).length;
   const reviewsToday = state.activity[today]?.reviews || 0;
   const masteredCount = state.cards.filter(isCardMastered).length;
   const recentLogs = state.reviewLogs.slice(0, 100);
@@ -81,7 +130,6 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
     ? Math.round((recentLogs.filter((l) => l.rating >= 2).length / recentLogs.length) * 100)
     : 0;
 
-  // Previsão dos próximos 7 dias
   const forecast = useMemo(() => {
     return Array.from({ length: 7 }, (_, i) => {
       const d = new Date();
@@ -102,6 +150,7 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
     if (subView !== 'study' || !currentCard) return;
     const onKey = (e: KeyboardEvent) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return;
+      if (document.querySelector('.modal-backdrop')) return;
       if (e.code === 'Space') {
         e.preventDefault();
         setFlipped((f) => {
@@ -172,10 +221,11 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
 
   const browseList = useMemo(() => {
     const q = search.trim().toLocaleLowerCase('pt-BR');
-    return deckFiltered.filter(
-      (c) => !q || `${c.term} ${c.context} ${c.meaning} ${c.deck}`.toLocaleLowerCase('pt-BR').includes(q)
-    );
-  }, [deckFiltered, search]);
+    return deckFiltered.filter((c) => {
+      if (onlyLeeches && c.lapses < 2) return false;
+      return !q || `${c.term} ${c.context} ${c.meaning} ${c.deck}`.toLocaleLowerCase('pt-BR').includes(q);
+    });
+  }, [deckFiltered, search, onlyLeeches]);
 
   const maxForecast = Math.max(1, ...forecast.map((f) => f.count));
 
@@ -197,7 +247,9 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
           <div className="kpi-val" style={{ color: queue.length > 0 ? 'var(--accent)' : 'var(--ok)' }}>
             {queue.length}
           </div>
-          <div className="kpi-sub">{dueCount} vencidos · {Math.min(remainingNewToday, totalNewAvailable)} novos</div>
+          <div className="kpi-sub">
+            {dueInDeck} vencidos · {newInQueue} novos
+          </div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Feitas hoje</div>
@@ -209,7 +261,7 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
           <div className="kpi-val" style={{ color: 'var(--brand)' }}>
             {masteredCount}
           </div>
-          <div className="kpi-sub">Meta B2→C1: 4.000+ expressões</div>
+          <div className="kpi-sub">Meta anual FSRS: 1.500+ cartões</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Retenção</div>
@@ -273,6 +325,11 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
                 <div className="row-between" style={{ width: '100%' }}>
                   <span className="badge b-neutral">{currentCard.deck}</span>
                   <div className="row-gap">
+                    {currentCard.lapses >= 2 && (
+                      <span className="badge b-exam" title="Cartão com erros recorrentes">
+                        <AlertCircle size={12} /> Difícil ({currentCard.lapses})
+                      </span>
+                    )}
                     <span className="badge b-game">
                       {currentCard.state === 0 ? 'Novo' : currentCard.state === 2 ? `Revisão (${currentCard.scheduledDays}d)` : 'Aprendendo'}
                     </span>
@@ -290,7 +347,9 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
                   {!clozeMode || flipped ? (
                     <>
                       <div className="anki-term">{currentCard.term}</div>
-                      {currentCard.context && <div className="anki-context">“{currentCard.context}”</div>}
+                      {currentCard.context && (
+                        <div className="anki-context">“{highlightTermInContext(currentCard.context, currentCard.term)}”</div>
+                      )}
                     </>
                   ) : (
                     <>
@@ -387,14 +446,22 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
 
         {subView === 'browse' && (
           <div>
-            <input
-              type="search"
-              className="input"
-              style={{ marginBottom: 14 }}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar termo em inglês, frase ou tradução…"
-            />
+            <div className="row-gap" style={{ marginBottom: 14 }}>
+              <input
+                type="search"
+                className="input"
+                style={{ flex: '1 1 260px' }}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar termo em inglês, frase ou tradução…"
+              />
+              <button
+                className={`chip ${onlyLeeches ? 'active' : ''}`}
+                onClick={() => setOnlyLeeches((v) => !v)}
+              >
+                Difíceis ({leechCount})
+              </button>
+            </div>
             <div style={{ display: 'grid', gap: 10 }}>
               {browseList.map((c) => (
                 <div key={c.id} className="card-soft">
@@ -402,6 +469,7 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
                     <div className="row-gap">
                       <strong style={{ fontSize: 15.5, color: 'var(--brand-ink)' }}>{c.term}</strong>
                       <span className="badge b-neutral">{c.deck}</span>
+                      {c.lapses >= 2 && <span className="badge b-exam">Difícil ({c.lapses})</span>}
                       {isCardMastered(c) && <span className="badge b-ok">Dominado ({c.scheduledDays}d)</span>}
                     </div>
                     <div className="row-gap">
@@ -413,7 +481,11 @@ export function AnkiModule({ state, onReview, onAddCard, onDeleteCard, onToggleA
                       </button>
                     </div>
                   </div>
-                  {c.context && <p style={{ fontStyle: 'italic', margin: '5px 0', fontSize: 14 }}>“{c.context}”</p>}
+                  {c.context && (
+                    <p style={{ fontStyle: 'italic', margin: '5px 0', fontSize: 14 }}>
+                      “{highlightTermInContext(c.context, c.term)}”
+                    </p>
+                  )}
                   <p style={{ color: 'var(--ink-soft)', fontSize: 14 }}>{c.meaning}</p>
                 </div>
               ))}

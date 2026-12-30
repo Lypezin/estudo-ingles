@@ -1,15 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AppState, DeckName, MonthEval, Rating, SRSCard, SyncStatus } from '../types';
+import type { AppState, DeckName, MonthEval, PlacementResult, Rating, SRSCard, SyncStatus } from '../types';
 import { buildStarterCards } from '../data/starterDecks';
 import { scheduleCard } from '../lib/fsrs';
 import { getSupabaseClient, pullPersonalCloud, pushPersonalCloud } from '../lib/supabase';
-import { todayISO } from '../lib/utils';
+import { normalizeWord, todayISO } from '../lib/utils';
 
 const LOCAL_KEY = 'lexis2027_cloud_state_v1';
 
+/**
+ * Atualiza textos corrigidos nos cartões iniciais (seed-*) sem perder
+ * o histórico FSRS (due, stability, reps, lapses) já sincronizado.
+ */
+function reconcileStarterCards(existing: SRSCard[]): SRSCard[] {
+  const freshSeeds = new Map(buildStarterCards().map((c) => [c.id, c]));
+  return existing.map((card) => {
+    const fresh = freshSeeds.get(card.id);
+    if (!fresh) return card;
+    return {
+      ...card,
+      deck: fresh.deck,
+      term: fresh.term,
+      context: fresh.context,
+      meaning: fresh.meaning,
+      notes: fresh.notes,
+      source: fresh.source
+    };
+  });
+}
+
 export function createDefaultState(): AppState {
   return {
-    version: 3,
+    version: 4,
     updatedAt: '1970-01-01T00:00:00.000Z',
     pace: '60',
     theme: 'day',
@@ -24,7 +45,24 @@ export function createDefaultState(): AppState {
     activity: {},
     bestWpm: 0,
     wordsReadTotal: 0,
+    knownWords: [],
     savedTexts: []
+  };
+}
+
+function hydrateState(parsed: Partial<AppState>): AppState {
+  const base = createDefaultState();
+  const cards =
+    Array.isArray(parsed.cards) && parsed.cards.length > 0
+      ? reconcileStarterCards(parsed.cards)
+      : base.cards;
+  const knownWords = Array.isArray(parsed.knownWords) ? parsed.knownWords : [];
+  return {
+    ...base,
+    ...parsed,
+    version: Math.max(base.version, parsed.version || 0),
+    cards,
+    knownWords
   };
 }
 
@@ -32,13 +70,7 @@ function loadLocalState(): AppState {
   try {
     const raw = localStorage.getItem(LOCAL_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<AppState>;
-      const base = createDefaultState();
-      return {
-        ...base,
-        ...parsed,
-        cards: Array.isArray(parsed.cards) && parsed.cards.length > 0 ? parsed.cards : base.cards
-      };
+      return hydrateState(JSON.parse(raw) as Partial<AppState>);
     }
   } catch {
     // ignore
@@ -105,7 +137,7 @@ export function useLexisStore() {
 
       if (cloud && cloudTime > localTime) {
         skipNextPush.current = true;
-        setState({ ...createDefaultState(), ...cloud });
+        setState(hydrateState(cloud));
         if (!silent) notify('Progresso atualizado da nuvem.');
       } else if (localTime > 0 && localTime > cloudTime) {
         await pushPersonalCloud(local);
@@ -240,8 +272,10 @@ export function useLexisStore() {
   const reviewCard = useCallback((cardId: string, rating: Rating) => {
     const now = new Date();
     mutate((s) => {
+      const target = s.cards.find((c) => c.id === cardId);
+      const wasNew = target?.state === 0;
       const nextCards = s.cards.map((c) => (c.id === cardId ? scheduleCard(c, rating, now).card : c));
-      const nextLogs = [{ cardId, rating, at: now.toISOString() }, ...s.reviewLogs].slice(0, 1500);
+      const nextLogs = [{ cardId, rating, at: now.toISOString(), wasNew }, ...s.reviewLogs].slice(0, 1500);
       return {
         ...s,
         cards: nextCards,
@@ -309,6 +343,47 @@ export function useLexisStore() {
       activity: bumpActivity(s.activity, { immersionMin: 5 })
     }));
   }, [mutate]);
+
+  const toggleKnownWord = useCallback((rawWord: string) => {
+    const w = normalizeWord(rawWord);
+    if (!w || w.length < 2) return;
+    let added = false;
+    mutate((s) => {
+      const set = new Set(s.knownWords || []);
+      if (set.has(w)) {
+        set.delete(w);
+        added = false;
+      } else {
+        set.add(w);
+        added = true;
+      }
+      return { ...s, knownWords: Array.from(set) };
+    });
+    notify(added ? `"${w}" marcada como conhecida.` : `"${w}" removida das conhecidas.`);
+  }, [mutate, notify]);
+
+  const markWordsKnown = useCallback((rawWords: string[]) => {
+    let addedCount = 0;
+    mutate((s) => {
+      const set = new Set(s.knownWords || []);
+      const before = set.size;
+      for (const raw of rawWords) {
+        const w = normalizeWord(raw);
+        if (w.length >= 2) set.add(w);
+      }
+      addedCount = set.size - before;
+      return { ...s, knownWords: Array.from(set) };
+    });
+    if (addedCount > 0) notify(`+${addedCount} palavras marcadas como conhecidas.`);
+  }, [mutate, notify]);
+
+  const savePlacement = useCallback((result: Omit<PlacementResult, 'at'>) => {
+    mutate((s) => ({
+      ...s,
+      placement: { ...result, at: new Date().toISOString() }
+    }));
+    notify(`Nível de leitura diagnosticado: ${result.level} (${result.score}/${result.total}).`);
+  }, [mutate, notify]);
 
   const importJsonBackup = useCallback(
     (rawJson: string) => {
@@ -386,7 +461,7 @@ export function useLexisStore() {
       const { payload } = await pullPersonalCloud();
       if (payload) {
         skipNextPush.current = true;
-        setState({ ...createDefaultState(), ...payload });
+        setState(hydrateState(payload));
         notify('Dados mais recentes carregados da nuvem.');
       } else {
         notify('Nuvem ainda vazia.');
@@ -426,6 +501,9 @@ export function useLexisStore() {
     addWordsRead,
     saveCustomText,
     recordWpm,
+    toggleKnownWord,
+    markWordsKnown,
+    savePlacement,
     importJsonBackup,
     forcePushCloud,
     forcePullCloud,

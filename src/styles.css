@@ -221,13 +221,16 @@ body.night .brand-mark { color: #06211e; }
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 .sync-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-width: 132px;
+  width: 136px;
+  white-space: nowrap;
+  flex-shrink: 0;
   padding: 6px 11px;
   border-radius: 999px;
   background: var(--surface);
@@ -927,11 +930,83 @@ body.night .hm-4 { background: #f4845f; }
   border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
+/* ================= PREMIUM READER, CINEMA POPOVER & ANKI HIGHLIGHT ================= */
+.lingq-meter {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 13px;
+  margin-bottom: 14px;
+}
+.lingq-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+  display: flex;
+}
+.lingq-seg-known {
+  height: 100%;
+  background: var(--ok);
+  transition: width 0.25s ease;
+}
+.lingq-seg-learning {
+  height: 100%;
+  background: var(--gold);
+  transition: width 0.25s ease;
+}
+
+.r-word.unknown-tint {
+  background: rgba(29, 78, 216, 0.08);
+  border-bottom: 1px dotted rgba(29, 78, 216, 0.35);
+}
+body.night .r-word.unknown-tint {
+  background: rgba(96, 165, 250, 0.12);
+  border-bottom: 1px dotted rgba(96, 165, 250, 0.4);
+}
+.r-word.known {
+  border-bottom: none;
+}
+
+.cinema-word {
+  cursor: pointer;
+  border-radius: 5px;
+  padding: 0 2px;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.cinema-word:hover {
+  background: rgba(45, 212, 191, 0.24);
+  color: #ffffff;
+}
+.cinema-word.active {
+  background: var(--brand);
+  color: #05201d;
+}
+
+.cinema-popover {
+  width: 100%;
+  max-width: 460px;
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(45, 212, 191, 0.35);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+}
+
+.anki-hl {
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+
 @media (max-width: 1020px) {
   .nav-pills { display: none; }
   .mobile-nav { display: flex; }
   .studio-main { padding-bottom: 92px; }
-  .cinema-layout, .reader-layout, .grid-2 { grid-template-columns: 1fr; }
+  .cinema-layout, .reader-layout, .grid-2, .method-grid { grid-template-columns: 1fr !important; }
   .ex-grid { grid-template-columns: 1fr; }
   .guide-steps-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .topbar-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }

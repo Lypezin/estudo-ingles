@@ -33,6 +33,7 @@ export interface ReviewRecord {
   cardId: string;
   rating: Rating;
   at: string; // ISO timestamp
+  wasNew?: boolean;
 }
 
 export interface QuizQuestion {
@@ -100,6 +101,13 @@ export interface DailyActivity {
   wordsRead: number;
 }
 
+export interface PlacementResult {
+  level: 'A1' | 'A2' | 'B1' | 'B2' | 'C1';
+  score: number;
+  total: number;
+  at: string;
+}
+
 export interface AppState {
   version: number;
   updatedAt: string;
@@ -116,6 +124,8 @@ export interface AppState {
   activity: Record<string, DailyActivity>; // key = YYYY-MM-DD (real calendar day)
   bestWpm: number;
   wordsReadTotal: number;
+  knownWords: string[];
+  placement?: PlacementResult;
   savedTexts: { id: string; title: string; level: string; content: string; createdAt: string }[];
 }
 
