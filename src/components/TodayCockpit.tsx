@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   ArrowLeft,
   ArrowRight,
-  ExternalLink,
   ChevronDown,
   ChevronUp,
   Check,
@@ -18,153 +17,371 @@ import {
   Gamepad2,
   Film,
   Flame,
-  Compass
+  Compass,
+  Layers,
+  Dumbbell,
+  Focus,
+  Sparkles,
+  CalendarClock,
+  Award
 } from 'lucide-react';
-import type { AppState, DeckName, NavTab, SRSCard } from '../types';
-import { SESSIONS, SESSION_BY_ID, WEEKS, getStepsForSession } from '../data/curriculum';
-import { LEVEL_SUMMARIES, MEDIA_CATALOG, type CefrLevel } from '../data/immersionGuide';
-import { brDate, computeStudyStreak, formatClock, longBrDate, pad, playGentleChime, speakEnglish } from '../lib/utils';
+import type {
+  AppState,
+  CefrLevel,
+  DeckName,
+  ErrorCause,
+  NavTab,
+  RecFeedbackRating,
+  SRSCard,
+  SessionStageId,
+  SkillProgress
+} from '../types';
+import { SESSIONS, SESSION_BY_ID, WEEKS } from '../data/curriculum';
+import { getDeepLessonForWeek } from '../data/lessons';
+import { EXERCISE_BANK } from '../data/exercises/bank';
+import { GRADED_READINGS } from '../data/readings';
+import { SKILL_BY_ID, SKILL_TREE } from '../data/skills';
+import { buildAdaptiveRecommendations, buildCumulativeExerciseQueue } from '../lib/adaptive';
+import { isCardDue } from '../lib/fsrs';
+import { analyzeScheduleForToday, formatSaoPauloLongDate } from '../lib/timezone';
+import { getTimerElapsedSec } from '../store/useLexisStore';
+import {
+  brDate,
+  computeStudyStreak,
+  formatClock,
+  longBrDate,
+  pad,
+  playGentleChime,
+  shuffleOptionsWithAnswer,
+  speakEnglish
+} from '../lib/utils';
 
 interface Props {
   state: AppState;
   selectedSessionId: string;
+  skillProgress: Record<string, SkillProgress>;
   onSelectSession: (id: string) => void;
   onSetPace: (pace: '60' | '25') => void;
-  onToggleStep: (sessionId: string, idx: number) => void;
-  onToggleDone: (sessionId: string) => void;
+  onToggleStep: (sessionId: string, stepKey: string) => void;
+  onSetStepValue: (sessionId: string, stepKey: string, val: boolean) => void;
+  onToggleDone: (sessionId: string, actualMinOverride?: number) => void;
   onSaveNote: (sessionId: string, note: string) => void;
   onLogImmersion: (min: number, label: string) => void;
-  onAnswerQuiz: (w: number, qi: number, picked: number) => void;
-  onResetQuiz: (w: number, count: number) => void;
+  onAnswerQuiz: (key: string, picked: number) => void;
+  onResetQuizKeys: (keys: string[]) => void;
+  onRecordAttempt: (p: {
+    questionId: string;
+    skillId: string;
+    topic: string;
+    level: CefrLevel;
+    sessionId?: string;
+    prompt: string;
+    pickedIndex: number;
+    pickedText: string;
+    correctText: string;
+    correct: boolean;
+    usedHint: boolean;
+    usedTranslation: boolean;
+    revealedBeforeAnswer?: boolean;
+    responseSec: number;
+    probableCause: ErrorCause;
+    explanation: string;
+  }) => void;
   onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; source: SRSCard['source'] }) => void;
+  onStartGlobalTimer: (sessionId: string, stageId: SessionStageId, label: string, durationSec: number) => void;
+  onPauseGlobalTimer: () => void;
+  onResumeGlobalTimer: () => void;
+  onResetGlobalTimer: () => void;
+  onRecFeedback: (recId: string, rating: RecFeedbackRating) => void;
+  onCompleteOnboarding: () => void;
   onNavigate: (tab: NavTab) => void;
+  onOpenDeepLesson: (weekNum: number) => void;
+  onOpenReaderText: (textId: string) => void;
+  onOpenSubtitles: () => void;
+  onOpenGameLab: () => void;
+  onOpenDiagnostic: () => void;
+  onOpenSkillPractice: (skillId: string) => void;
+  onOpenErrorNotebook: () => void;
+  onOpenSchedule: () => void;
   onOpenGuide: (level: CefrLevel) => void;
 }
 
-type PhaseNum = 1 | 2 | 3 | 4;
+const STAGE_ORDER: SessionStageId[] = ['vocab', 'lesson', 'exercises', 'comprehension', 'review'];
 
 export function TodayCockpit({
   state,
   selectedSessionId,
+  skillProgress,
   onSelectSession,
   onSetPace,
   onToggleStep,
+  onSetStepValue,
   onToggleDone,
   onSaveNote,
   onLogImmersion,
   onAnswerQuiz,
-  onResetQuiz,
+  onResetQuizKeys,
+  onRecordAttempt,
   onAddCard,
+  onStartGlobalTimer,
+  onPauseGlobalTimer,
+  onResumeGlobalTimer,
+  onResetGlobalTimer,
+  onRecFeedback,
+  onCompleteOnboarding,
   onNavigate,
+  onOpenDeepLesson,
+  onOpenReaderText,
+  onOpenSubtitles,
+  onOpenGameLab,
+  onOpenDiagnostic,
+  onOpenSkillPractice,
+  onOpenErrorNotebook,
+  onOpenSchedule,
   onOpenGuide
 }: Props) {
   const session = SESSION_BY_ID[selectedSessionId] || SESSIONS[0];
   const idx = SESSIONS.findIndex((x) => x.id === session.id);
   const week = WEEKS[session.week];
-  const steps = getStepsForSession(session, state.pace);
+  const deepLesson = useMemo(() => getDeepLessonForWeek(session.week), [session.week]);
   const isDone = !!state.done[session.id];
-  const totalMins = steps.reduce((a, b) => a + b.min, 0);
+  const existingRecord = state.sessionRecords?.[session.id];
 
-  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('lexis2027_hide_intro') !== '1';
-    } catch {
-      return true;
+  const durations = state.pace === '25' ? state.settings.expressDurations : state.settings.standardDurations;
+  const totalPlannedMins = STAGE_ORDER.reduce((acc, k) => acc + (durations[k] || 0), 0);
+
+  const sched = useMemo(
+    () => analyzeScheduleForToday(SESSIONS, state.done, state.settings.restDays),
+    [state.done, state.settings.restDays]
+  );
+
+  // Ticking local display synced to global persistent timestamp timer
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!state.activeTimer?.startedAt) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [state.activeTimer?.startedAt]);
+
+  const activeTimer = state.activeTimer;
+  const timerElapsedSec = getTimerElapsedSec(activeTimer, nowMs);
+  const timerRemainingSec = activeTimer ? Math.max(0, activeTimer.durationSec - timerElapsedSec) : durations.vocab * 60;
+  const chimePlayedRef = useRef<string>('');
+  useEffect(() => {
+    if (activeTimer?.startedAt && timerRemainingSec === 0) {
+      const key = `${activeTimer.sessionId}:${activeTimer.stageId}:${activeTimer.startedAt}`;
+      if (chimePlayedRef.current !== key) {
+        chimePlayedRef.current = key;
+        playGentleChime();
+        onPauseGlobalTimer();
+      }
     }
-  });
+  }, [activeTimer, timerRemainingSec, onPauseGlobalTimer]);
 
-  // Persiste leitura do conceito no AppState usando índice -1
-  const phase1Done = !!state.stepDone[`${session.id}:-1`] || isDone;
-  const completedStepsCount = steps.filter((_, i) => !!state.stepDone[`${session.id}:${i}`]).length;
-  const phase2Done = completedStepsCount === steps.length || isDone;
-  const answeredQuizCount = week.q.filter((_, qi) => state.quiz[`${week.w}-${qi}`] !== undefined).length;
-  const phase3Done = answeredQuizCount === week.q.length || isDone;
-  const phase4Done = isDone;
-
-  const initialOpenPhase: PhaseNum = !phase1Done ? 1 : !phase2Done ? 2 : !phase3Done ? 3 : 4;
-  const [activePhase, setActivePhase] = useState<PhaseNum>(initialOpenPhase);
+  const [focusMode, setFocusMode] = useState(false);
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  const [actualMinInput, setActualMinInput] = useState<string>('');
+  const questionStartRef = useRef<number>(Date.now());
 
-  // Timer do Passo 02
-  const [timerSec, setTimerSec] = useState(steps[0].min * 60);
-  const [timerBase, setTimerBase] = useState(steps[0].min * 60);
-  const [timerLabel, setTimerLabel] = useState(`${steps[0].title} (${steps[0].min} min)`);
-  const [running, setRunning] = useState(false);
+  // Estágios estáveis independentes do modo 60m vs 25m
+  const stageDone: Record<SessionStageId, boolean> = {
+    vocab: !!state.stepDone[`${session.id}:vocab`] || isDone,
+    lesson: !!state.stepDone[`${session.id}:lesson`] || !!state.stepDone[`${session.id}:-1`] || isDone,
+    exercises: !!state.stepDone[`${session.id}:exercises`] || isDone,
+    comprehension: !!state.stepDone[`${session.id}:comprehension`] || isDone,
+    review: isDone
+  };
+
+  const firstPendingStage: SessionStageId =
+    STAGE_ORDER.find((st) => !stageDone[st]) || 'review';
+  const [activeStage, setActiveStage] = useState<SessionStageId>(firstPendingStage);
 
   useEffect(() => {
     setRevealed({});
-    const p1 = !!state.stepDone[`${session.id}:-1`] || !!state.done[session.id];
-    const p2 = steps.every((_, i) => !!state.stepDone[`${session.id}:${i}`]) || !!state.done[session.id];
-    const p3 = week.q.every((_, qi) => state.quiz[`${week.w}-${qi}`] !== undefined) || !!state.done[session.id];
-    setActivePhase(!p1 ? 1 : !p2 ? 2 : !p3 ? 3 : 4);
-    setRunning(false);
-    setTimerBase(steps[0].min * 60);
-    setTimerSec(steps[0].min * 60);
-    setTimerLabel(`${steps[0].title} (${steps[0].min} min)`);
+    setActualMinInput('');
+    const nextStage = STAGE_ORDER.find((st) => {
+      if (st === 'review') return !state.done[session.id];
+      if (st === 'lesson') return !state.stepDone[`${session.id}:lesson`] && !state.stepDone[`${session.id}:-1`] && !state.done[session.id];
+      return !state.stepDone[`${session.id}:${st}`] && !state.done[session.id];
+    }) || 'review';
+    setActiveStage(nextStage);
+    questionStartRef.current = Date.now();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.id, state.pace]);
+  }, [session.id]);
 
-  const levelMovies = MEDIA_CATALOG.filter((m) => m.level === week.tier && (m.kind === 'Filme' || m.kind === 'Série')).slice(0, 1);
-  const levelGames = MEDIA_CATALOG.filter((m) => m.level === week.tier && m.kind === 'Jogo').slice(0, 1);
-  const levelMeta = LEVEL_SUMMARIES[week.tier];
+  // Fila diária de exercícios cumulativos isolada por sessão (nunca vaza entre dias da semana!)
+  const errorSkillIds = useMemo(
+    () => Object.values(state.errorNotebook || {}).filter((e) => !e.resolved).map((e) => e.skillId),
+    [state.errorNotebook]
+  );
+
+  const dailyQuestions = useMemo(() => {
+    const seed = session.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+    const list = buildCumulativeExerciseQueue({
+      bank: EXERCISE_BANK,
+      currentWeek: session.week,
+      currentLevel: week.tier,
+      attempts: state.exerciseAttempts,
+      errorSkillIds,
+      skillProgress,
+      count: state.pace === '25' ? 2 : 3,
+      seed
+    });
+    return list.map((q) => {
+      const sh = shuffleOptionsWithAnswer(q.options, q.correctIndex, `${session.id}:${q.id}`);
+      return { ...q, shuffledOptions: sh.options, shuffledCorrectIndex: sh.correctIndex };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.id, session.week, week.tier, state.pace]);
+
+  const dailyQuizKeys = dailyQuestions.map((q) => `${session.id}:${q.id}`);
+  const answeredDailyCount = dailyQuestions.filter((q) => state.quiz[`${session.id}:${q.id}`] !== undefined).length;
 
   useEffect(() => {
-    if (!running) return;
-    const id = window.setInterval(() => {
-      setTimerSec((prev) => {
-        if (prev <= 1) {
-          setRunning(false);
-          playGentleChime();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [running]);
+    if (dailyQuestions.length > 0 && answeredDailyCount === dailyQuestions.length && !state.stepDone[`${session.id}:exercises`]) {
+      onSetStepValue(session.id, 'exercises', true);
+    }
+  }, [answeredDailyCount, dailyQuestions.length, session.id, state.stepDone, onSetStepValue]);
 
-  const startBlock = (min: number, title: string) => {
-    setTimerBase(min * 60);
-    setTimerSec(min * 60);
-    setTimerLabel(`${title} (${min} min)`);
-    setRunning(true);
-  };
+  // Texto graduado contextual para o bloco de compreensão
+  const recommendedReading = useMemo(() => {
+    const unreadSame = GRADED_READINGS.find(
+      (r) => r.level === week.tier && !state.readingBookmarks?.[r.id]?.completed
+    );
+    return unreadSame || GRADED_READINGS.find((r) => r.level === week.tier) || GRADED_READINGS[0];
+  }, [week.tier, state.readingBookmarks]);
 
-  const donePhasesCount = [phase1Done, phase2Done, phase3Done, phase4Done].filter(Boolean).length;
-  const nextPending = SESSIONS.find((s) => !state.done[s.id]);
-  const streak = computeStudyStreak(state.activity);
-  const dailyGoalMin = state.pace === '25' ? 25 : 60;
+  const dueCardsCount = useMemo(
+    () => state.cards.filter((c) => !c.suspended && c.state !== 0 && isCardDue(c)).length,
+    [state.cards]
+  );
+  const newCardsAvail = useMemo(
+    () => state.cards.filter((c) => !c.suspended && c.state === 0).length,
+    [state.cards]
+  );
+  const openErrorsCount = useMemo(
+    () => Object.values(state.errorNotebook || {}).filter((e) => !e.resolved).length,
+    [state.errorNotebook]
+  );
+  const priorityReviewSkills = useMemo(
+    () =>
+      SKILL_TREE.filter((sk) => skillProgress[sk.id]?.status === 'needs_review')
+        .sort((a, b) => (skillProgress[a.id]?.accuracyPct || 0) - (skillProgress[b.id]?.accuracyPct || 0))
+        .slice(0, 3),
+    [skillProgress]
+  );
 
-  const primaryCta = !phase1Done
-    ? { label: 'Começar Passo 01 · Mini-Aula', phase: 1 as PhaseNum }
-    : !phase2Done
-      ? { label: 'Continuar Passo 02 · Prática', phase: 2 as PhaseNum }
-      : !phase3Done
-        ? { label: 'Ir para Passo 03 · Quiz', phase: 3 as PhaseNum }
-        : { label: isDone ? 'Sessão concluída' : 'Passo 04 · Concluir dia', phase: 4 as PhaseNum };
+  const recommendations = useMemo(
+    () =>
+      buildAdaptiveRecommendations({
+        state,
+        skills: SKILL_TREE,
+        skillProgress,
+        currentLevel: week.tier
+      }),
+    [state, skillProgress, week.tier]
+  );
 
-  const scrollToPhase = (p: PhaseNum) => {
-    setActivePhase(p);
+  const streak = computeStudyStreak(state.activity, state.settings.restDays);
+  const doneStagesCount = STAGE_ORDER.filter((st) => stageDone[st]).length;
+
+  const goStage = (st: SessionStageId) => {
+    setActiveStage(st);
     window.setTimeout(() => {
-      document.getElementById(`phase-${p}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      document.getElementById(`stage-${st}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }, 40);
   };
 
-  const handleCompleteAndNext = () => {
+  const handleDailyExercisePick = (q: (typeof dailyQuestions)[number], pickedIdx: number) => {
+    const key = `${session.id}:${q.id}`;
+    if (state.quiz[key] !== undefined) return;
+    onAnswerQuiz(key, pickedIdx);
+    const correct = pickedIdx === q.shuffledCorrectIndex;
+    const elapsedSec = Math.max(2, Math.round((Date.now() - questionStartRef.current) / 1000));
+    questionStartRef.current = Date.now();
+    onRecordAttempt({
+      questionId: q.id,
+      skillId: q.skillId,
+      topic: q.topic,
+      level: q.level,
+      sessionId: session.id,
+      prompt: q.prompt,
+      pickedIndex: pickedIdx,
+      pickedText: q.shuffledOptions[pickedIdx] || '',
+      correctText: q.shuffledOptions[q.shuffledCorrectIndex] || '',
+      correct,
+      usedHint: false,
+      usedTranslation: false,
+      responseSec: elapsedSec,
+      probableCause: q.defaultErrorCause,
+      explanation: q.explanation
+    });
+  };
+
+  const handleCompleteSession = () => {
     const willComplete = !isDone;
-    onToggleDone(session.id);
+    const parsedMin = actualMinInput.trim() !== '' ? Number(actualMinInput) : undefined;
+    onToggleDone(session.id, parsedMin);
     if (willComplete) {
       const next = SESSIONS.find((s) => s.id !== session.id && !state.done[s.id]);
       if (next) onSelectSession(next.id);
     }
   };
 
-  const dismissOnboarding = () => {
-    setShowOnboarding(false);
-    try {
-      localStorage.setItem('lexis2027_hide_intro', '1');
-    } catch {
-      // ignore
+  const openComprehensionActivity = () => {
+    if (session.isExam) {
+      onOpenDiagnostic();
+      return;
+    }
+    if (session.kind === 'game') {
+      onOpenGameLab();
+    } else if (session.kind === 'movie') {
+      onOpenSubtitles();
+    } else {
+      onOpenReaderText(recommendedReading.id);
+    }
+  };
+
+  const trackedMinutesForThisSession =
+    activeTimer && activeTimer.sessionId === session.id ? Math.round(timerElapsedSec / 60) : 0;
+
+  const stageMeta: Record<SessionStageId, { num: string; title: string; subtitle: string; min: number }> = {
+    vocab: {
+      num: '01',
+      title: `Revisão de Vocabulário (${durations.vocab} min)`,
+      subtitle: `${dueCardsCount} vencidos no Anki · até ${Math.min(newCardsAvail, state.settings.dailyNewCardLimit)} novos hoje`,
+      min: durations.vocab
+    },
+    lesson: {
+      num: '02',
+      title: `Conteúdo Novo · ${week.title} (${durations.lesson} min)`,
+      subtitle: deepLesson.whatYouWillLearn,
+      min: durations.lesson
+    },
+    exercises: {
+      num: '03',
+      title: `Exercícios Cumulativos (${durations.exercises} min · ${answeredDailyCount}/${dailyQuestions.length})`,
+      subtitle: '50% assunto atual · 30% revisões anteriores · 20% dificuldades',
+      min: durations.exercises
+    },
+    comprehension: {
+      num: '04',
+      title: `Compreensão Prática (${durations.comprehension} min)`,
+      subtitle:
+        session.isExam
+          ? 'Avaliação mensal estruturada em 4 áreas'
+          : session.kind === 'game'
+            ? 'Laboratório de Jogos: missões, itens, buffs e diálogos'
+            : session.kind === 'movie'
+              ? 'Treinador de Legendas (método de 3 passadas)'
+              : `Leitura graduada ${week.tier}: ${recommendedReading.title}`,
+      min: durations.comprehension
+    },
+    review: {
+      num: '05',
+      title: `Revisão dos Erros & Fechamento (${durations.review} min)`,
+      subtitle: `${openErrorsCount} erro(s) em aberto · registro honesto do tempo real estudado`,
+      min: durations.review
     }
   };
 
@@ -182,61 +399,116 @@ export function TodayCockpit({
     { k: 'm', badge: 'b-movie', tag: 'Legenda', icon: Film, source: 'Legenda', deck: 'Filmes & Legendas EN', pair: week.ex.m }
   ];
 
+  const primaryCtaLabel = isDone
+    ? 'Sessão concluída'
+    : `Continuar Etapa ${stageMeta[firstPendingStage].num} · ${stageMeta[firstPendingStage].title.split('(')[0].trim()}`;
+
   return (
     <div className="stepper-stack">
-      {/* GUIA INICIAL ENXUTO (DISPENSÁVEL) */}
-      {showOnboarding && (
+      {/* BOAS-VINDAS / PREPARAÇÃO OBRIGATÓRIA PARA 01/01/2027 */}
+      {!focusMode && !state.onboardingCompleted && (
         <div className="guide-banner">
-          <div className="row-between">
+          <div className="row-between" style={{ marginBottom: 10 }}>
             <div>
-              <span className="page-kicker" style={{ marginBottom: 2 }}>ROTEIRO DIÁRIO</span>
-              <h3 style={{ fontSize: 17 }}>Siga os 4 passos abaixo na ordem — sem precisar procurar nada fora</h3>
+              <span className="page-kicker" style={{ marginBottom: 2 }}>PREPARAÇÃO INICIAL · 01/01/2027</span>
+              <h3 style={{ fontSize: 18 }}>Seu plano pessoal de inglês receptivo está pronto</h3>
+              <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 3 }}>
+                Foco 100% em leitura, jogos, filmes com legendas em inglês e documentação técnica — sem fala nem redação obrigatória.
+              </p>
             </div>
-            <button className="btn btn-ghost btn-sm" onClick={dismissOnboarding}>
-              Ocultar
+            <button className="btn btn-primary btn-sm" onClick={onCompleteOnboarding}>
+              Confirmar plano e começar
             </button>
           </div>
           <div className="guide-steps-row">
             <div className="guide-mini-step">
-              <div className="guide-mini-num">01 · MINI-AULA</div>
-              <span style={{ color: 'var(--ink-soft)' }}>Leia o conceito da semana e os 3 exemplos.</span>
+              <div className="guide-mini-num">1 · RITMO DIÁRIO</div>
+              <div className="row-gap" style={{ marginTop: 4 }}>
+                <button className={`btn btn-sm ${state.pace === '60' ? 'btn-primary' : 'btn-soft'}`} onClick={() => onSetPace('60')}>60m</button>
+                <button className={`btn btn-sm ${state.pace === '25' ? 'btn-primary' : 'btn-soft'}`} onClick={() => onSetPace('25')}>25m</button>
+              </div>
             </div>
             <div className="guide-mini-step">
-              <div className="guide-mini-num">02 · PRÁTICA</div>
-              <span style={{ color: 'var(--ink-soft)' }}>Execute os blocos com Anki, Leitor, Jogo ou Legendas.</span>
+              <div className="guide-mini-num">2 · DIAGNÓSTICO</div>
+              <button className="btn btn-soft btn-sm" style={{ marginTop: 4 }} onClick={onOpenDiagnostic}>
+                <Award size={13} /> Fazer diagnóstico (15q / 30q)
+              </button>
             </div>
             <div className="guide-mini-step">
-              <div className="guide-mini-num">03 · QUIZ</div>
-              <span style={{ color: 'var(--ink-soft)' }}>Responda às 2 questões de fixação.</span>
+              <div className="guide-mini-num">3 · FLUXO GUIADO</div>
+              <span style={{ color: 'var(--ink-soft)', fontSize: 12.5 }}>Siga as 5 etapas abaixo sem escolher manualmente.</span>
             </div>
             <div className="guide-mini-step">
-              <div className="guide-mini-num">04 · FECHAMENTO</div>
-              <span style={{ color: 'var(--ink-soft)' }}>Conclua o dia e some seu lazer em inglês.</span>
+              <div className="guide-mini-num">4 · DOMINGO LIVRE</div>
+              <span style={{ color: 'var(--ink-soft)', fontSize: 12.5 }}>01 e 02/01 preparação · 03/01 descanso livre.</span>
             </div>
           </div>
         </div>
       )}
 
-      {/* CABEÇALHO DO DIA */}
+      {/* AVISO INTELIGENTE DE ATRASO (SEM ACUMULAR HORAS AUTOMATICAMENTE) */}
+      {!focusMode && sched.delayedSessions.length > 0 && (
+        <div className="card-soft" style={{ borderColor: 'var(--gold)' }}>
+          <div className="row-between" style={{ gap: 12 }}>
+            <div>
+              <span className="kpi-label" style={{ color: 'var(--gold)' }}>
+                <CalendarClock size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                AJUSTE SEM CULPA · {sched.delayedSessions.length} SESSÃO(ÕES) ANTERIOR(ES) EM ABERTO
+              </span>
+              <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
+                O sistema não acumula horas em um único dia. Escolha como retomar hoje:
+              </p>
+            </div>
+            <div className="row-gap">
+              {sched.todaySession && (
+                <button className="btn btn-primary btn-sm" onClick={() => onSelectSession(sched.todaySession!.id)}>
+                  Fazer sessão de hoje
+                </button>
+              )}
+              <button className="btn btn-soft btn-sm" onClick={() => onSelectSession(sched.delayedSessions[0].id)}>
+                Recuperar 1 anterior ({brDate(sched.delayedSessions[0].id)})
+              </button>
+              <button className="btn btn-soft btn-sm" onClick={() => onSetPace('25')}>
+                Sessão Express (25m)
+              </button>
+              <button className="btn btn-ghost btn-sm" onClick={onOpenSchedule}>
+                Ver Trilha
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CABEÇALHO DO DIA (DATA REAL EM AMERICA/SAO_PAULO + META + CRONÔMETRO GLOBAL) */}
       <section className="hero-mission">
         <div className="row-between" style={{ marginBottom: 12 }}>
           <div className="row-gap">
             <span className="badge b-game">{session.label}</span>
             <span className="badge b-neutral">Nível {session.level}</span>
-            <span className="badge b-text" title="Sequência de dias ativos (domingo livre não quebra a sequência)">
+            <span className="badge b-text" title="Sequência de dias ativos (dias de descanso não quebram)">
               <Flame size={12} /> {streak.current} {streak.current === 1 ? 'dia' : 'dias'}
             </span>
-            <span className="badge b-neutral" title="Tempo registrado hoje frente à sua meta diária">
-              Hoje: {streak.todayMin}/{dailyGoalMin}m
+            <span className="badge b-neutral">
+              Hoje: {streak.todayMin}/{totalPlannedMins}m
             </span>
+            {dueCardsCount > 0 && (
+              <span className="badge b-exam">{dueCardsCount} revisões Anki</span>
+            )}
             {isDone && (
               <span className="badge b-ok">
-                <Check size={12} /> Concluído
+                <Check size={12} /> Concluído {existingRecord ? `(${existingRecord.actualMin}m reais)` : ''}
               </span>
             )}
           </div>
 
           <div className="row-gap">
+            <button
+              className={`btn btn-sm ${focusMode ? 'btn-primary' : 'btn-soft'}`}
+              onClick={() => setFocusMode((v) => !v)}
+              title="Oculta cartões extras para focar apenas na sessão atual"
+            >
+              <Focus size={14} /> {focusMode ? 'Sair do Foco' : 'Modo Focado'}
+            </button>
             {idx > 0 && (
               <button className="btn btn-soft btn-sm" onClick={() => onSelectSession(SESSIONS[idx - 1].id)}>
                 <ArrowLeft size={14} /> Anterior
@@ -247,62 +519,197 @@ export function TodayCockpit({
                 Próximo <ArrowRight size={14} />
               </button>
             )}
-            {nextPending && nextPending.id !== session.id && (
-              <button className="btn btn-ghost btn-sm" onClick={() => onSelectSession(nextPending.id)}>
-                Ir para pendente ({brDate(nextPending.id)})
+          </div>
+        </div>
+
+        <span className="page-kicker">
+          HOJE REAL (SP): {formatSaoPauloLongDate(sched.realTodayIso).toUpperCase()} · DIA {idx + 1}/{SESSIONS.length} ·{' '}
+          {session.week === 0 ? 'PREPARAÇÃO' : `SEMANA ${pad(session.week)}`}
+        </span>
+        <h1 className="page-title">{longBrDate(session.id)}</h1>
+        <p className="page-desc">
+          <b>{week.title}</b> — {deepLesson.whatYouWillLearn}
+        </p>
+
+        {sched.isRestDayToday && (
+          <div style={{ marginTop: 10, fontSize: 13, color: 'var(--brand-ink)', fontWeight: 600 }}>
+            Hoje é seu dia livre configurado — descansar faz parte da retenção. Se quiser, faça apenas imersão leve ou adiante uma sessão.
+          </div>
+        )}
+
+        {/* CRONÔMETRO GLOBAL PERSISTENTE (SOBREVIVE À TROCA DE MÓDULOS) */}
+        <div className="timer-strip" style={{ marginTop: 16 }}>
+          <div className="row-gap">
+            <span className="timer-clock">{formatClock(timerRemainingSec)}</span>
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>
+                {activeTimer ? activeTimer.label : `Etapa ${stageMeta[activeStage].num} · ${stageMeta[activeStage].min} min`}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontFamily: 'var(--font-mono)' }}>
+                Decorrido: {formatClock(timerElapsedSec)} · Cronômetro global ativo ao navegar entre abas
+              </div>
+            </div>
+          </div>
+          <div className="row-gap">
+            <div className="pace-switch" role="group" aria-label="Duração da sessão">
+              <button className={`pace-btn ${state.pace === '60' ? 'active' : ''}`} onClick={() => onSetPace('60')}>
+                Padrão · {Object.values(state.settings.standardDurations).reduce((a, b) => a + b, 0)}m
+              </button>
+              <button className={`pace-btn ${state.pace === '25' ? 'active' : ''}`} onClick={() => onSetPace('25')}>
+                Express · {Object.values(state.settings.expressDurations).reduce((a, b) => a + b, 0)}m
+              </button>
+            </div>
+            {activeTimer?.startedAt ? (
+              <button className="btn btn-accent btn-sm" onClick={onPauseGlobalTimer}>
+                <Pause size={14} /> Pausar
+              </button>
+            ) : activeTimer ? (
+              <button className="btn btn-primary btn-sm" onClick={onResumeGlobalTimer}>
+                <Play size={14} /> Continuar
+              </button>
+            ) : (
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() =>
+                  onStartGlobalTimer(
+                    session.id,
+                    activeStage,
+                    stageMeta[activeStage].title,
+                    stageMeta[activeStage].min * 60
+                  )
+                }
+              >
+                <Play size={14} /> Iniciar bloco
+              </button>
+            )}
+            {activeTimer && (
+              <button className="btn btn-soft btn-sm" onClick={onResetGlobalTimer} title="Zerar cronômetro">
+                <RotateCcw size={14} />
               </button>
             )}
           </div>
         </div>
 
-        <span className="page-kicker">
-          DIA {idx + 1} DE {SESSIONS.length} · {session.week === 0 ? 'PREPARAÇÃO' : `SEMANA ${pad(session.week)}`}
-        </span>
-        <h1 className="page-title">
-          {longBrDate(session.id)}
-        </h1>
-        <p className="page-desc">
-          <b>{week.title}</b> — {week.focus.split('·').slice(0, 3).join(' · ')}
-        </p>
-
-        <div className="row-between" style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--border)' }}>
+        <div className="row-between" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
           <div style={{ flex: '1 1 260px' }}>
             <div className="row-between" style={{ fontSize: 13, marginBottom: 6 }}>
-              <span style={{ color: 'var(--ink-soft)', fontWeight: 600 }}>Progresso de hoje</span>
+              <span style={{ color: 'var(--ink-soft)', fontWeight: 600 }}>Progresso da sessão guiada</span>
               <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--brand)' }}>
-                {donePhasesCount} / 4 etapas
+                {doneStagesCount} / 5 etapas · {totalPlannedMins} min previstos
               </span>
             </div>
             <div className="mini-progress" style={{ height: 7 }}>
-              <div className="mini-progress-fill" style={{ width: `${Math.round((donePhasesCount / 4) * 100)}%` }} />
+              <div className="mini-progress-fill" style={{ width: `${Math.round((doneStagesCount / 5) * 100)}%` }} />
             </div>
           </div>
 
-          <button className="btn btn-primary btn-lg" onClick={() => scrollToPhase(primaryCta.phase)}>
-            {primaryCta.label}
+          <button className="btn btn-primary btn-lg" onClick={() => goStage(firstPendingStage)}>
+            {primaryCtaLabel}
           </button>
         </div>
       </section>
 
-      {/* PASSO 01: MINI-AULA */}
-      <section
-        id="phase-1"
-        className={`phase-card ${activePhase === 1 ? 'is-current' : ''} ${phase1Done ? 'is-complete' : ''}`}
-      >
-        <button className="phase-header" onClick={() => setActivePhase(activePhase === 1 ? 2 : 1)}>
-          <div className="row-gap" style={{ gap: 14 }}>
-            <span className="phase-num">{phase1Done ? <Check size={17} /> : '01'}</span>
+      {/* ASSUNTOS PRIORITÁRIOS DE REVISÃO (SE HOUVER) */}
+      {!focusMode && priorityReviewSkills.length > 0 && (
+        <div className="card-soft" style={{ borderColor: 'var(--err)' }}>
+          <div className="row-between">
             <div>
-              <div style={{ fontWeight: 700, fontSize: 16 }}>Mini-Aula · {week.title}</div>
-              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>Conceito essencial e 3 exemplos reais</div>
+              <span className="kpi-label" style={{ color: 'var(--err)' }}>ASSUNTOS PRIORITÁRIOS DE REVISÃO</span>
+              <div style={{ fontSize: 13.5, color: 'var(--ink-soft)' }}>
+                Detectados pelo motor adaptativo (desempenho abaixo de {state.settings.masteryThresholds.reviewBelow}% ou revisão vencida):
+              </div>
+            </div>
+            <div className="row-gap">
+              {priorityReviewSkills.map((sk) => (
+                <button key={sk.id} className="btn btn-soft btn-sm" onClick={() => onOpenSkillPractice(sk.id)}>
+                  {sk.level} · {sk.name} ({skillProgress[sk.id]?.accuracyPct || 0}%)
+                </button>
+              ))}
             </div>
           </div>
-          {activePhase === 1 ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+        </div>
+      )}
+
+      {/* ==================== ETAPA 01: VOCABULÁRIO ==================== */}
+      <section
+        id="stage-vocab"
+        className={`phase-card ${activeStage === 'vocab' ? 'is-current' : ''} ${stageDone.vocab ? 'is-complete' : ''}`}
+      >
+        <button className="phase-header" onClick={() => setActiveStage(activeStage === 'vocab' ? 'lesson' : 'vocab')}>
+          <div className="row-gap" style={{ gap: 14 }}>
+            <span className="phase-num">{stageDone.vocab ? <Check size={17} /> : '01'}</span>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>{stageMeta.vocab.title}</div>
+              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>{stageMeta.vocab.subtitle}</div>
+            </div>
+          </div>
+          {activeStage === 'vocab' ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
         </button>
 
-        {activePhase === 1 && (
+        {activeStage === 'vocab' && (
           <div className="phase-body">
-            <p style={{ fontSize: 15, marginTop: 12 }}>{week.guide}</p>
+            <p style={{ fontSize: 14.5, color: 'var(--ink-soft)', marginTop: 12 }}>
+              Inicie limpando sua fila FSRS do Anki (revisões atrasadas aparecem primeiro). O cronômetro global continua rodando enquanto você estuda no módulo Vocabulário.
+            </p>
+            <div className="row-gap" style={{ marginTop: 14 }}>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  onStartGlobalTimer(session.id, 'vocab', stageMeta.vocab.title, durations.vocab * 60);
+                  onNavigate('vocab');
+                }}
+              >
+                <Layers size={15} /> Abrir Anki FSRS ({dueCardsCount} vencidos) <ArrowRight size={14} />
+              </button>
+              <button
+                className="btn btn-soft btn-sm"
+                onClick={() => onStartGlobalTimer(session.id, 'vocab', stageMeta.vocab.title, durations.vocab * 60)}
+              >
+                <Clock size={14} /> Cronometrar {durations.vocab}m
+              </button>
+            </div>
+            <div className="row-between" style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={!!state.stepDone[`${session.id}:vocab`]}
+                  onChange={() => onToggleStep(session.id, 'vocab')}
+                />
+                Revisão de vocabulário concluída
+              </label>
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  onSetStepValue(session.id, 'vocab', true);
+                  goStage('lesson');
+                }}
+              >
+                Avançar para Etapa 02 <ArrowRight size={14} />
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* ==================== ETAPA 02: AULA / CONTEÚDO NOVO ==================== */}
+      <section
+        id="stage-lesson"
+        className={`phase-card ${activeStage === 'lesson' ? 'is-current' : ''} ${stageDone.lesson ? 'is-complete' : ''}`}
+      >
+        <button className="phase-header" onClick={() => setActiveStage(activeStage === 'lesson' ? 'exercises' : 'lesson')}>
+          <div className="row-gap" style={{ gap: 14 }}>
+            <span className="phase-num">{stageDone.lesson ? <Check size={17} /> : '02'}</span>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>{stageMeta.lesson.title}</div>
+              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>{stageMeta.lesson.subtitle}</div>
+            </div>
+          </div>
+          {activeStage === 'lesson' ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+        </button>
+
+        {activeStage === 'lesson' && (
+          <div className="phase-body">
+            <p style={{ fontSize: 15, marginTop: 12 }}>{deepLesson.explanationPt}</p>
 
             <div className="callout-trap">
               <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontFamily: 'var(--font-mono)', textTransform: 'uppercase', color: 'var(--gold)', marginBottom: 4 }}>
@@ -310,6 +717,21 @@ export function TodayCockpit({
               </strong>
               <div>{week.trap}</div>
             </div>
+
+            {deepLesson.highlightedSentence.parts.length > 0 && (
+              <div className="card-soft" style={{ marginTop: 12 }}>
+                <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>
+                  Estrutura destacada: “{deepLesson.highlightedSentence.sentence}”
+                </div>
+                <div className="row-gap" style={{ gap: 8 }}>
+                  {deepLesson.highlightedSentence.parts.map((hp, i) => (
+                    <span key={i} className="badge b-text" style={{ padding: '5px 10px' }}>
+                      <b>{hp.token}</b>: {hp.meaning}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="ex-grid">
               {examples.map((ex) => {
@@ -322,7 +744,11 @@ export function TodayCockpit({
                         <Icon size={12} /> {ex.tag}
                       </span>
                       <div className="row-gap" style={{ gap: 4 }}>
-                        <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(ex.pair[0])} title="Ouvir frase">
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => speakEnglish(ex.pair[0], state.settings.audioRate, state.settings.audioVoiceName)}
+                          title="Ouvir frase"
+                        >
                           <Volume2 size={14} />
                         </button>
                         <button
@@ -359,224 +785,237 @@ export function TodayCockpit({
               })}
             </div>
 
-            <div className="row-between" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Passo 1 de 4</span>
-              <div className="row-gap">
-                {state.stepDone[`${session.id}:-1`] && (
-                  <button
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => onToggleStep(session.id, -1)}
-                  >
-                    Desmarcar leitura
-                  </button>
-                )}
-                <button
-                  className="btn btn-primary"
-                  onClick={() => {
-                    if (!state.stepDone[`${session.id}:-1`]) onToggleStep(session.id, -1);
-                    scrollToPhase(2);
-                  }}
-                >
-                  Avançar para Passo 02 <ArrowRight size={15} />
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* PASSO 02: PRÁTICA */}
-      <section
-        id="phase-2"
-        className={`phase-card ${activePhase === 2 ? 'is-current' : ''} ${phase2Done ? 'is-complete' : ''}`}
-      >
-        <button className="phase-header" onClick={() => setActivePhase(activePhase === 2 ? 3 : 2)}>
-          <div className="row-gap" style={{ gap: 14 }}>
-            <span className="phase-num">{phase2Done ? <Check size={17} /> : '02'}</span>
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 16 }}>
-                Prática do Dia ({totalMins} min · {completedStepsCount}/{steps.length})
-              </div>
-              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>Execute os blocos na ordem abaixo</div>
-            </div>
-          </div>
-          {activePhase === 2 ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
-        </button>
-
-        {activePhase === 2 && (
-          <div className="phase-body">
-            <div className="row-between" style={{ marginTop: 14 }}>
-              <div className="pace-switch" role="group" aria-label="Duração da sessão">
-                <button className={`pace-btn ${state.pace === '60' ? 'active' : ''}`} onClick={() => onSetPace('60')}>
-                  Padrão · 60 min
-                </button>
-                <button className={`pace-btn ${state.pace === '25' ? 'active' : ''}`} onClick={() => onSetPace('25')}>
-                  Express · 25 min
-                </button>
-              </div>
-              <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Marque ao concluir cada bloco</span>
-            </div>
-
-            <div className="timer-strip">
-              <div className="row-gap">
-                <span className="timer-clock">{formatClock(timerSec)}</span>
-                <span style={{ fontSize: 13, color: 'var(--ink-soft)', fontWeight: 600 }}>{timerLabel}</span>
-              </div>
-              <div className="row-gap">
-                <button className="btn btn-primary btn-sm" onClick={() => setRunning((r) => !r)}>
-                  {running ? <><Pause size={14} /> Pausar</> : <><Play size={14} /> Iniciar</>}
-                </button>
-                <button
-                  className="btn btn-soft btn-sm"
-                  onClick={() => {
-                    setRunning(false);
-                    setTimerSec(timerBase);
-                  }}
-                >
-                  <RotateCcw size={14} /> Zerar
-                </button>
-              </div>
-            </div>
-
-            <ul className="step-list">
-              {steps.map((st, i) => {
-                const checked = !!state.stepDone[`${session.id}:${i}`];
-                return (
-                  <li key={i} className={`step-item ${checked ? 'checked' : ''}`}>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => onToggleStep(session.id, i)}
-                      aria-label={`Concluir bloco ${i + 1}`}
-                    />
-                    <div>
-                      <span className="step-min">
-                        Bloco {i + 1} · {st.min} min
-                      </span>
-                      <div style={{ fontWeight: 700, fontSize: 14.5 }}>{st.title}</div>
-                      <div style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>{st.desc}</div>
-                      {(st.actionTab || st.link) && (
-                        <div className="row-gap" style={{ marginTop: 8 }}>
-                          {st.actionTab && (
-                            <button className="btn btn-primary btn-sm" onClick={() => onNavigate(st.actionTab!)}>
-                              {st.actionText || 'Abrir módulo'} <ArrowRight size={13} />
-                            </button>
-                          )}
-                          {st.link && (
-                            <a href={st.link} target="_blank" rel="noopener noreferrer" className="btn btn-soft btn-sm">
-                              <ExternalLink size={13} /> {st.linkText || 'Abrir leitura'}
-                            </a>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                    <button className="btn btn-soft btn-sm" onClick={() => startBlock(st.min, st.title)} title="Iniciar cronômetro">
-                      <Clock size={13} /> {st.min}m
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-
-            <div className="row-between" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Passo 2 de 4</span>
-              <button className="btn btn-primary" onClick={() => scrollToPhase(3)}>
-                Ir para Passo 03 · Quiz <ArrowRight size={15} />
+            <div className="row-between" style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+              <button className="btn btn-soft btn-sm" onClick={() => onOpenDeepLesson(session.week)}>
+                <BookOpen size={14} /> Abrir Aula Completa (16 seções)
+              </button>
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  onSetStepValue(session.id, 'lesson', true);
+                  questionStartRef.current = Date.now();
+                  goStage('exercises');
+                }}
+              >
+                Avançar para Etapa 03 · Exercícios <ArrowRight size={14} />
               </button>
             </div>
           </div>
         )}
       </section>
 
-      {/* PASSO 03: QUIZ */}
+      {/* ==================== ETAPA 03: EXERCÍCIOS CUMULATIVOS ISOLADOS POR SESSÃO ==================== */}
       <section
-        id="phase-3"
-        className={`phase-card ${activePhase === 3 ? 'is-current' : ''} ${phase3Done ? 'is-complete' : ''}`}
+        id="stage-exercises"
+        className={`phase-card ${activeStage === 'exercises' ? 'is-current' : ''} ${stageDone.exercises ? 'is-complete' : ''}`}
       >
-        <button className="phase-header" onClick={() => setActivePhase(activePhase === 3 ? 4 : 3)}>
+        <button className="phase-header" onClick={() => setActiveStage(activeStage === 'exercises' ? 'comprehension' : 'exercises')}>
           <div className="row-gap" style={{ gap: 14 }}>
-            <span className="phase-num">{phase3Done ? <Check size={17} /> : '03'}</span>
+            <span className="phase-num">{stageDone.exercises ? <Check size={17} /> : '03'}</span>
             <div>
-              <div style={{ fontWeight: 700, fontSize: 16 }}>
-                Teste de Fixação ({answeredQuizCount}/{week.q.length})
-              </div>
-              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>Verifique se o conceito ficou claro na prática</div>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>{stageMeta.exercises.title}</div>
+              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>{stageMeta.exercises.subtitle}</div>
             </div>
           </div>
-          {activePhase === 3 ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+          {activeStage === 'exercises' ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
         </button>
 
-        {activePhase === 3 && (
+        {activeStage === 'exercises' && (
           <div className="phase-body">
-            {answeredQuizCount > 0 && (
-              <div className="row-between" style={{ marginTop: 10 }}>
-                <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Clique na alternativa correta</span>
-                <button className="btn btn-ghost btn-sm" onClick={() => onResetQuiz(week.w, week.q.length)}>
-                  <RotateCcw size={13} /> Refazer
+            <div className="row-between" style={{ marginTop: 10 }}>
+              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                Questões inéditas/cumulativas exclusivas da sessão {brDate(session.id)} (erros vão para o Caderno de Erros)
+              </span>
+              <div className="row-gap">
+                {answeredDailyCount > 0 && (
+                  <button className="btn btn-ghost btn-sm" onClick={() => onResetQuizKeys(dailyQuizKeys)}>
+                    <RotateCcw size={13} /> Refazer
+                  </button>
+                )}
+                <button className="btn btn-soft btn-sm" onClick={() => onNavigate('practice')}>
+                  <Dumbbell size={13} /> Central de Exercícios
                 </button>
               </div>
-            )}
+            </div>
 
-            {week.q.map((q, qi) => {
-              const picked = state.quiz[`${week.w}-${qi}`];
+            {dailyQuestions.map((q, qi) => {
+              const key = `${session.id}:${q.id}`;
+              const picked = state.quiz[key];
               const answered = picked !== undefined;
+              const skillName = SKILL_BY_ID[q.skillId]?.name || q.topic;
               return (
-                <div key={qi} className="quiz-q">
-                  <div style={{ fontWeight: 600, fontSize: 14.5, marginBottom: 6 }}>
-                    {qi + 1}. {q.p}
+                <div key={q.id} className="quiz-q">
+                  <div className="row-between" style={{ marginBottom: 6 }}>
+                    <span className="badge b-neutral">{q.level} · {skillName}</span>
+                    <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}>
+                      {q.week === session.week ? 'Assunto atual' : 'Revisão cumulativa'}
+                    </span>
                   </div>
-                  {q.o.map((opt, oi) => {
+                  {q.passage && (
+                    <div className="card-soft" style={{ marginBottom: 8, fontSize: 13.5, whiteSpace: 'pre-wrap' }}>
+                      {q.passage}
+                    </div>
+                  )}
+                  <div style={{ fontWeight: 600, fontSize: 14.5, marginBottom: 6 }}>
+                    {qi + 1}. {q.prompt}
+                  </div>
+                  {q.shuffledOptions.map((opt, oi) => {
                     let cls = '';
                     if (answered) {
-                      if (oi === q.a) cls = 'correct';
+                      if (oi === q.shuffledCorrectIndex) cls = 'correct';
                       else if (oi === picked) cls = 'wrong';
                     }
                     return (
-                      <button key={oi} className={`quiz-opt ${cls}`} disabled={answered} onClick={() => onAnswerQuiz(week.w, qi, oi)}>
+                      <button
+                        key={oi}
+                        className={`quiz-opt ${cls}`}
+                        disabled={answered}
+                        onClick={() => handleDailyExercisePick(q, oi)}
+                      >
                         {opt}
                       </button>
                     );
                   })}
                   {answered && (
                     <div style={{ marginTop: 10, fontSize: 13.5, color: 'var(--ink-soft)', padding: '9px 12px', borderRadius: 9, background: 'var(--surface)', border: '1px solid var(--border)' }}>
-                      <b>{picked === q.a ? 'Correto:' : 'Atenção:'}</b> {q.e}
+                      <b>{picked === q.shuffledCorrectIndex ? 'Correto:' : 'Salvo no Caderno de Erros:'}</b> {q.explanation}
                     </div>
                   )}
                 </div>
               );
             })}
 
-            <div className="row-between" style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Passo 3 de 4</span>
-              <button className="btn btn-primary" onClick={() => scrollToPhase(4)}>
-                Ir para Passo 04 · Fechamento <ArrowRight size={15} />
+            <div className="row-between" style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Etapa 3 de 5</span>
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  onSetStepValue(session.id, 'exercises', true);
+                  goStage('comprehension');
+                }}
+              >
+                Avançar para Etapa 04 · Compreensão <ArrowRight size={14} />
               </button>
             </div>
           </div>
         )}
       </section>
 
-      {/* PASSO 04: FECHAMENTO */}
+      {/* ==================== ETAPA 04: COMPREENSÃO PRÁTICA DIRECIONADA ==================== */}
       <section
-        id="phase-4"
-        className={`phase-card ${activePhase === 4 ? 'is-current' : ''} ${phase4Done ? 'is-complete' : ''}`}
+        id="stage-comprehension"
+        className={`phase-card ${activeStage === 'comprehension' ? 'is-current' : ''} ${stageDone.comprehension ? 'is-complete' : ''}`}
       >
-        <button className="phase-header" onClick={() => setActivePhase(activePhase === 4 ? 1 : 4)}>
+        <button className="phase-header" onClick={() => setActiveStage(activeStage === 'comprehension' ? 'review' : 'comprehension')}>
           <div className="row-gap" style={{ gap: 14 }}>
-            <span className="phase-num">{phase4Done ? <Check size={17} /> : '04'}</span>
+            <span className="phase-num">{stageDone.comprehension ? <Check size={17} /> : '04'}</span>
             <div>
-              <div style={{ fontWeight: 700, fontSize: 16 }}>Fechamento e Imersão Extra</div>
-              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>Registre tempo extra de jogos ou filmes e encerre o dia</div>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>{stageMeta.comprehension.title}</div>
+              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>{stageMeta.comprehension.subtitle}</div>
             </div>
           </div>
-          {activePhase === 4 ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+          {activeStage === 'comprehension' ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
         </button>
 
-        {activePhase === 4 && (
+        {activeStage === 'comprehension' && (
           <div className="phase-body">
-            <div className="card-soft" style={{ marginTop: 14, marginBottom: 14 }}>
+            <div className="card-soft" style={{ marginTop: 12 }}>
+              <div className="row-between" style={{ marginBottom: 8 }}>
+                <strong style={{ fontSize: 15 }}>Atividade principal de hoje ({durations.comprehension} min)</strong>
+                <span className="badge b-text">{session.label}</span>
+              </div>
+              <p style={{ fontSize: 14, color: 'var(--ink-soft)', marginBottom: 12 }}>
+                {session.isExam
+                  ? 'Conclua a avaliação estruturada deste mês (gramática, vocabulário, leitura e diálogos/jogos) para registrar sua evolução real.'
+                  : session.kind === 'game'
+                    ? 'Resolva cenários no Laboratório de Jogos ou jogue sua campanha em inglês anotando 3 a 5 expressões novas no Anki.'
+                    : session.kind === 'movie'
+                      ? 'Faça as 3 passadas em uma cena do Treinador de Legendas ou assista a um trecho com legenda em inglês.'
+                      : `Leia "${recommendedReading.title}" (${recommendedReading.level}) no Leitor Interativo e responda às perguntas de compreensão.`}
+              </p>
+              <div className="row-gap">
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    onStartGlobalTimer(session.id, 'comprehension', stageMeta.comprehension.title, durations.comprehension * 60);
+                    openComprehensionActivity();
+                  }}
+                >
+                  {session.isExam
+                    ? 'Abrir Avaliação Mensal'
+                    : session.kind === 'game'
+                      ? 'Abrir Laboratório de Jogos'
+                      : session.kind === 'movie'
+                        ? 'Abrir Treinador de Legendas'
+                        : `Abrir Leitura: ${recommendedReading.title.slice(0, 26)}`}
+                  <ArrowRight size={14} />
+                </button>
+                <button className="btn btn-ghost btn-sm" onClick={() => onOpenGuide(week.tier)}>
+                  <Compass size={13} /> Guia de mídia {week.tier}
+                </button>
+              </div>
+            </div>
+
+            <div className="row-between" style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={!!state.stepDone[`${session.id}:comprehension`]}
+                  onChange={() => onToggleStep(session.id, 'comprehension')}
+                />
+                Atividade de compreensão concluída
+              </label>
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  onSetStepValue(session.id, 'comprehension', true);
+                  goStage('review');
+                }}
+              >
+                Avançar para Etapa 05 · Fechamento <ArrowRight size={14} />
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* ==================== ETAPA 05: REVISÃO DE ERROS & FECHAMENTO HONESTO ==================== */}
+      <section
+        id="stage-review"
+        className={`phase-card ${activeStage === 'review' ? 'is-current' : ''} ${stageDone.review ? 'is-complete' : ''}`}
+      >
+        <button className="phase-header" onClick={() => setActiveStage(activeStage === 'review' ? 'vocab' : 'review')}>
+          <div className="row-gap" style={{ gap: 14 }}>
+            <span className="phase-num">{stageDone.review ? <Check size={17} /> : '05'}</span>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>{stageMeta.review.title}</div>
+              <div style={{ fontSize: 13, color: 'var(--ink-soft)' }}>{stageMeta.review.subtitle}</div>
+            </div>
+          </div>
+          {activeStage === 'review' ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+        </button>
+
+        {activeStage === 'review' && (
+          <div className="phase-body">
+            {openErrorsCount > 0 && (
+              <div className="card-soft" style={{ marginTop: 12, marginBottom: 12, borderColor: 'var(--err)' }}>
+                <div className="row-between">
+                  <div>
+                    <strong style={{ fontSize: 14 }}>Revisão rápida dos erros ({openErrorsCount} pendente(s))</strong>
+                    <p style={{ fontSize: 13, color: 'var(--ink-soft)' }}>
+                      Revise suas causas prováveis antes de encerrar para consolidar a memória.
+                    </p>
+                  </div>
+                  <button className="btn btn-soft btn-sm" onClick={onOpenErrorNotebook}>
+                    Abrir Caderno de Erros <ArrowRight size={13} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="card-soft" style={{ marginTop: 12, marginBottom: 12 }}>
               <strong style={{ fontSize: 14, display: 'block', marginBottom: 6 }}>
-                Lazer em inglês (soma na meta de 550h rumo ao C1)
+                Imersão extra de hoje (jogos, filmes, séries ou leitura livre em inglês)
               </strong>
               <div className="row-gap">
                 <button className="btn btn-soft btn-sm" onClick={() => onLogImmersion(30, 'Jogo em inglês')}>
@@ -589,64 +1028,115 @@ export function TodayCockpit({
                   <BookOpen size={14} /> +20 min Leitura
                 </button>
                 <button className="btn btn-soft btn-sm" onClick={() => onLogImmersion(60, 'Sessão longa')}>
-                  <Flame size={14} /> +60 min Maratona
+                  <Flame size={14} /> +60 min Imersão
                 </button>
               </div>
             </div>
 
-            <div className="field">
-              <label>Anotação do dia (opcional)</label>
-              <textarea
-                className="textarea"
-                rows={2}
-                value={state.notes[session.id] || ''}
-                onChange={(e) => onSaveNote(session.id, e.target.value)}
-                placeholder="Ex: Joguei 40 min de Hades em inglês / Vi um episódio com legenda em inglês"
-              />
+            <div className="grid-even" style={{ marginBottom: 12 }}>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>Tempo real estudado (min) — previsto: {totalPlannedMins} min</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={360}
+                  className="input"
+                  value={actualMinInput}
+                  onChange={(e) => setActualMinInput(e.target.value)}
+                  placeholder={
+                    trackedMinutesForThisSession > 0
+                      ? `Cronometrado: ${trackedMinutesForThisSession} min`
+                      : `Padrão previsto: ${totalPlannedMins} min`
+                  }
+                />
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>Anotação do dia (opcional)</label>
+                <input
+                  className="input"
+                  value={state.notes[session.id] || ''}
+                  onChange={(e) => onSaveNote(session.id, e.target.value)}
+                  placeholder="Ex: Joguei 40m de RPG em inglês / entendi diálogos sem pausar"
+                />
+              </div>
             </div>
 
             <div className="row-gap">
-              <button className={`btn btn-lg ${isDone ? 'btn-soft' : 'btn-ok'}`} style={{ flex: 1 }} onClick={handleCompleteAndNext}>
+              <button className={`btn btn-lg ${isDone ? 'btn-soft' : 'btn-ok'}`} style={{ flex: 1 }} onClick={handleCompleteSession}>
                 <CheckCircle2 size={18} />
-                {isDone ? 'Desmarcar este dia' : 'Concluir dia e avançar'}
+                {isDone
+                  ? 'Desmarcar dia (estorna minutos sem duplicar)'
+                  : 'Concluir sessão e preparar próximo dia'}
               </button>
-              {session.isExam && (
-                <button className="btn btn-accent btn-lg" onClick={() => onNavigate('progress')}>
-                  Lançar notas do Check-up <ArrowRight size={16} />
-                </button>
-              )}
             </div>
           </div>
         )}
       </section>
 
-      {/* RECOMENDAÇÃO DE IMERSÃO PARA O NÍVEL ATUAL */}
-      <section className="card" style={{ marginBottom: 0 }}>
-        <div className="row-between" style={{ marginBottom: 10 }}>
-          <div>
-            <span className="kpi-label" style={{ color: 'var(--brand)' }}>
-              IMERSÃO RECOMENDADA · NÍVEL {week.tier} ({levelMeta.targetWpm})
-            </span>
-            <h3 style={{ fontSize: 18, marginTop: 2 }}>O que assistir e jogar nesta fase</h3>
-          </div>
-          <button className="btn btn-soft btn-sm" onClick={() => onOpenGuide(week.tier)}>
-            <Compass size={14} /> Catálogo e método <ArrowRight size={13} />
-          </button>
-        </div>
-
-        <div className="grid-even">
-          {[...levelMovies, ...levelGames].map((rec) => (
-            <div key={rec.id} className="card-soft">
-              <div className="row-between" style={{ marginBottom: 4 }}>
-                <span className={`badge ${rec.kind === 'Jogo' ? 'b-game' : 'b-movie'}`}>{rec.kind}</span>
-                <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}>{rec.wpm}</span>
-              </div>
-              <strong style={{ fontSize: 15, display: 'block', marginBottom: 3 }}>{rec.title}</strong>
-              <p style={{ fontSize: 13, color: 'var(--ink-soft)' }}>{rec.whyItWorks}</p>
+      {/* ==================== RECOMENDAÇÕES INTELIGENTES COM FEEDBACK ==================== */}
+      {!focusMode && recommendations.length > 0 && (
+        <section className="card" style={{ marginBottom: 0 }}>
+          <div className="row-between" style={{ marginBottom: 12 }}>
+            <div>
+              <span className="kpi-label" style={{ color: 'var(--brand)' }}>
+                <Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                MOTOR ADAPTATIVO · BASEADO NO SEU DESEMPENHO REAL
+              </span>
+              <h3 style={{ fontSize: 18, marginTop: 2 }}>Próximas Atividades Recomendadas</h3>
             </div>
-          ))}
-        </div>
-      </section>
+          </div>
+
+          <div className="grid-even">
+            {recommendations.map((rec) => {
+              const fb = state.recommendationFeedback?.[rec.id]?.rating;
+              return (
+                <div key={rec.id} className="card-soft" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="row-between">
+                    <span className="badge b-text">{rec.targetLevel}</span>
+                    {fb && <span className="badge b-neutral">Feedback salvo</span>}
+                  </div>
+                  <strong style={{ fontSize: 15 }}>{rec.title}</strong>
+                  <p style={{ fontSize: 13, color: 'var(--ink-soft)', flex: 1 }}>{rec.reason}</p>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      if (rec.kind === 'skill_review' && rec.targetId) onOpenSkillPractice(rec.targetId);
+                      else if (rec.kind === 'assessment') onOpenDiagnostic();
+                      else if (rec.kind === 'reading') {
+                        const match = GRADED_READINGS.find((r) => r.level === rec.targetLevel) || GRADED_READINGS[0];
+                        onOpenReaderText(match.id);
+                      } else if (rec.kind === 'game_lab') onOpenGameLab();
+                      else onNavigate(rec.actionTab);
+                    }}
+                  >
+                    Iniciar agora <ArrowRight size={13} />
+                  </button>
+                  <div className="row-gap" style={{ gap: 4, paddingTop: 6, borderTop: '1px dashed var(--border)' }}>
+                    {(
+                      [
+                        ['useful', 'Útil'],
+                        ['adequate', 'Adequada'],
+                        ['too_easy', 'Fácil'],
+                        ['too_hard', 'Difícil'],
+                        ['uninteresting', 'Ocultar']
+                      ] as [RecFeedbackRating, string][]
+                    ).map(([code, lbl]) => (
+                      <button
+                        key={code}
+                        className={`btn btn-ghost btn-sm ${fb === code ? 'btn-soft' : ''}`}
+                        style={{ padding: '2px 7px', fontSize: 11 }}
+                        onClick={() => onRecFeedback(rec.id, code)}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

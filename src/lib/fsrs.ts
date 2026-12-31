@@ -29,7 +29,7 @@ function initDifficulty(r: Rating): number {
   return clamp(W[4] - Math.exp(W[5] * (r - 1)) + 1, 1, 10);
 }
 
-function retrievability(elapsedDays: number, stability: number): number {
+export function computeRetrievability(elapsedDays: number, stability: number): number {
   if (stability <= 0) return 0;
   return Math.pow(1 + FACTOR * (elapsedDays / stability), DECAY);
 }
@@ -96,7 +96,6 @@ export function scheduleCard(card: SRSCard, rating: Rating, now = new Date()): S
   let minutesUntilDue = 10;
 
   if (card.state === 0) {
-    // Cartão novo
     stability = initStability(rating);
     difficulty = initDifficulty(rating);
     if (rating === 1) {
@@ -117,7 +116,6 @@ export function scheduleCard(card: SRSCard, rating: Rating, now = new Date()): S
       minutesUntilDue = scheduledDays * 1440;
     }
   } else if (card.state === 1 || card.state === 3) {
-    // Aprendizado / Reaprendizado
     difficulty = nextDifficulty(difficulty || initDifficulty(3), rating);
     if (rating === 1) {
       nextState = card.state;
@@ -139,8 +137,7 @@ export function scheduleCard(card: SRSCard, rating: Rating, now = new Date()): S
       minutesUntilDue = scheduledDays * 1440;
     }
   } else {
-    // Revisão madura (Review)
-    const rVal = retrievability(Math.max(1, elapsedDays), stability);
+    const rVal = computeRetrievability(Math.max(1, elapsedDays), stability);
     difficulty = nextDifficulty(difficulty, rating);
     if (rating === 1) {
       nextState = 3;
@@ -172,7 +169,8 @@ export function scheduleCard(card: SRSCard, rating: Rating, now = new Date()): S
       scheduledDays,
       reps: card.reps + 1,
       lapses,
-      lastReview: now.toISOString()
+      lastReview: now.toISOString(),
+      updatedAt: now.toISOString()
     }
   };
 }
@@ -187,9 +185,21 @@ export function previewCardRatings(card: SRSCard, now = new Date()): Record<Rati
 }
 
 export function isCardDue(card: SRSCard, now = new Date()): boolean {
+  if (card.suspended) return false;
   return new Date(card.due).getTime() <= now.getTime();
 }
 
 export function isCardMastered(card: SRSCard): boolean {
-  return card.state === 2 && card.scheduledDays >= 14;
+  return !card.suspended && card.state === 2 && card.scheduledDays >= 14;
+}
+
+/**
+ * Pontuação de prioridade para revisões atrasadas (quanto menor a retenção estimada, maior a urgência).
+ */
+export function getOverduePriority(card: SRSCard, now = new Date()): number {
+  const overdueMs = Math.max(0, now.getTime() - new Date(card.due).getTime());
+  const overdueDays = overdueMs / 86400000;
+  const elapsed = card.lastReview ? Math.max(0, (now.getTime() - new Date(card.lastReview).getTime()) / 86400000) : 0;
+  const r = card.stability > 0 ? computeRetrievability(elapsed, card.stability) : 0.5;
+  return overdueDays * 2 + (1 - r) * 10 + card.lapses * 0.5;
 }

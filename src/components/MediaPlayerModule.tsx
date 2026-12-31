@@ -1,0 +1,361 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Upload, Repeat, SkipBack, SkipForward, Bookmark, Plus, Volume2, X, Eye, EyeOff } from 'lucide-react';
+import type { AppState, DeckName, LexiconStatus, SRSCard } from '../types';
+import {
+  formatClock,
+  lookupEnglishWord,
+  normalizeWord,
+  parseTimedSubtitles,
+  speakEnglish,
+  type TimedSubtitleCue,
+  type WordLookupResult
+} from '../lib/utils';
+
+interface Props {
+  state: AppState;
+  onSaveMediaPosition: (mediaKey: string, data: { timeSec: number; delaySec: number; bookmarks: { timeSec: number; label: string }[] }) => void;
+  onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; source: SRSCard['source'] }) => void;
+  onUpsertLexicon: (p: { word: string; status?: LexiconStatus; meaning?: string; example?: { en: string; pt?: string; source: string }; incrementExposure?: boolean; silent?: boolean }) => void;
+  onNotify: (msg: string) => void;
+}
+
+export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUpsertLexicon, onNotify }: Props) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const lookupAbortRef = useRef<AbortController | null>(null);
+  const lookupSeqRef = useRef(0);
+
+  const [videoUrl, setVideoUrl] = useState<string>('');
+  const [mediaName, setMediaName] = useState<string>('');
+  const [enCues, setEnCues] = useState<TimedSubtitleCue[]>([]);
+  const [ptCues, setPtCues] = useState<TimedSubtitleCue[]>([]);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [delaySec, setDelaySec] = useState(0);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [loopCue, setLoopCue] = useState(false);
+  const [showPt, setShowPt] = useState<'visible' | 'blur' | 'hidden'>('blur');
+  const [bookmarks, setBookmarks] = useState<{ timeSec: number; label: string }[]>([]);
+
+  const [clickedWord, setClickedWord] = useState('');
+  const [wordLookup, setWordLookup] = useState<WordLookupResult | null>(null);
+  const [loadingWord, setLoadingWord] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (videoUrl) URL.revokeObjectURL(videoUrl);
+      lookupAbortRef.current?.abort();
+    };
+  }, [videoUrl]);
+
+  const handleLoadVideo = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+    const url = URL.createObjectURL(file);
+    setVideoUrl(url);
+    setMediaName(file.name);
+    const saved = state.mediaPositions?.[file.name];
+    if (saved) {
+      setDelaySec(saved.delaySec || 0);
+      setBookmarks(saved.bookmarks || []);
+      window.setTimeout(() => {
+        if (videoRef.current && saved.timeSec > 2) {
+          videoRef.current.currentTime = saved.timeSec;
+        }
+      }, 250);
+    } else {
+      setDelaySec(0);
+      setBookmarks([]);
+    }
+    e.target.value = '';
+    onNotify('Vídeo carregado localmente (nenhum arquivo é enviado para a nuvem).');
+  };
+
+  const handleLoadSubtitle = async (e: React.ChangeEvent<HTMLInputElement>, lang: 'en' | 'pt') => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const cues = parseTimedSubtitles(await file.text());
+    if (lang === 'en') setEnCues(cues);
+    else setPtCues(cues);
+    e.target.value = '';
+    onNotify(`${cues.length} legendas (${lang.toUpperCase()}) carregadas.`);
+  };
+
+  const adjustedTime = Math.max(0, currentTime + delaySec);
+
+  const activeEnIndex = useMemo(
+    () => enCues.findIndex((c) => adjustedTime >= c.startSec && adjustedTime <= c.endSec),
+    [enCues, adjustedTime]
+  );
+  const activeEnCue = activeEnIndex >= 0 ? enCues[activeEnIndex] : null;
+  const activePtCue = useMemo(
+    () => ptCues.find((c) => adjustedTime >= c.startSec && adjustedTime <= c.endSec) || null,
+    [ptCues, adjustedTime]
+  );
+
+  // Loop de trecho da legenda atual
+  const handleTimeUpdate = () => {
+    const el = videoRef.current;
+    if (!el) return;
+    const t = el.currentTime;
+    setCurrentTime(t);
+    if (loopCue && activeEnCue && t + delaySec >= activeEnCue.endSec - 0.08) {
+      el.currentTime = Math.max(0, activeEnCue.startSec - delaySec);
+    }
+  };
+
+  const handlePauseOrSeekSave = () => {
+    if (!mediaName || !videoRef.current) return;
+    onSaveMediaPosition(mediaName, {
+      timeSec: Math.floor(videoRef.current.currentTime),
+      delaySec,
+      bookmarks
+    });
+  };
+
+  const jumpCue = (delta: -1 | 1) => {
+    if (!videoRef.current || !enCues.length) return;
+    let targetIdx = activeEnIndex;
+    if (targetIdx === -1) {
+      targetIdx = enCues.findIndex((c) => c.startSec >= adjustedTime);
+      if (targetIdx === -1) targetIdx = enCues.length - 1;
+    } else {
+      targetIdx = Math.max(0, Math.min(enCues.length - 1, targetIdx + delta));
+    }
+    videoRef.current.currentTime = Math.max(0, enCues[targetIdx].startSec - delaySec + 0.02);
+  };
+
+  const inspectWord = async (raw: string) => {
+    const clean = normalizeWord(raw);
+    if (!clean || clean.length < 2) return;
+    videoRef.current?.pause();
+    lookupAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    lookupAbortRef.current = ctrl;
+    const seq = ++lookupSeqRef.current;
+
+    setClickedWord(clean);
+    setWordLookup(null);
+    setLoadingWord(true);
+    try {
+      const res = await lookupEnglishWord(clean, ctrl.signal);
+      if (seq !== lookupSeqRef.current) return;
+      setWordLookup(res);
+      onUpsertLexicon({
+        word: clean,
+        meaning: res.translationPt || res.definitionEn,
+        example: activeEnCue ? { en: activeEnCue.text, pt: activePtCue?.text, source: `Mídia · ${mediaName || 'Local'}` } : undefined,
+        incrementExposure: true,
+        silent: true
+      });
+    } finally {
+      if (seq === lookupSeqRef.current) setLoadingWord(false);
+    }
+  };
+
+  const addBookmark = () => {
+    if (!videoRef.current) return;
+    const sec = Math.floor(videoRef.current.currentTime);
+    const label = activeEnCue?.text.slice(0, 48) || `Marcação em ${formatClock(sec)}`;
+    const next = [{ timeSec: sec, label }, ...bookmarks].slice(0, 20);
+    setBookmarks(next);
+    if (mediaName) onSaveMediaPosition(mediaName, { timeSec: sec, delaySec, bookmarks: next });
+    onNotify(`Trecho marcado em ${formatClock(sec)}.`);
+  };
+
+  const tokens = useMemo(() => {
+    if (!activeEnCue) return [];
+    const out: { text: string; isWord: boolean }[] = [];
+    const re = /([A-Za-z]+(?:['\u2019][A-Za-z]+)?|[^A-Za-z]+)/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(activeEnCue.text)) !== null) {
+      out.push({ text: m[0], isWord: /^[A-Za-z]/.test(m[0]) });
+    }
+    return out;
+  }, [activeEnCue]);
+
+  return (
+    <div className="card">
+      <div className="row-between" style={{ marginBottom: 14 }}>
+        <div>
+          <span className="kpi-label" style={{ color: 'var(--brand)' }}>PROCESSAMENTO 100% LOCAL · ZERO UPLOAD DE VÍDEO</span>
+          <h2 style={{ fontSize: 22, marginTop: 2 }}>Player de Mídia com Legendas Interativas</h2>
+        </div>
+        <div className="row-gap">
+          <label className="btn btn-primary btn-sm" style={{ cursor: 'pointer' }}>
+            <Upload size={14} /> Abrir vídeo local
+            <input type="file" accept="video/*,audio/*" hidden onChange={handleLoadVideo} />
+          </label>
+          <label className="btn btn-soft btn-sm" style={{ cursor: 'pointer' }}>
+            <Upload size={14} /> Legenda EN (.SRT/.VTT)
+            <input type="file" accept=".srt,.vtt" hidden onChange={(e) => void handleLoadSubtitle(e, 'en')} />
+          </label>
+          <label className="btn btn-soft btn-sm" style={{ cursor: 'pointer' }}>
+            <Upload size={14} /> Legenda PT (opcional)
+            <input type="file" accept=".srt,.vtt" hidden onChange={(e) => void handleLoadSubtitle(e, 'pt')} />
+          </label>
+        </div>
+      </div>
+
+      {!videoUrl ? (
+        <div className="card-soft" style={{ textAlign: 'center', padding: 36, color: 'var(--ink-soft)' }}>
+          Selecione um vídeo local (`.mp4`, `.webm`, `.mkv` suportado pelo navegador) e carregue arquivos `.srt` ou `.vtt` para assistir com legendas clicáveis, ajuste de sincronia, loop de fala e envio direto ao Anki.
+        </div>
+      ) : (
+        <div>
+          <video
+            ref={videoRef}
+            src={videoUrl}
+            controls
+            onTimeUpdate={handleTimeUpdate}
+            onPause={handlePauseOrSeekSave}
+            onSeeked={handlePauseOrSeekSave}
+            style={{ width: '100%', maxHeight: 440, borderRadius: 14, background: '#000', display: 'block', marginBottom: 12 }}
+          />
+
+          {/* ÁREA DE LEGENDAS INTERATIVAS */}
+          <div className="cinema-stage" style={{ minHeight: 150, padding: 18, marginBottom: 14 }}>
+            <div className="cinema-sub-stack" style={{ minHeight: 96, padding: 14 }}>
+              {activeEnCue ? (
+                <>
+                  <div className="cinema-en" style={{ fontSize: 21 }}>
+                    {tokens.map((tk, i) =>
+                      tk.isWord ? (
+                        <span key={i} className="cinema-word" onClick={() => void inspectWord(tk.text)}>
+                          {tk.text}
+                        </span>
+                      ) : (
+                        <span key={i}>{tk.text}</span>
+                      )
+                    )}
+                  </div>
+                  {activePtCue && showPt !== 'hidden' && (
+                    <div className={`cinema-pt ${showPt === 'blur' ? 'is-blurred' : ''}`}>{activePtCue.text}</div>
+                  )}
+                </>
+              ) : (
+                <div style={{ color: '#94a3b8', fontSize: 13.5 }}>
+                  {enCues.length ? 'Aguardando próxima fala…' : 'Carregue uma legenda EN (.SRT ou .VTT) acima.'}
+                </div>
+              )}
+
+              {clickedWord && (
+                <div className="cinema-popover">
+                  <div className="row-between" style={{ marginBottom: 6 }}>
+                    <strong style={{ color: '#fffde7' }}>{clickedWord}</strong>
+                    <button className="btn btn-sm" style={{ background: 'transparent', color: '#94a3b8', padding: 2 }} onClick={() => setClickedWord('')}>
+                      <X size={14} />
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 13.5, color: '#7ee8d8', marginBottom: 8 }}>
+                    {loadingWord ? 'Consultando…' : wordLookup?.translationPt || wordLookup?.definitionEn || 'Indisponível offline.'}
+                  </div>
+                  <div className="row-gap">
+                    <button className="btn btn-sm" style={{ background: 'rgba(255,255,255,0.12)', color: '#fff' }} onClick={() => speakEnglish(clickedWord)}>
+                      <Volume2 size={13} /> Ouvir
+                    </button>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        onAddCard({
+                          deck: 'Filmes & Legendas EN',
+                          term: clickedWord,
+                          context: activeEnCue?.text || '',
+                          meaning: wordLookup?.translationPt || wordLookup?.definitionEn || 'Revise o sentido',
+                          source: 'Legenda'
+                        });
+                        setClickedWord('');
+                      }}
+                    >
+                      <Plus size={13} /> Salvar no Anki
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* CONTROLES DE NAVEGAÇÃO, VELOCIDADE, ATRASO E MARCAÇÕES */}
+          <div className="row-between" style={{ marginBottom: 12 }}>
+            <div className="row-gap">
+              <button className="btn btn-soft btn-sm" onClick={() => jumpCue(-1)} title="Legenda anterior">
+                <SkipBack size={14} /> Fala anterior
+              </button>
+              <button className="btn btn-soft btn-sm" onClick={() => jumpCue(1)} title="Próxima legenda">
+                Próxima <SkipForward size={14} />
+              </button>
+              <button className={`btn btn-sm ${loopCue ? 'btn-accent' : 'btn-soft'}`} onClick={() => setLoopCue((v) => !v)}>
+                <Repeat size={14} /> Loop fala: {loopCue ? 'ON' : 'OFF'}
+              </button>
+              <button
+                className="btn btn-soft btn-sm"
+                onClick={() => setShowPt((m) => (m === 'visible' ? 'blur' : m === 'blur' ? 'hidden' : 'visible'))}
+              >
+                {showPt === 'hidden' ? <EyeOff size={14} /> : <Eye size={14} />} PT: {showPt}
+              </button>
+              <button className="btn btn-soft btn-sm" onClick={addBookmark}>
+                <Bookmark size={14} /> Marcar trecho
+              </button>
+              {activeEnCue && (
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() =>
+                    onAddCard({
+                      deck: 'Filmes & Legendas EN',
+                      term: activeEnCue.text.slice(0, 46),
+                      context: activeEnCue.text,
+                      meaning: activePtCue?.text || 'Revise esta fala',
+                      source: 'Legenda'
+                    })
+                  }
+                >
+                  <Plus size={14} /> Salvar fala no Anki
+                </button>
+              )}
+            </div>
+
+            <div className="row-gap">
+              <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}>
+                Atraso: {delaySec >= 0 ? `+${delaySec.toFixed(1)}s` : `${delaySec.toFixed(1)}s`}
+              </span>
+              <button className="btn btn-soft btn-sm" onClick={() => setDelaySec((d) => Number((d - 0.2).toFixed(1)))}>-0.2s</button>
+              <button className="btn btn-soft btn-sm" onClick={() => setDelaySec((d) => Number((d + 0.2).toFixed(1)))}>+0.2s</button>
+              <select
+                className="select"
+                style={{ width: 'auto', padding: '5px 8px', fontSize: 12 }}
+                value={playbackRate}
+                onChange={(e) => {
+                  const r = Number(e.target.value);
+                  setPlaybackRate(r);
+                  if (videoRef.current) videoRef.current.playbackRate = r;
+                }}
+              >
+                {[0.75, 0.9, 1, 1.15, 1.25].map((r) => (
+                  <option key={r} value={r}>{r}x</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {bookmarks.length > 0 && (
+            <div className="card-soft">
+              <div className="kpi-label" style={{ marginBottom: 6 }}>MARCAÇÕES DESTE VÍDEO</div>
+              <div className="row-gap">
+                {bookmarks.map((bm, i) => (
+                  <button
+                    key={i}
+                    className="btn btn-soft btn-sm"
+                    onClick={() => {
+                      if (videoRef.current) videoRef.current.currentTime = bm.timeSec;
+                    }}
+                  >
+                    {formatClock(bm.timeSec)} · {bm.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

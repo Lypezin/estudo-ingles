@@ -1,11 +1,66 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AppState, DeckName, MonthEval, PlacementResult, Rating, SRSCard, SyncStatus } from '../types';
+import type {
+  AppState,
+  DeckName,
+  ErrorCause,
+  ErrorNotebookEntry,
+  ExerciseAttempt,
+  GlobalTimerState,
+  ImmersionRecord,
+  LexiconEntry,
+  LexiconStatus,
+  MonthEval,
+  PlacementResult,
+  Rating,
+  RecFeedbackRating,
+  ReadingHistoryEntry,
+  SRSCard,
+  SessionStageId,
+  StructuredAssessmentResult,
+  SubtitleHistoryEntry,
+  SyncStatus,
+  UserSettings
+} from '../types';
 import { buildStarterCards } from '../data/starterDecks';
 import { scheduleCard } from '../lib/fsrs';
+import { DEFAULT_MASTERY_THRESHOLDS } from '../lib/adaptive';
+import { mergeAppStates } from '../lib/syncMerge';
 import { getSupabaseClient, pullPersonalCloud, pushPersonalCloud } from '../lib/supabase';
-import { normalizeWord, todayISO } from '../lib/utils';
+import { saoPauloTodayISO } from '../lib/timezone';
+import { normalizeWord } from '../lib/utils';
 
 const LOCAL_KEY = 'lexis2027_cloud_state_v1';
+const PENDING_SYNC_KEY = 'ingles2027_pending_sync_v1';
+
+export function createDefaultSettings(): UserSettings {
+  return {
+    fontScale: 18,
+    audioVoiceName: '',
+    audioRate: 0.94,
+    standardDurations: {
+      vocab: 10,
+      lesson: 10,
+      exercises: 15,
+      comprehension: 20,
+      review: 5
+    },
+    expressDurations: {
+      vocab: 5,
+      lesson: 5,
+      exercises: 5,
+      comprehension: 8,
+      review: 2
+    },
+    dailyNewCardLimit: 10,
+    vocabGoal: 1500,
+    restDays: [0],
+    interfaceLang: 'pt_full',
+    translationSupport: 'full',
+    difficultyBias: 0,
+    notificationsEnabled: false,
+    masteryThresholds: { ...DEFAULT_MASTERY_THRESHOLDS }
+  };
+}
 
 /**
  * Atualiza textos corrigidos nos cartões iniciais (seed-*) sem perder
@@ -16,6 +71,8 @@ function reconcileStarterCards(existing: SRSCard[]): SRSCard[] {
   return existing.map((card) => {
     const fresh = freshSeeds.get(card.id);
     if (!fresh) return card;
+    // Se o usuário editou manualmente (updatedAt > createdAt e reps===0 ou editou conteúdo), preserva
+    if (card.updatedAt && card.updatedAt !== card.lastReview) return card;
     return {
       ...card,
       deck: fresh.deck,
@@ -30,40 +87,106 @@ function reconcileStarterCards(existing: SRSCard[]): SRSCard[] {
 
 export function createDefaultState(): AppState {
   return {
-    version: 4,
+    version: 5,
     updatedAt: '1970-01-01T00:00:00.000Z',
     pace: '60',
     theme: 'day',
     autoSpeak: false,
     done: {},
+    sessionRecords: {},
     stepDone: {},
     notes: {},
     quiz: {},
     evals: {},
     cards: buildStarterCards(),
+    deletedCardIds: [],
     reviewLogs: [],
     activity: {},
     bestWpm: 0,
     bestReadingWpm: 0,
     wordsReadTotal: 0,
     knownWords: [],
-    savedTexts: []
+    lexicon: {},
+    placementHistory: [],
+    assessments: [],
+    exerciseAttempts: [],
+    errorNotebook: {},
+    readingHistory: [],
+    subtitleHistory: [],
+    readingBookmarks: {},
+    immersionLog: [],
+    mediaPositions: {},
+    recommendationFeedback: {},
+    activeTimer: null,
+    settings: createDefaultSettings(),
+    savedTexts: [],
+    onboardingCompleted: false
   };
 }
 
-function hydrateState(parsed: Partial<AppState>): AppState {
+export function hydrateState(parsed: Partial<AppState>): AppState {
   const base = createDefaultState();
   const cards =
     Array.isArray(parsed.cards) && parsed.cards.length > 0
       ? reconcileStarterCards(parsed.cards)
       : base.cards;
   const knownWords = Array.isArray(parsed.knownWords) ? parsed.knownWords : [];
+
+  // Migração transparente: garante que knownWords antigos entrem no dicionário pessoal unificado
+  const lexicon: Record<string, LexiconEntry> = { ...(parsed.lexicon || {}) };
+  const nowIso = new Date().toISOString();
+  for (const raw of knownWords) {
+    const w = normalizeWord(raw);
+    if (w.length >= 2 && !lexicon[w]) {
+      lexicon[w] = {
+        word: w,
+        display: w,
+        status: 'familiar',
+        meaning: '',
+        exposures: 1,
+        examples: [],
+        firstSeenAt: nowIso,
+        updatedAt: nowIso
+      };
+    }
+  }
+
+  // Migração transparente: preserva placement único dentro de placementHistory
+  const placementHistory = Array.isArray(parsed.placementHistory) ? [...parsed.placementHistory] : [];
+  if (parsed.placement && !placementHistory.some((p) => p.at === parsed.placement?.at)) {
+    placementHistory.unshift(parsed.placement);
+  }
+
+  const settings: UserSettings = {
+    ...base.settings,
+    ...(parsed.settings || {}),
+    standardDurations: { ...base.settings.standardDurations, ...(parsed.settings?.standardDurations || {}) },
+    expressDurations: { ...base.settings.expressDurations, ...(parsed.settings?.expressDurations || {}) },
+    masteryThresholds: { ...base.settings.masteryThresholds, ...(parsed.settings?.masteryThresholds || {}) }
+  };
+
   return {
     ...base,
     ...parsed,
     version: Math.max(base.version, parsed.version || 0),
     cards,
-    knownWords
+    deletedCardIds: Array.isArray(parsed.deletedCardIds) ? parsed.deletedCardIds : [],
+    knownWords,
+    lexicon,
+    sessionRecords: parsed.sessionRecords || {},
+    placementHistory,
+    assessments: Array.isArray(parsed.assessments) ? parsed.assessments : [],
+    exerciseAttempts: Array.isArray(parsed.exerciseAttempts) ? parsed.exerciseAttempts : [],
+    errorNotebook: parsed.errorNotebook || {},
+    readingHistory: Array.isArray(parsed.readingHistory) ? parsed.readingHistory : [],
+    subtitleHistory: Array.isArray(parsed.subtitleHistory) ? parsed.subtitleHistory : [],
+    readingBookmarks: parsed.readingBookmarks || {},
+    immersionLog: Array.isArray(parsed.immersionLog) ? parsed.immersionLog : [],
+    mediaPositions: parsed.mediaPositions || {},
+    recommendationFeedback: parsed.recommendationFeedback || {},
+    activeTimer: parsed.activeTimer || null,
+    settings,
+    savedTexts: Array.isArray(parsed.savedTexts) ? parsed.savedTexts : []
   };
 }
 
@@ -79,32 +202,56 @@ function loadLocalState(): AppState {
   return createDefaultState();
 }
 
+export function getTimerElapsedSec(timer: GlobalTimerState | null, nowMs = Date.now()): number {
+  if (!timer) return 0;
+  if (!timer.startedAt) return timer.accumulatedSec;
+  const startedMs = new Date(timer.startedAt).getTime();
+  if (Number.isNaN(startedMs)) return timer.accumulatedSec;
+  return timer.accumulatedSec + Math.max(0, Math.floor((nowMs - startedMs) / 1000));
+}
+
 function bumpActivity(
   activity: AppState['activity'],
-  delta: Partial<{ studyMin: number; immersionMin: number; reviews: number; wordsRead: number }>
+  delta: Partial<{ studyMin: number; plannedMin: number; immersionMin: number; reviews: number; wordsRead: number; exercisesDone: number }>,
+  dayOverride?: string
 ): AppState['activity'] {
-  const day = todayISO();
-  const prev = activity[day] || { studyMin: 0, immersionMin: 0, reviews: 0, wordsRead: 0 };
+  const day = dayOverride || saoPauloTodayISO();
+  const prev = activity[day] || { studyMin: 0, plannedMin: 0, immersionMin: 0, reviews: 0, wordsRead: 0, exercisesDone: 0 };
   return {
     ...activity,
     [day]: {
-      studyMin: prev.studyMin + (delta.studyMin || 0),
-      immersionMin: prev.immersionMin + (delta.immersionMin || 0),
-      reviews: prev.reviews + (delta.reviews || 0),
-      wordsRead: prev.wordsRead + (delta.wordsRead || 0)
+      studyMin: Math.max(0, (prev.studyMin || 0) + (delta.studyMin || 0)),
+      plannedMin: Math.max(0, (prev.plannedMin || 0) + (delta.plannedMin || 0)),
+      immersionMin: Math.max(0, (prev.immersionMin || 0) + (delta.immersionMin || 0)),
+      reviews: Math.max(0, (prev.reviews || 0) + (delta.reviews || 0)),
+      wordsRead: Math.max(0, (prev.wordsRead || 0) + (delta.wordsRead || 0)),
+      exercisesDone: Math.max(0, (prev.exercisesDone || 0) + (delta.exercisesDone || 0))
     }
   };
 }
 
+interface ReviewUndoSnapshot {
+  card: SRSCard;
+  logId: string;
+  day: string;
+}
+
 export function useLexisStore() {
   const [state, setState] = useState<AppState>(() => loadLocalState());
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => (getSupabaseClient() ? 'connecting' : 'local'));
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
+    return getSupabaseClient() ? 'connecting' : 'local';
+  });
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [lastReviewUndo, setLastReviewUndo] = useState<ReviewUndoSnapshot | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
 
   const pushTimer = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
-  const skipNextPush = useRef(true); // evita sobrescrever a nuvem antes do primeiro pull
+  const skipNextPush = useRef(true);
   const readyForPush = useRef(false);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -112,7 +259,7 @@ export function useLexisStore() {
   const notify = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 3000);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
 
   useEffect(() => {
@@ -121,8 +268,13 @@ export function useLexisStore() {
     document.documentElement.classList.toggle('night', isNight);
   }, [state.theme]);
 
-  // Pull inicial e sincronização inteligente (mais recente vence)
+  // Reconciliação segura multi-dispositivo (merge por campo e por registro, sem sobrescrita destrutiva)
   const syncFromCloud = useCallback(async (silent = true) => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setSyncStatus('offline');
+      readyForPush.current = true;
+      return;
+    }
     const ctx = getSupabaseClient();
     if (!ctx) {
       setSyncStatus('local');
@@ -131,24 +283,32 @@ export function useLexisStore() {
     }
     setSyncStatus('connecting');
     try {
-      const { payload: cloud, updatedAt: cloudUpdatedAt } = await pullPersonalCloud();
+      const { payload: cloud } = await pullPersonalCloud();
       const local = stateRef.current;
-      const cloudTime = cloudUpdatedAt ? new Date(cloudUpdatedAt).getTime() : 0;
-      const localTime = local.updatedAt ? new Date(local.updatedAt).getTime() : 0;
 
-      if (cloud && cloudTime > localTime) {
+      if (cloud) {
+        const hydratedRemote = hydrateState(cloud);
+        const merged = mergeAppStates(local, hydratedRemote);
+        const hasPendingOffline = localStorage.getItem(PENDING_SYNC_KEY) === '1';
+        const localDiffersFromRemote = JSON.stringify(merged) !== JSON.stringify(hydratedRemote);
+
         skipNextPush.current = true;
-        setState(hydrateState(cloud));
-        if (!silent) notify('Progresso atualizado da nuvem.');
-      } else if (localTime > 0 && localTime > cloudTime) {
-        await pushPersonalCloud(local);
-        if (!silent) notify('Progresso local salvo na nuvem.');
-      } else if (!cloud) {
-        // Primeira vez no banco: grava estado inicial com timestamp atual
+        setState(merged);
+        stateRef.current = merged;
+
+        if (localDiffersFromRemote || hasPendingOffline) {
+          await pushPersonalCloud(merged);
+          localStorage.removeItem(PENDING_SYNC_KEY);
+          if (!silent) notify('Alterações reconciliadas e salvas na nuvem.');
+        } else if (!silent) {
+          notify('Progresso atualizado da nuvem.');
+        }
+      } else {
         const initial: AppState = { ...local, updatedAt: new Date().toISOString() };
         skipNextPush.current = true;
         setState(initial);
         await pushPersonalCloud(initial);
+        localStorage.removeItem(PENDING_SYNC_KEY);
       }
 
       readyForPush.current = true;
@@ -156,22 +316,35 @@ export function useLexisStore() {
       setLastSyncAt(new Date().toISOString());
     } catch {
       readyForPush.current = true;
-      setSyncStatus('error');
-      if (!silent) notify('Erro ao sincronizar com o Supabase. Verifique sua conexão.');
+      setSyncStatus(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error');
+      if (!silent) notify('Não foi possível sincronizar agora. Suas alterações continuam salvas localmente.');
     }
   }, [notify]);
 
-  // Roda automaticamente ao abrir e quando volta para a aba (ex: trocou do celular pro PC)
   useEffect(() => {
     syncFromCloud(true);
     const onVis = () => {
       if (document.visibilityState === 'visible') syncFromCloud(true);
     };
+    const onOnline = () => {
+      setIsOnline(true);
+      syncFromCloud(true);
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      setSyncStatus('offline');
+    };
     document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
   }, [syncFromCloud]);
 
-  // Salva local + auto-push debounced para a nuvem
+  // Salva local + fila persistente offline + auto-push debounced
   useEffect(() => {
     try {
       localStorage.setItem(LOCAL_KEY, JSON.stringify(state));
@@ -185,14 +358,30 @@ export function useLexisStore() {
     }
     if (!readyForPush.current || !getSupabaseClient()) return;
 
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      try {
+        localStorage.setItem(PENDING_SYNC_KEY, '1');
+      } catch {
+        // ignore
+      }
+      setSyncStatus('offline');
+      return;
+    }
+
     setSyncStatus('syncing');
     if (pushTimer.current) window.clearTimeout(pushTimer.current);
     pushTimer.current = window.setTimeout(async () => {
       try {
         await pushPersonalCloud(stateRef.current);
+        localStorage.removeItem(PENDING_SYNC_KEY);
         setSyncStatus('synced');
         setLastSyncAt(new Date().toISOString());
       } catch {
+        try {
+          localStorage.setItem(PENDING_SYNC_KEY, '1');
+        } catch {
+          // ignore
+        }
         setSyncStatus('error');
       }
     }, 750);
@@ -204,6 +393,121 @@ export function useLexisStore() {
       return { ...next, updatedAt: new Date().toISOString() };
     });
   }, []);
+
+  // ================= CRONÔMETRO GLOBAL PERSISTENTE =================
+  const startGlobalTimer = useCallback(
+    (sessionId: string, stageId: SessionStageId, label: string, durationSec: number) => {
+      mutate((s) => {
+        const nowIso = new Date().toISOString();
+        const cur = s.activeTimer;
+        if (cur && cur.sessionId === sessionId && cur.stageId === stageId && cur.durationSec === durationSec) {
+          if (cur.startedAt) return s;
+          return { ...s, activeTimer: { ...cur, startedAt: nowIso } };
+        }
+        return {
+          ...s,
+          activeTimer: {
+            sessionId,
+            stageId,
+            label,
+            durationSec,
+            accumulatedSec: 0,
+            startedAt: nowIso
+          }
+        };
+      });
+    },
+    [mutate]
+  );
+
+  const pauseGlobalTimer = useCallback(() => {
+    mutate((s) => {
+      if (!s.activeTimer || !s.activeTimer.startedAt) return s;
+      const elapsed = getTimerElapsedSec(s.activeTimer);
+      return {
+        ...s,
+        activeTimer: {
+          ...s.activeTimer,
+          accumulatedSec: elapsed,
+          startedAt: null
+        }
+      };
+    });
+  }, [mutate]);
+
+  const resumeGlobalTimer = useCallback(() => {
+    mutate((s) => {
+      if (!s.activeTimer || s.activeTimer.startedAt) return s;
+      return {
+        ...s,
+        activeTimer: {
+          ...s.activeTimer,
+          startedAt: new Date().toISOString()
+        }
+      };
+    });
+  }, [mutate]);
+
+  const resetGlobalTimer = useCallback(() => {
+    mutate((s) => ({ ...s, activeTimer: null }));
+  }, [mutate]);
+
+  const clearGlobalTimer = useCallback(() => {
+    mutate((s) => ({ ...s, activeTimer: null }));
+  }, [mutate]);
+
+  // ================= SESSÕES (SEM DUPLICAÇÃO DE MINUTOS!) =================
+  const toggleSessionDone = useCallback(
+    (sessionId: string, actualMinOverride?: number) => {
+      mutate((s) => {
+        const nextDone = { ...s.done };
+        const nextRecords = { ...(s.sessionRecords || {}) };
+        const wasDone = !!nextDone[sessionId];
+        const durations = s.pace === '25' ? s.settings.expressDurations : s.settings.standardDurations;
+        const plannedMin = Object.values(durations).reduce((a, b) => a + b, 0);
+
+        if (wasDone) {
+          delete nextDone[sessionId];
+          const prevRec = nextRecords[sessionId];
+          delete nextRecords[sessionId];
+          const nextActivity = prevRec
+            ? bumpActivity(s.activity, { studyMin: -prevRec.actualMin, plannedMin: -prevRec.plannedMin }, prevRec.creditedDay)
+            : s.activity;
+          return { ...s, done: nextDone, sessionRecords: nextRecords, activity: nextActivity };
+        }
+
+        // Calcula tempo real cronometrado se houver timer nesta sessão, ou usa override explícito (nunca duplica)
+        const timerSec =
+          s.activeTimer && s.activeTimer.sessionId === sessionId ? getTimerElapsedSec(s.activeTimer) : 0;
+        const trackedMin = Math.round(timerSec / 60);
+        const actualMin =
+          typeof actualMinOverride === 'number' && Number.isFinite(actualMinOverride)
+            ? Math.max(0, Math.round(actualMinOverride))
+            : trackedMin > 0
+              ? trackedMin
+              : plannedMin;
+
+        const creditedDay = saoPauloTodayISO();
+        nextDone[sessionId] = true;
+        nextRecords[sessionId] = {
+          sessionId,
+          completedAt: new Date().toISOString(),
+          plannedMin,
+          actualMin,
+          pace: s.pace,
+          creditedDay
+        };
+        return {
+          ...s,
+          done: nextDone,
+          sessionRecords: nextRecords,
+          activeTimer: s.activeTimer?.sessionId === sessionId ? null : s.activeTimer,
+          activity: bumpActivity(s.activity, { studyMin: actualMin, plannedMin }, creditedDay)
+        };
+      });
+    },
+    [mutate]
+  );
 
   const toggleTheme = useCallback(() => {
     mutate((s) => ({ ...s, theme: s.theme === 'night' ? 'day' : 'night' }));
@@ -217,25 +521,18 @@ export function useLexisStore() {
     mutate((s) => ({ ...s, autoSpeak: !s.autoSpeak }));
   }, [mutate]);
 
-  const toggleSessionDone = useCallback((sessionId: string) => {
+  const toggleStepDone = useCallback((sessionId: string, stepKey: number | string) => {
     mutate((s) => {
-      const nextDone = { ...s.done };
-      const willBeDone = !nextDone[sessionId];
-      if (willBeDone) nextDone[sessionId] = true;
-      else delete nextDone[sessionId];
-      const studyDelta = willBeDone ? (s.pace === '25' ? 25 : 60) : 0;
-      return {
-        ...s,
-        done: nextDone,
-        activity: studyDelta ? bumpActivity(s.activity, { studyMin: studyDelta }) : s.activity
-      };
+      const k = `${sessionId}:${stepKey}`;
+      return { ...s, stepDone: { ...s.stepDone, [k]: !s.stepDone[k] } };
     });
   }, [mutate]);
 
-  const toggleStepDone = useCallback((sessionId: string, stepIdx: number) => {
+  const setStepDoneValue = useCallback((sessionId: string, stepKey: number | string, value: boolean) => {
     mutate((s) => {
-      const k = `${sessionId}:${stepIdx}`;
-      return { ...s, stepDone: { ...s.stepDone, [k]: !s.stepDone[k] } };
+      const k = `${sessionId}:${stepKey}`;
+      if (!!s.stepDone[k] === value) return s;
+      return { ...s, stepDone: { ...s.stepDone, [k]: value } };
     });
   }, [mutate]);
 
@@ -251,14 +548,14 @@ export function useLexisStore() {
     notify(`+${minutes} min de imersão (${label}) registrados.`);
   }, [mutate, notify]);
 
-  const answerQuiz = useCallback((week: number, qIndex: number, picked: number) => {
-    mutate((s) => ({ ...s, quiz: { ...s.quiz, [`${week}-${qIndex}`]: picked } }));
+  const answerQuiz = useCallback((key: string, picked: number) => {
+    mutate((s) => ({ ...s, quiz: { ...s.quiz, [key]: picked } }));
   }, [mutate]);
 
-  const resetWeekQuiz = useCallback((week: number, count: number) => {
+  const resetQuizKeys = useCallback((keys: string[]) => {
     mutate((s) => {
       const nextQuiz = { ...s.quiz };
-      for (let i = 0; i < count; i++) delete nextQuiz[`${week}-${i}`];
+      for (const k of keys) delete nextQuiz[k];
       return { ...s, quiz: nextQuiz };
     });
   }, [mutate]);
@@ -270,24 +567,148 @@ export function useLexisStore() {
     }));
   }, [mutate]);
 
-  const reviewCard = useCallback((cardId: string, rating: Rating) => {
-    const now = new Date();
+  // ================= EXERCÍCIOS & CADERNO INTELIGENTE DE ERROS =================
+  const recordExerciseAttempt = useCallback(
+    (payload: {
+      questionId: string;
+      skillId: string;
+      topic: string;
+      level: ExerciseAttempt['level'];
+      sessionId?: string;
+      prompt: string;
+      pickedIndex: number;
+      pickedText: string;
+      correctText: string;
+      correct: boolean;
+      usedHint: boolean;
+      usedTranslation: boolean;
+      revealedBeforeAnswer?: boolean;
+      responseSec: number;
+      probableCause: ErrorCause;
+      explanation: string;
+    }) => {
+      const nowIso = new Date().toISOString();
+      mutate((s) => {
+        const alreadyTried = s.exerciseAttempts.some((a) => a.questionId === payload.questionId);
+        const attempt: ExerciseAttempt = {
+          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          questionId: payload.questionId,
+          skillId: payload.skillId,
+          level: payload.level,
+          sessionId: payload.sessionId,
+          pickedIndex: payload.pickedIndex,
+          correct: payload.correct,
+          firstAttempt: !alreadyTried,
+          usedHint: payload.usedHint,
+          usedTranslation: payload.usedTranslation,
+          revealedBeforeAnswer: payload.revealedBeforeAnswer,
+          responseSec: Math.max(1, Math.round(payload.responseSec)),
+          at: nowIso
+        };
+
+        const nextErrors = { ...(s.errorNotebook || {}) };
+        if (!payload.correct) {
+          const prev = nextErrors[payload.questionId];
+          const entry: ErrorNotebookEntry = {
+            id: prev?.id || `err-${payload.questionId}`,
+            questionId: payload.questionId,
+            skillId: payload.skillId,
+            topic: payload.topic,
+            level: payload.level,
+            prompt: payload.prompt,
+            pickedText: payload.pickedText,
+            correctText: payload.correctText,
+            probableCause: payload.probableCause,
+            explanation: payload.explanation,
+            count: (prev?.count || 0) + 1,
+            resolved: false,
+            createdAt: prev?.createdAt || nowIso,
+            lastSeenAt: nowIso
+          };
+          nextErrors[payload.questionId] = entry;
+        } else if (nextErrors[payload.questionId] && !payload.usedHint && !payload.revealedBeforeAnswer) {
+          nextErrors[payload.questionId] = {
+            ...nextErrors[payload.questionId],
+            resolved: true,
+            lastReviewedAt: nowIso
+          };
+        }
+
+        return {
+          ...s,
+          exerciseAttempts: [attempt, ...s.exerciseAttempts].slice(0, 5000),
+          errorNotebook: nextErrors,
+          activity: bumpActivity(s.activity, { exercisesDone: 1 })
+        };
+      });
+    },
+    [mutate]
+  );
+
+  const toggleErrorResolved = useCallback((questionId: string) => {
     mutate((s) => {
-      const target = s.cards.find((c) => c.id === cardId);
-      const wasNew = target?.state === 0;
-      const nextCards = s.cards.map((c) => (c.id === cardId ? scheduleCard(c, rating, now).card : c));
-      const nextLogs = [{ cardId, rating, at: now.toISOString(), wasNew }, ...s.reviewLogs].slice(0, 1500);
+      const entry = s.errorNotebook[questionId];
+      if (!entry) return s;
       return {
         ...s,
-        cards: nextCards,
-        reviewLogs: nextLogs,
-        activity: bumpActivity(s.activity, { reviews: 1 })
+        errorNotebook: {
+          ...s.errorNotebook,
+          [questionId]: { ...entry, resolved: !entry.resolved, lastReviewedAt: new Date().toISOString() }
+        }
       };
     });
   }, [mutate]);
 
+  // ================= ANKI FSRS + UNDO + SUSPEND + BATCH + UNLOCK =================
+  const reviewCard = useCallback((cardId: string, rating: Rating) => {
+    const now = new Date();
+    const logId = `rev-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`;
+    const day = saoPauloTodayISO(now);
+
+    mutate((s) => {
+      const target = s.cards.find((c) => c.id === cardId);
+      if (!target) return s;
+      setLastReviewUndo({ card: { ...target }, logId, day });
+      const wasNew = target.state === 0;
+      const nextCards = s.cards.map((c) => (c.id === cardId ? scheduleCard(c, rating, now).card : c));
+      const nextLogs = [
+        { id: logId, cardId, rating, at: now.toISOString(), wasNew, prevState: target.state },
+        ...s.reviewLogs
+      ].slice(0, 5000);
+      return {
+        ...s,
+        cards: nextCards,
+        reviewLogs: nextLogs,
+        activity: bumpActivity(s.activity, { reviews: 1 }, day)
+      };
+    });
+  }, [mutate]);
+
+  const undoLastReview = useCallback(() => {
+    if (!lastReviewUndo) return;
+    const snap = lastReviewUndo;
+    mutate((s) => ({
+      ...s,
+      cards: s.cards.map((c) => (c.id === snap.card.id ? snap.card : c)),
+      reviewLogs: s.reviewLogs.filter((l) => l.id !== snap.logId),
+      activity: bumpActivity(s.activity, { reviews: -1 }, snap.day)
+    }));
+    setLastReviewUndo(null);
+    notify('Última revisão desfeita.');
+  }, [lastReviewUndo, mutate, notify]);
+
   const addCard = useCallback(
-    (payload: { deck: DeckName; term: string; context: string; meaning: string; notes?: string; source: SRSCard['source'] }) => {
+    (payload: {
+      deck: DeckName;
+      term: string;
+      context: string;
+      meaning: string;
+      notes?: string;
+      tags?: string[];
+      level?: SRSCard['level'];
+      partOfSpeech?: string;
+      source: SRSCard['source'];
+    }) => {
       const now = new Date().toISOString();
       const card: SRSCard = {
         id: `c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -296,6 +717,9 @@ export function useLexisStore() {
         context: payload.context.trim(),
         meaning: payload.meaning.trim(),
         notes: payload.notes?.trim() || '',
+        tags: payload.tags || [],
+        level: payload.level,
+        partOfSpeech: payload.partOfSpeech,
         source: payload.source,
         state: 0,
         due: now,
@@ -306,7 +730,8 @@ export function useLexisStore() {
         reps: 0,
         lapses: 0,
         lastReview: null,
-        createdAt: now
+        createdAt: now,
+        updatedAt: now
       };
       mutate((s) => ({ ...s, cards: [card, ...s.cards] }));
       notify(`"${card.term}" salvo no Anki.`);
@@ -314,16 +739,38 @@ export function useLexisStore() {
     [mutate, notify]
   );
 
+  const addCardsBatch = useCallback(
+    (newCards: SRSCard[]) => {
+      let added = 0;
+      mutate((s) => {
+        const existingIds = new Set(s.cards.map((c) => c.id));
+        const deletedSet = new Set(s.deletedCardIds || []);
+        const filtered = newCards.filter((c) => !existingIds.has(c.id) && !deletedSet.has(c.id));
+        added = filtered.length;
+        if (!filtered.length) return s;
+        return { ...s, cards: [...s.cards, ...filtered] };
+      });
+      if (added > 0) notify(`+${added} cartões desbloqueados na biblioteca.`);
+      return added;
+    },
+    [mutate, notify]
+  );
+
   const deleteCard = useCallback((cardId: string) => {
-    mutate((s) => ({ ...s, cards: s.cards.filter((c) => c.id !== cardId) }));
+    mutate((s) => ({
+      ...s,
+      cards: s.cards.filter((c) => c.id !== cardId),
+      deletedCardIds: Array.from(new Set([...(s.deletedCardIds || []), cardId])).slice(-500)
+    }));
     notify('Cartão removido.');
   }, [mutate, notify]);
 
   const updateCard = useCallback(
     (
       cardId: string,
-      patch: { deck: DeckName; term: string; context: string; meaning: string; notes: string }
+      patch: { deck: DeckName; term: string; context: string; meaning: string; notes: string; tags?: string[] }
     ) => {
+      const nowIso = new Date().toISOString();
       mutate((s) => ({
         ...s,
         cards: s.cards.map((c) =>
@@ -334,7 +781,9 @@ export function useLexisStore() {
                 term: patch.term.trim(),
                 context: patch.context.trim(),
                 meaning: patch.meaning.trim(),
-                notes: patch.notes.trim()
+                notes: patch.notes.trim(),
+                tags: patch.tags ?? c.tags,
+                updatedAt: nowIso
               }
             : c
         )
@@ -344,206 +793,403 @@ export function useLexisStore() {
     [mutate, notify]
   );
 
-  const recordReadingWpm = useCallback((wpm: number) => {
-    if (!Number.isFinite(wpm) || wpm < 30 || wpm > 600) return;
+  const toggleSuspendCard = useCallback((cardId: string) => {
     mutate((s) => ({
       ...s,
-      bestReadingWpm: Math.max(s.bestReadingWpm || 0, Math.round(wpm))
+      cards: s.cards.map((c) =>
+        c.id === cardId ? { ...c, suspended: !c.suspended, updatedAt: new Date().toISOString() } : c
+      )
     }));
   }, [mutate]);
 
-  const addWordsRead = useCallback((count: number) => {
-    if (count <= 0) return;
-    mutate((s) => ({
-      ...s,
-      wordsReadTotal: s.wordsReadTotal + count,
-      activity: bumpActivity(s.activity, { wordsRead: count })
-    }));
-    notify(`+${count.toLocaleString('pt-BR')} palavras somadas à meta anual.`);
-  }, [mutate, notify]);
-
-  const saveCustomText = useCallback((title: string, level: string, content: string) => {
-    mutate((s) => ({
-      ...s,
-      savedTexts: [{ id: `txt-${Date.now()}`, title, level, content, createdAt: new Date().toISOString() }, ...s.savedTexts].slice(0, 30)
-    }));
-    notify('Texto salvo na sua biblioteca.');
-  }, [mutate, notify]);
-
-  const recordWpm = useCallback((wpm: number) => {
-    mutate((s) => ({
-      ...s,
-      bestWpm: Math.max(s.bestWpm, wpm),
-      activity: bumpActivity(s.activity, { immersionMin: 5 })
-    }));
-  }, [mutate]);
-
-  const toggleKnownWord = useCallback((rawWord: string) => {
-    const w = normalizeWord(rawWord);
-    if (!w || w.length < 2) return;
-    let added = false;
-    mutate((s) => {
-      const set = new Set(s.knownWords || []);
-      if (set.has(w)) {
-        set.delete(w);
-        added = false;
-      } else {
-        set.add(w);
-        added = true;
-      }
-      return { ...s, knownWords: Array.from(set) };
-    });
-    notify(added ? `"${w}" marcada como conhecida.` : `"${w}" removida das conhecidas.`);
-  }, [mutate, notify]);
-
-  const markWordsKnown = useCallback((rawWords: string[]) => {
-    let addedCount = 0;
-    mutate((s) => {
-      const set = new Set(s.knownWords || []);
-      const before = set.size;
-      for (const raw of rawWords) {
-        const w = normalizeWord(raw);
-        if (w.length >= 2) set.add(w);
-      }
-      addedCount = set.size - before;
-      return { ...s, knownWords: Array.from(set) };
-    });
-    if (addedCount > 0) notify(`+${addedCount} palavras marcadas como conhecidas.`);
-  }, [mutate, notify]);
-
-  const savePlacement = useCallback((result: Omit<PlacementResult, 'at'>) => {
-    mutate((s) => ({
-      ...s,
-      placement: { ...result, at: new Date().toISOString() }
-    }));
-    notify(`Nível de leitura diagnosticado: ${result.level} (${result.score}/${result.total}).`);
-  }, [mutate, notify]);
-
-  const importJsonBackup = useCallback(
-    (rawJson: string) => {
-      const data = JSON.parse(rawJson);
-      if (data.format === 'lexis27_v3' && data.state) {
-        mutate(() => ({ ...createDefaultState(), ...data.state }));
-        notify('Backup restaurado.');
-        return;
-      }
-      if (data.format === 'ingles27_v2' && data.state) {
-        mutate((s) => ({
+  const batchUpdateCards = useCallback(
+    (cardIds: string[], action: { deck?: DeckName; suspended?: boolean; addTag?: string; remove?: boolean }) => {
+      const idSet = new Set(cardIds);
+      const nowIso = new Date().toISOString();
+      mutate((s) => {
+        if (action.remove) {
+          return {
+            ...s,
+            cards: s.cards.filter((c) => !idSet.has(c.id)),
+            deletedCardIds: Array.from(new Set([...(s.deletedCardIds || []), ...cardIds])).slice(-500)
+          };
+        }
+        return {
           ...s,
-          done: { ...s.done, ...(data.state.done || {}) },
-          notes: { ...s.notes, ...(data.state.notes || {}) },
-          evals: { ...s.evals, ...(data.state.evals || {}) }
-        }));
-        notify('Progresso da versão anterior migrado!');
-        return;
-      }
-      if (data.format === 'ingles27rev' && data.items) {
-        mutate((s) => {
-          const done = { ...s.done };
-          const evals = { ...s.evals };
-          Object.entries(data.items as Record<string, unknown>).forEach(([id, val]) => {
-            if (id.startsWith('d2027-') && val) done[id.slice(1)] = true;
-            else if (/^n(\d+)$/.test(id) && val) {
-              const m = Number(id.slice(1));
-              evals[m] = { ...(evals[m] || {}), note: String(val) };
-            } else if (/^r(\d+)-(\d+)$/.test(id) && val !== '') {
-              const match = id.match(/^r(\d+)-(\d+)$/);
-              if (match) {
-                const m = Number(match[1]);
-                const map: (keyof MonthEval)[] = ['read', 'game', 'gram', 'movie'];
-                evals[m] = { ...(evals[m] || {}), [map[Number(match[2])]]: String(val) };
-              }
-            }
-          });
-          return { ...s, done, evals };
-        });
-        notify('Backup original (ingles27rev) importado com sucesso!');
-        return;
-      }
-      throw new Error('Formato não reconhecido');
+          cards: s.cards.map((c) => {
+            if (!idSet.has(c.id)) return c;
+            const tags = action.addTag
+              ? Array.from(new Set([...(c.tags || []), action.addTag.trim()]))
+              : c.tags;
+            return {
+              ...c,
+              deck: action.deck ?? c.deck,
+              suspended: action.suspended ?? c.suspended,
+              tags,
+              updatedAt: nowIso
+            };
+          })
+        };
+      });
+      notify(`${cardIds.length} cartão(ões) atualizado(s) em lote.`);
     },
     [mutate, notify]
   );
 
-  const forcePushCloud = useCallback(async () => {
-    if (!getSupabaseClient()) {
-      notify('Sincronização em nuvem indisponível neste ambiente (modo local).');
-      return;
-    }
-    setSyncStatus('syncing');
-    try {
-      const stamped: AppState = { ...stateRef.current, updatedAt: new Date().toISOString() };
-      skipNextPush.current = true;
-      setState(stamped);
-      await pushPersonalCloud(stamped);
-      setSyncStatus('synced');
-      setLastSyncAt(new Date().toISOString());
-      notify('Dados sincronizados na nuvem.');
-    } catch {
-      setSyncStatus('error');
-      notify('Erro ao enviar para a nuvem.');
-    }
-  }, [notify]);
+  // ================= DICIONÁRIO PESSOAL UNIFICADO =================
+  const upsertLexiconWord = useCallback(
+    (payload: {
+      word: string;
+      status?: LexiconStatus;
+      meaning?: string;
+      partOfSpeech?: string;
+      phonetic?: string;
+      example?: { en: string; pt?: string; source: string };
+      incrementExposure?: boolean;
+      silent?: boolean;
+    }) => {
+      const norm = normalizeWord(payload.word);
+      if (!norm || norm.length < 2) return;
+      const nowIso = new Date().toISOString();
+      mutate((s) => {
+        const prev = s.lexicon[norm];
+        const nextStatus: LexiconStatus = payload.status || prev?.status || 'encountered';
+        const examples = prev?.examples ? [...prev.examples] : [];
+        if (payload.example && !examples.some((e) => e.en === payload.example?.en)) {
+          examples.unshift(payload.example);
+        }
+        const entry: LexiconEntry = {
+          word: norm,
+          display: prev?.display || payload.word.trim(),
+          status: nextStatus,
+          meaning: payload.meaning !== undefined ? payload.meaning : prev?.meaning || '',
+          partOfSpeech: payload.partOfSpeech || prev?.partOfSpeech,
+          phonetic: payload.phonetic || prev?.phonetic,
+          exposures: (prev?.exposures || 0) + (payload.incrementExposure ? 1 : 0) || 1,
+          examples: examples.slice(0, 8),
+          family: prev?.family || [],
+          firstSeenAt: prev?.firstSeenAt || nowIso,
+          updatedAt: nowIso
+        };
 
-  const forcePullCloud = useCallback(async () => {
-    if (!getSupabaseClient()) {
-      notify('Sincronização em nuvem indisponível neste ambiente (modo local).');
-      return;
-    }
-    setSyncStatus('connecting');
-    try {
-      const { payload } = await pullPersonalCloud();
-      if (payload) {
-        skipNextPush.current = true;
-        setState(hydrateState(payload));
-        notify('Dados mais recentes carregados da nuvem.');
-      } else {
-        notify('Nuvem ainda vazia.');
+        const knownSet = new Set(s.knownWords || []);
+        if (nextStatus === 'familiar' || nextStatus === 'consolidated') knownSet.add(norm);
+        else knownSet.delete(norm);
+
+        return {
+          ...s,
+          lexicon: { ...s.lexicon, [norm]: entry },
+          knownWords: Array.from(knownSet)
+        };
+      });
+      if (!payload.silent && payload.status) {
+        const labels: Record<LexiconStatus, string> = {
+          unknown: 'Desconhecida',
+          encountered: 'Encontrada',
+          learning: 'Em aprendizado',
+          familiar: 'Familiar',
+          consolidated: 'Consolidada',
+          needs_review: 'Precisa revisar',
+          ignored: 'Ignorada'
+        };
+        notify(`"${norm}" marcada como ${labels[payload.status]}.`);
       }
-      setSyncStatus('synced');
-      setLastSyncAt(new Date().toISOString());
-    } catch {
-      setSyncStatus('error');
-      notify('Erro ao puxar da nuvem.');
-    }
-  }, [notify]);
+    },
+    [mutate, notify]
+  );
 
-  const resetAll = useCallback(() => {
-    mutate(() => createDefaultState());
-    notify('Progresso reiniciado.');
+  const toggleKnownWord = useCallback(
+    (rawWord: string) => {
+      const w = normalizeWord(rawWord);
+      if (!w || w.length < 2) return;
+      const cur = stateRef.current.lexicon[w]?.status;
+      const nextStatus: LexiconStatus = cur === 'familiar' || cur === 'consolidated' ? 'learning' : 'familiar';
+      upsertLexiconWord({ word: w, status: nextStatus });
+    },
+    [upsertLexiconWord]
+  );
+
+  const markWordsBatchStatus = useCallback(
+    (rawWords: string[], status: LexiconStatus) => {
+      const nowIso = new Date().toISOString();
+      let updated = 0;
+      mutate((s) => {
+        const nextLex = { ...(s.lexicon || {}) };
+        const knownSet = new Set(s.knownWords || []);
+        for (const raw of rawWords) {
+          const w = normalizeWord(raw);
+          if (w.length < 2) continue;
+          const prev = nextLex[w];
+          nextLex[w] = {
+            word: w,
+            display: prev?.display || w,
+            status,
+            meaning: prev?.meaning || '',
+            partOfSpeech: prev?.partOfSpeech,
+            phonetic: prev?.phonetic,
+            exposures: (prev?.exposures || 0) + 1,
+            examples: prev?.examples || [],
+            firstSeenAt: prev?.firstSeenAt || nowIso,
+            updatedAt: nowIso
+          };
+          if (status === 'familiar' || status === 'consolidated') knownSet.add(w);
+          else knownSet.delete(w);
+          updated++;
+        }
+        return { ...s, lexicon: nextLex, knownWords: Array.from(knownSet) };
+      });
+      if (updated > 0) notify(`${updated} palavra(s) atualizada(s) no dicionário pessoal.`);
+    },
+    [mutate, notify]
+  );
+
+  // ================= LEITURA, LEGENDAS (COM WPM VERIFICADO!), MÍDIA & IMERSÃO =================
+  const recordReadingSession = useCallback(
+    (payload: Omit<ReadingHistoryEntry, 'id' | 'at' | 'verifiedWpm'>) => {
+      const verifiedWpm =
+        payload.comprehensionPct !== null && payload.comprehensionPct >= 75 && payload.presentationWpm >= 30 && payload.presentationWpm <= 500
+          ? Math.round(payload.presentationWpm)
+          : null;
+      const entry: ReadingHistoryEntry = {
+        ...payload,
+        id: `rd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        verifiedWpm,
+        at: new Date().toISOString()
+      };
+      mutate((s) => ({
+        ...s,
+        wordsReadTotal: s.wordsReadTotal + payload.wordCount,
+        bestReadingWpm: verifiedWpm ? Math.max(s.bestReadingWpm || 0, verifiedWpm) : s.bestReadingWpm,
+        readingHistory: [entry, ...(s.readingHistory || [])].slice(0, 500),
+        readingBookmarks: {
+          ...(s.readingBookmarks || {}),
+          [payload.textId]: {
+            scrollPct: 100,
+            favorite: s.readingBookmarks?.[payload.textId]?.favorite || false,
+            completed: true,
+            updatedAt: entry.at
+          }
+        },
+        activity: bumpActivity(s.activity, {
+          wordsRead: payload.wordCount,
+          studyMin: Math.max(1, Math.round(payload.elapsedSec / 60))
+        })
+      }));
+      notify(
+        verifiedWpm
+          ? `Leitura concluída com compreensão validada (${payload.comprehensionPct}% · ${verifiedWpm} WPM).`
+          : `+${payload.wordCount.toLocaleString('pt-BR')} palavras lidas registradas (responda ao quiz para validar WPM).`
+      );
+    },
+    [mutate, notify]
+  );
+
+  const toggleReadingFavorite = useCallback((textId: string) => {
+    mutate((s) => {
+      const prev = s.readingBookmarks?.[textId];
+      return {
+        ...s,
+        readingBookmarks: {
+          ...(s.readingBookmarks || {}),
+          [textId]: {
+            scrollPct: prev?.scrollPct || 0,
+            completed: prev?.completed || false,
+            favorite: !prev?.favorite,
+            updatedAt: new Date().toISOString()
+          }
+        }
+      };
+    });
+  }, [mutate]);
+
+  const recordSubtitleSession = useCallback(
+    (payload: Omit<SubtitleHistoryEntry, 'id' | 'at' | 'verifiedWpm'>) => {
+      const verifiedWpm =
+        payload.comprehensionPct !== null && payload.comprehensionPct >= 75
+          ? payload.presentationWpm
+          : null;
+      const entry: SubtitleHistoryEntry = {
+        ...payload,
+        id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        verifiedWpm,
+        at: new Date().toISOString()
+      };
+      mutate((s) => ({
+        ...s,
+        bestWpm: verifiedWpm ? Math.max(s.bestWpm || 0, verifiedWpm) : s.bestWpm,
+        subtitleHistory: [entry, ...(s.subtitleHistory || [])].slice(0, 500),
+        activity: bumpActivity(s.activity, { immersionMin: 5 })
+      }));
+    },
+    [mutate]
+  );
+
+  const saveCustomText = useCallback((title: string, level: string, content: string) => {
+    mutate((s) => ({
+      ...s,
+      savedTexts: [{ id: `txt-${Date.now()}`, title, level, content, createdAt: new Date().toISOString() }, ...s.savedTexts].slice(0, 50)
+    }));
+    notify('Texto salvo na sua biblioteca.');
   }, [mutate, notify]);
+
+  const upsertImmersionRecord = useCallback(
+    (rec: Omit<ImmersionRecord, 'id' | 'updatedAt'> & { id?: string }) => {
+      const nowIso = new Date().toISOString();
+      const id = rec.id || `imm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const full: ImmersionRecord = { ...rec, id, updatedAt: nowIso };
+      mutate((s) => {
+        const exists = s.immersionLog.some((x) => x.id === id);
+        const prevMin = s.immersionLog.find((x) => x.id === id)?.minutesLogged || 0;
+        const deltaMin = Math.max(0, full.minutesLogged - prevMin);
+        const nextLog = exists
+          ? s.immersionLog.map((x) => (x.id === id ? full : x))
+          : [full, ...s.immersionLog];
+        return {
+          ...s,
+          immersionLog: nextLog,
+          activity: deltaMin > 0 ? bumpActivity(s.activity, { immersionMin: deltaMin }) : s.activity
+        };
+      });
+      notify(`"${full.title}" salvo em Minha Imersão.`);
+    },
+    [mutate, notify]
+  );
+
+  const deleteImmersionRecord = useCallback((id: string) => {
+    mutate((s) => ({ ...s, immersionLog: s.immersionLog.filter((x) => x.id !== id) }));
+    notify('Registro removido.');
+  }, [mutate, notify]);
+
+  const saveMediaPosition = useCallback(
+    (mediaKey: string, data: { timeSec: number; delaySec: number; bookmarks: { timeSec: number; label: string }[] }) => {
+      mutate((s) => ({
+        ...s,
+        mediaPositions: {
+          ...(s.mediaPositions || {}),
+          [mediaKey]: { ...data, updatedAt: new Date().toISOString() }
+        }
+      }));
+    },
+    [mutate]
+  );
+
+  // ================= DIAGNÓSTICO, AVALIAÇÕES, FEEDBACK & CONFIGURAÇÕES =================
+  const savePlacement = useCallback((result: Omit<PlacementResult, 'at'>) => {
+    const stamped: PlacementResult = { ...result, at: new Date().toISOString() };
+    mutate((s) => ({
+      ...s,
+      placement: stamped,
+      placementHistory: [stamped, ...(s.placementHistory || [])].slice(0, 50)
+    }));
+    notify(`Diagnóstico salvo: Nível ${result.level} (${result.score}/${result.total}).`);
+  }, [mutate, notify]);
+
+  const saveAssessmentResult = useCallback(
+    (res: Omit<StructuredAssessmentResult, 'id' | 'at'>) => {
+      const full: StructuredAssessmentResult = {
+        ...res,
+        id: `asmt-${Date.now()}`,
+        at: new Date().toISOString()
+      };
+      mutate((s) => ({
+        ...s,
+        assessments: [full, ...(s.assessments || [])].slice(0, 100)
+      }));
+      notify(`Avaliação salva: ${res.pct}% (estimativa ${res.estimatedLevel}).`);
+    },
+    [mutate, notify]
+  );
+
+  const setRecommendationFeedback = useCallback(
+    (recId: string, rating: RecFeedbackRating) => {
+      mutate((s) => ({
+        ...s,
+        recommendationFeedback: {
+          ...(s.recommendationFeedback || {}),
+          [recId]: { rating, at: new Date().toISOString() }
+        }
+      }));
+      notify('Feedback registrado para ajustar próximas recomendações.');
+    },
+    [mutate, notify]
+  );
+
+  const updateSettings = useCallback((patch: Partial<UserSettings>) => {
+    mutate((s) => ({
+      ...s,
+      settings: {
+        ...s.settings,
+        ...patch,
+        standardDurations: { ...s.settings.standardDurations, ...(patch.standardDurations || {}) },
+        expressDurations: { ...s.settings.expressDurations, ...(patch.expressDurations || {}) },
+        masteryThresholds: { ...s.settings.masteryThresholds, ...(patch.masteryThresholds || {}) }
+      }
+    }));
+  }, [mutate]);
+
+  const completeOnboarding = useCallback(() => {
+    mutate((s) => ({ ...s, onboardingCompleted: true }));
+  }, [mutate]);
+
+  const applyBackupImport = useCallback(
+    (parsedState: Partial<AppState>, mode: 'merge' | 'replace') => {
+      const hydrated = hydrateState(parsedState);
+      mutate((current) => (mode === 'replace' ? hydrated : mergeAppStates(current, hydrated)));
+      notify(mode === 'replace' ? 'Backup restaurado completamente.' : 'Backup mesclado preservando dados locais.');
+    },
+    [mutate, notify]
+  );
 
   return {
     state,
     syncStatus,
     lastSyncAt,
+    isOnline,
     toast,
+    canUndoReview: !!lastReviewUndo,
     notify,
     toggleTheme,
     setPace,
     toggleAutoSpeak,
+    startGlobalTimer,
+    pauseGlobalTimer,
+    resumeGlobalTimer,
+    resetGlobalTimer,
+    clearGlobalTimer,
     toggleSessionDone,
     toggleStepDone,
+    setStepDoneValue,
     saveSessionNote,
     logImmersion,
     answerQuiz,
-    resetWeekQuiz,
+    resetQuizKeys,
     updateEval,
+    recordExerciseAttempt,
+    toggleErrorResolved,
     reviewCard,
+    undoLastReview,
     addCard,
+    addCardsBatch,
     updateCard,
     deleteCard,
-    addWordsRead,
-    recordReadingWpm,
-    saveCustomText,
-    recordWpm,
+    toggleSuspendCard,
+    batchUpdateCards,
+    upsertLexiconWord,
     toggleKnownWord,
-    markWordsKnown,
+    markWordsBatchStatus,
+    recordReadingSession,
+    toggleReadingFavorite,
+    recordSubtitleSession,
+    saveCustomText,
+    upsertImmersionRecord,
+    deleteImmersionRecord,
+    saveMediaPosition,
     savePlacement,
-    importJsonBackup,
-    forcePushCloud,
-    forcePullCloud,
-    syncFromCloud,
-    resetAll
+    saveAssessmentResult,
+    setRecommendationFeedback,
+    updateSettings,
+    completeOnboarding,
+    applyBackupImport,
+    syncFromCloud
   };
 }

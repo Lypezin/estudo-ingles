@@ -1,62 +1,130 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Compass,
-  Layers,
   BookOpen,
+  Dumbbell,
+  Layers,
   Film,
-  Calendar,
   TrendingUp,
   Moon,
   Sun,
-  HelpCircle,
+  Search,
+  Settings,
+  Pause,
+  Play,
+  WifiOff,
+  Clock,
   X
 } from 'lucide-react';
-import type { NavTab } from './types';
+import type { CefrLevel, NavTab } from './types';
 import { SESSIONS, SESSION_BY_ID, WEEKS } from './data/curriculum';
-import type { CefrLevel } from './data/immersionGuide';
+import { SKILL_TREE } from './data/skills';
+import { evaluateAllSkills } from './lib/adaptive';
 import { isCardDue } from './lib/fsrs';
-import { useLexisStore } from './store/useLexisStore';
+import { analyzeScheduleForToday } from './lib/timezone';
+import { formatClock } from './lib/utils';
+import { getTimerElapsedSec, useLexisStore } from './store/useLexisStore';
 import { TodayCockpit } from './components/TodayCockpit';
-import { AnkiModule } from './components/AnkiModule';
-import { ReaderModule } from './components/ReaderModule';
-import { SubtitleTrainer } from './components/SubtitleTrainer';
-import { ScheduleModule } from './components/ScheduleModule';
-import { ProgressModule } from './components/ProgressModule';
+import type { LearnSubView } from './components/LearnHub';
+import type { PracticeSubView } from './components/PracticeHub';
+import type { VocabSubView } from './components/VocabHub';
+import type { ImmersionSubView } from './components/ImmersionHub';
+import type { SearchJumpTarget } from './components/GlobalSearchModal';
+
+// Carregamento sob demanda dos módulos pesados (code-splitting)
+const LearnHub = lazy(() => import('./components/LearnHub').then((m) => ({ default: m.LearnHub })));
+const PracticeHub = lazy(() => import('./components/PracticeHub').then((m) => ({ default: m.PracticeHub })));
+const VocabHub = lazy(() => import('./components/VocabHub').then((m) => ({ default: m.VocabHub })));
+const ImmersionHub = lazy(() => import('./components/ImmersionHub').then((m) => ({ default: m.ImmersionHub })));
+const ProgressModule = lazy(() => import('./components/ProgressModule').then((m) => ({ default: m.ProgressModule })));
+const GlobalSearchModal = lazy(() =>
+  import('./components/GlobalSearchModal').then((m) => ({ default: m.GlobalSearchModal }))
+);
+const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
+
+interface DeepLinkState {
+  tick: number;
+  learnSub: LearnSubView;
+  learnWeek?: number;
+  practiceSub: PracticeSubView;
+  practiceSkill?: string;
+  practiceWeek?: number;
+  vocabSub: VocabSubView;
+  immersionSub: ImmersionSubView;
+  immersionGuideLevel?: CefrLevel;
+  immersionTextId?: string;
+}
 
 export function App() {
   const store = useLexisStore();
   const { state } = store;
 
-  const firstPendingId = useMemo(
-    () => SESSIONS.find((s) => !state.done[s.id])?.id || SESSIONS[SESSIONS.length - 1].id,
-    [state.done]
+  const sched = useMemo(
+    () => analyzeScheduleForToday(SESSIONS, state.done, state.settings.restDays),
+    [state.done, state.settings.restDays]
   );
 
   const [tab, setTab] = useState<NavTab>('today');
-  const [selectedSessionId, setSelectedSessionId] = useState<string>(firstPendingId);
-  const [selectedMonth, setSelectedMonth] = useState<number>(SESSION_BY_ID[firstPendingId]?.m || 1);
-  const [showHelp, setShowHelp] = useState(false);
+  const [selectedSessionId, setSelectedSessionId] = useState<string>(sched.recommendedSession.id);
+  const [selectedMonth, setSelectedMonth] = useState<number>(sched.recommendedSession.m);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Deep-link direto para o Guia de Filmes, Séries e Jogos no nível atual
-  const [subtitleDeepLink, setSubtitleDeepLink] = useState<{ mode: 'trainer' | 'guide'; level?: CefrLevel }>({
-    mode: 'trainer'
+  const [deepLink, setDeepLink] = useState<DeepLinkState>({
+    tick: 0,
+    learnSub: 'lessons',
+    practiceSub: 'exercises',
+    vocabSub: 'anki',
+    immersionSub: 'reader'
   });
 
-  // Se o pull inicial da nuvem trouxer sessões concluídas em outro dispositivo, atualiza automaticamente o dia atual
+  // Atualiza automaticamente para sessão recomendada ao receber dados sincronizados na abertura
   const userPickedSessionRef = useRef(false);
   useEffect(() => {
-    if (!userPickedSessionRef.current && selectedSessionId !== firstPendingId) {
-      setSelectedSessionId(firstPendingId);
-      const s = SESSION_BY_ID[firstPendingId];
-      if (s) setSelectedMonth(s.m);
+    if (!userPickedSessionRef.current && selectedSessionId !== sched.recommendedSession.id) {
+      setSelectedSessionId(sched.recommendedSession.id);
+      setSelectedMonth(sched.recommendedSession.m);
     }
-  }, [firstPendingId, selectedSessionId]);
+  }, [sched.recommendedSession.id, sched.recommendedSession.m, selectedSessionId]);
+
+  // Atalho global Ctrl+K / Cmd+K para Busca Global
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Ticker para a pílula global do cronômetro na barra superior
+  const [timerNow, setTimerNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!state.activeTimer?.startedAt) return;
+    const id = window.setInterval(() => setTimerNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [state.activeTimer?.startedAt]);
 
   const currentSession = SESSION_BY_ID[selectedSessionId] || SESSIONS[0];
   const currentLevel: CefrLevel = WEEKS[currentSession.week]?.tier || 'A1';
 
-  const doneCount = useMemo(() => SESSIONS.filter((s) => state.done[s.id]).length, [state.done]);
-  const dueCards = useMemo(() => state.cards.filter((c) => c.state !== 0 && isCardDue(c)).length, [state.cards]);
+  const skillProgress = useMemo(
+    () => evaluateAllSkills(SKILL_TREE, state.exerciseAttempts || [], state.settings.masteryThresholds),
+    [state.exerciseAttempts, state.settings.masteryThresholds]
+  );
+
+  const dueCards = useMemo(
+    () => state.cards.filter((c) => !c.suspended && c.state !== 0 && isCardDue(c)).length,
+    [state.cards]
+  );
+  const openErrors = useMemo(
+    () => Object.values(state.errorNotebook || {}).filter((e) => !e.resolved).length,
+    [state.errorNotebook]
+  );
+
+  const goTop = () => window.scrollTo({ top: 0, behavior: 'smooth' });
 
   const openSession = (id: string) => {
     userPickedSessionRef.current = true;
@@ -64,38 +132,174 @@ export function App() {
     const s = SESSION_BY_ID[id];
     if (s) setSelectedMonth(s.m);
     setTab('today');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    goTop();
   };
 
-  const openWeek = (weekNum: number) => {
+  const openWeekSession = (weekNum: number) => {
     const target = SESSIONS.find((s) => s.week === weekNum) || SESSIONS[0];
     openSession(target.id);
   };
 
-  const openImmersionGuide = (level: CefrLevel) => {
-    setSubtitleDeepLink({ mode: 'guide', level });
-    setTab('subtitles');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const openDeepLesson = (weekNum: number) => {
+    setDeepLink((d) => ({ ...d, tick: d.tick + 1, learnSub: 'lessons', learnWeek: weekNum }));
+    setTab('learn');
+    goTop();
   };
 
+  const openSchedule = () => {
+    setDeepLink((d) => ({ ...d, tick: d.tick + 1, learnSub: 'schedule' }));
+    setTab('learn');
+    goTop();
+  };
+
+  const openSkillPractice = (skillId: string) => {
+    setDeepLink((d) => ({
+      ...d,
+      tick: d.tick + 1,
+      practiceSub: 'exercises',
+      practiceSkill: skillId,
+      practiceWeek: undefined
+    }));
+    setTab('practice');
+    goTop();
+  };
+
+  const openWeekPractice = (weekNum: number) => {
+    setDeepLink((d) => ({
+      ...d,
+      tick: d.tick + 1,
+      practiceSub: 'exercises',
+      practiceSkill: undefined,
+      practiceWeek: weekNum
+    }));
+    setTab('practice');
+    goTop();
+  };
+
+  const openErrorNotebook = () => {
+    setDeepLink((d) => ({ ...d, tick: d.tick + 1, practiceSub: 'errors' }));
+    setTab('practice');
+    goTop();
+  };
+
+  const openGameLab = () => {
+    setDeepLink((d) => ({ ...d, tick: d.tick + 1, practiceSub: 'gamelab' }));
+    setTab('practice');
+    goTop();
+  };
+
+  const openDiagnostic = () => {
+    setDeepLink((d) => ({ ...d, tick: d.tick + 1, practiceSub: 'assessments' }));
+    setTab('practice');
+    goTop();
+  };
+
+  const openReaderText = (textId: string) => {
+    setDeepLink((d) => ({ ...d, tick: d.tick + 1, immersionSub: 'reader', immersionTextId: textId }));
+    setTab('immersion');
+    goTop();
+  };
+
+  const openSubtitles = () => {
+    setDeepLink((d) => ({ ...d, tick: d.tick + 1, immersionSub: 'subtitles' }));
+    setTab('immersion');
+    goTop();
+  };
+
+  const openImmersionGuide = (level: CefrLevel) => {
+    setDeepLink((d) => ({ ...d, tick: d.tick + 1, immersionSub: 'library', immersionGuideLevel: level }));
+    setTab('immersion');
+    goTop();
+  };
+
+  const handleGlobalJump = (target: SearchJumpTarget) => {
+    switch (target.kind) {
+      case 'lesson':
+        openDeepLesson(target.week);
+        break;
+      case 'skill':
+        setDeepLink((d) => ({ ...d, tick: d.tick + 1, learnSub: 'tree' }));
+        setTab('learn');
+        goTop();
+        break;
+      case 'grammar':
+        setDeepLink((d) => ({ ...d, tick: d.tick + 1, learnSub: 'grammar' }));
+        setTab('learn');
+        goTop();
+        break;
+      case 'reading':
+        openReaderText(target.textId);
+        break;
+      case 'subtitle':
+        openSubtitles();
+        break;
+      case 'vocab_anki':
+        setDeepLink((d) => ({ ...d, tick: d.tick + 1, vocabSub: 'anki' }));
+        setTab('vocab');
+        goTop();
+        break;
+      case 'vocab_dict':
+        setDeepLink((d) => ({ ...d, tick: d.tick + 1, vocabSub: 'dictionary' }));
+        setTab('vocab');
+        goTop();
+        break;
+      case 'exercise_skill':
+        openSkillPractice(target.skillId);
+        break;
+      case 'immersion_lib':
+        openImmersionGuide(currentLevel);
+        break;
+      case 'session':
+        openSession(target.sessionId);
+        break;
+    }
+  };
+
+  // Progressão opcional de idioma da interface (Seção 30)
+  const lang = state.settings.interfaceLang;
+  const navLabels: Record<NavTab, { label: string; short: string }> =
+    lang === 'en_mostly' || lang === 'en_prompts'
+      ? {
+          today: { label: 'Today', short: 'Today' },
+          learn: { label: 'Learn', short: 'Learn' },
+          practice: { label: 'Practice', short: 'Practice' },
+          vocab: { label: lang === 'en_mostly' ? 'Vocabulary' : 'Vocab', short: 'Vocab' },
+          immersion: { label: 'Immersion', short: 'Media' },
+          progress: { label: 'Progress', short: 'Progress' }
+        }
+      : {
+          today: { label: 'Hoje', short: 'Hoje' },
+          learn: { label: 'Aprender', short: 'Aprender' },
+          practice: { label: 'Praticar', short: 'Praticar' },
+          vocab: { label: 'Vocabulário', short: 'Vocab' },
+          immersion: { label: 'Imersão', short: 'Imersão' },
+          progress: { label: 'Evolução', short: 'Evolução' }
+        };
+
   const navItems: { id: NavTab; label: string; short: string; icon: typeof Compass; pill?: string; hot?: boolean }[] = [
-    { id: 'today', label: 'Início', short: 'Início', icon: Compass },
-    { id: 'anki', label: 'Anki', short: 'Anki', icon: Layers, pill: dueCards > 0 ? String(dueCards) : undefined, hot: dueCards > 0 },
-    { id: 'reader', label: 'Leitor', short: 'Leitor', icon: BookOpen },
-    { id: 'subtitles', label: 'Legendas', short: 'Legendas', icon: Film },
-    { id: 'schedule', label: 'Trilha 2027', short: 'Trilha', icon: Calendar, pill: `${doneCount}/313` },
-    { id: 'progress', label: 'Evolução', short: 'Evolução', icon: TrendingUp }
+    { id: 'today', ...navLabels.today, icon: Compass },
+    { id: 'learn', ...navLabels.learn, icon: BookOpen },
+    { id: 'practice', ...navLabels.practice, icon: Dumbbell, pill: openErrors > 0 ? String(openErrors) : undefined, hot: openErrors > 0 },
+    { id: 'vocab', ...navLabels.vocab, icon: Layers, pill: dueCards > 0 ? String(dueCards) : undefined, hot: dueCards > 0 },
+    { id: 'immersion', ...navLabels.immersion, icon: Film },
+    { id: 'progress', ...navLabels.progress, icon: TrendingUp }
   ];
 
   const syncTooltip =
-    store.syncStatus === 'synced' ? 'Salvo na nuvem' :
-    store.syncStatus === 'syncing' || store.syncStatus === 'connecting' ? 'Sincronizando…' :
-    store.syncStatus === 'error' ? 'Tentar sincronizar' :
-    'Salvo local';
+    store.syncStatus === 'synced' ? 'Nuvem' :
+    store.syncStatus === 'syncing' || store.syncStatus === 'connecting' ? 'Sincr…' :
+    store.syncStatus === 'offline' ? 'Offline' :
+    store.syncStatus === 'error' ? 'Tentar' :
+    'Local';
+
+  const activeTimer = state.activeTimer;
+  const globalTimerRemaining = activeTimer
+    ? Math.max(0, activeTimer.durationSec - getTimerElapsedSec(activeTimer, timerNow))
+    : 0;
 
   return (
     <div className="studio-shell">
-      {/* TOPBAR ARQUITETÔNICA LIMPA */}
+      {/* BARRA SUPERIOR LIMPA + CRONÔMETRO GLOBAL + BUSCA + CONFIG */}
       <header className="studio-nav">
         <div className="studio-nav-inner">
           <button className="studio-brand" onClick={() => setTab('today')}>
@@ -124,32 +328,87 @@ export function App() {
           </nav>
 
           <div className="nav-utils">
+            {activeTimer && (
+              <div className="global-timer-pill" title={`Cronômetro ativo: ${activeTimer.label}`}>
+                <Clock size={12} />
+                <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 11.5 }}>
+                  {formatClock(globalTimerRemaining)}
+                </span>
+                <button
+                  className="global-timer-btn"
+                  onClick={activeTimer.startedAt ? store.pauseGlobalTimer : store.resumeGlobalTimer}
+                  aria-label={activeTimer.startedAt ? 'Pausar cronômetro' : 'Retomar cronômetro'}
+                >
+                  {activeTimer.startedAt ? <Pause size={11} /> : <Play size={11} />}
+                </button>
+                {!activeTimer.startedAt && (
+                  <button
+                    className="global-timer-close"
+                    onClick={store.clearGlobalTimer}
+                    aria-label="Fechar cronômetro"
+                    title="Fechar cronômetro"
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            )}
+
+            <button
+              className="icon-btn"
+              onClick={() => setSearchOpen(true)}
+              title="Busca global (Ctrl+K)"
+              aria-label="Busca global"
+            >
+              <Search size={16} />
+            </button>
+
             <button
               className="sync-pill"
               onClick={() => store.syncFromCloud(false)}
-              title="Sincronização automática em segundo plano (clique para atualizar agora)"
+              title={`Sincronização multi-dispositivo: ${syncTooltip} (clique para reconciliar agora)`}
+              aria-label={`Sincronização: ${syncTooltip}`}
             >
               <span className={`sync-dot ${store.syncStatus}`} />
-              <span>{syncTooltip}</span>
+              <span className="sync-label">{syncTooltip}</span>
             </button>
 
-            <button className="icon-btn" onClick={() => setShowHelp(true)} title="Como usar o programa" aria-label="Como usar">
-              <HelpCircle size={16} />
+            <button
+              className="icon-btn"
+              onClick={() => setSettingsOpen(true)}
+              title="Configurações, backups e exportação"
+              aria-label="Configurações"
+            >
+              <Settings size={16} />
             </button>
 
-            <button className="icon-btn" onClick={store.toggleTheme} title="Alternar tema claro/escuro" aria-label="Alternar tema">
+            <button
+              className="icon-btn"
+              onClick={store.toggleTheme}
+              title="Alternar tema claro/escuro"
+              aria-label="Alternar tema"
+            >
               {state.theme === 'night' ? <Sun size={16} /> : <Moon size={16} />}
             </button>
           </div>
         </div>
       </header>
 
-      {/* CONTEÚDO PRINCIPAL */}
+      {/* INDICADOR DE MODO OFFLINE */}
+      {!store.isOnline && (
+        <div className="offline-banner" role="status">
+          <WifiOff size={14} />
+          <span>Modo offline ativo — aulas, Anki, exercícios, leituras e alterações ficam salvos localmente e sincronizam ao reconectar.</span>
+        </div>
+      )}
+
+      {/* CONTEÚDO PRINCIPAL (6 ÁREAS INTEGRADAS COM CODE SPLITTING) */}
       <main className="studio-main">
         {tab === 'today' && (
           <TodayCockpit
             state={state}
             selectedSessionId={selectedSessionId}
+            skillProgress={skillProgress}
             onSelectSession={(id) => {
               userPickedSessionRef.current = true;
               setSelectedSessionId(id);
@@ -157,75 +416,157 @@ export function App() {
               if (s) setSelectedMonth(s.m);
             }}
             onSetPace={store.setPace}
-            onToggleStep={store.toggleStepDone}
+            onToggleStep={(sid, key) => store.toggleStepDone(sid, key)}
+            onSetStepValue={store.setStepDoneValue}
             onToggleDone={store.toggleSessionDone}
             onSaveNote={store.saveSessionNote}
             onLogImmersion={store.logImmersion}
             onAnswerQuiz={store.answerQuiz}
-            onResetQuiz={store.resetWeekQuiz}
+            onResetQuizKeys={store.resetQuizKeys}
+            onRecordAttempt={store.recordExerciseAttempt}
             onAddCard={store.addCard}
+            onStartGlobalTimer={store.startGlobalTimer}
+            onPauseGlobalTimer={store.pauseGlobalTimer}
+            onResumeGlobalTimer={store.resumeGlobalTimer}
+            onResetGlobalTimer={store.resetGlobalTimer}
+            onRecFeedback={store.setRecommendationFeedback}
+            onCompleteOnboarding={store.completeOnboarding}
             onNavigate={setTab}
+            onOpenDeepLesson={openDeepLesson}
+            onOpenReaderText={openReaderText}
+            onOpenSubtitles={openSubtitles}
+            onOpenGameLab={openGameLab}
+            onOpenDiagnostic={openDiagnostic}
+            onOpenSkillPractice={openSkillPractice}
+            onOpenErrorNotebook={openErrorNotebook}
+            onOpenSchedule={openSchedule}
             onOpenGuide={openImmersionGuide}
           />
         )}
 
-        {tab === 'anki' && (
-          <AnkiModule
-            state={state}
-            onReview={store.reviewCard}
-            onAddCard={store.addCard}
-            onUpdateCard={store.updateCard}
-            onDeleteCard={store.deleteCard}
-            onToggleAutoSpeak={store.toggleAutoSpeak}
-            onNotify={store.notify}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="card" style={{ textAlign: 'center', padding: 40, color: 'var(--ink-muted)' }}>
+              Carregando módulo…
+            </div>
+          }
+        >
+          {tab === 'learn' && (
+            <LearnHub
+              key={`learn-${deepLink.tick}`}
+              state={state}
+              skillProgress={skillProgress}
+              selectedMonth={selectedMonth}
+              initialSubView={deepLink.learnSub}
+              initialWeek={deepLink.learnWeek ?? currentSession.week}
+              onSelectMonth={setSelectedMonth}
+              onOpenSession={openSession}
+              onToggleDone={(id) => store.toggleSessionDone(id)}
+              onPracticeSkill={openSkillPractice}
+              onPracticeWeek={openWeekPractice}
+              onAddCard={store.addCard}
+              onNotify={store.notify}
+            />
+          )}
 
-        {tab === 'reader' && (
-          <ReaderModule
-            state={state}
-            onAddCard={store.addCard}
-            onAddWordsRead={store.addWordsRead}
-            onRecordReadingWpm={store.recordReadingWpm}
-            onToggleKnownWord={store.toggleKnownWord}
-            onMarkWordsKnown={store.markWordsKnown}
-            onSaveText={store.saveCustomText}
-            onNotify={store.notify}
-          />
-        )}
+          {tab === 'practice' && (
+            <PracticeHub
+              key={`practice-${deepLink.tick}`}
+              state={state}
+              currentWeek={currentSession.week}
+              currentLevel={currentLevel}
+              currentSessionId={selectedSessionId}
+              skillProgress={skillProgress}
+              initialSubView={deepLink.practiceSub}
+              initialSkillFilter={deepLink.practiceSkill}
+              initialWeekFilter={deepLink.practiceWeek}
+              onRecordAttempt={store.recordExerciseAttempt}
+              onToggleErrorResolved={store.toggleErrorResolved}
+              onSavePlacement={store.savePlacement}
+              onSaveAssessment={store.saveAssessmentResult}
+              onOpenLessonWeek={openDeepLesson}
+              onOpenWeekSession={openWeekSession}
+              onAddCard={store.addCard}
+            />
+          )}
 
-        {tab === 'subtitles' && (
-          <SubtitleTrainer
-            bestWpm={state.bestWpm}
-            cards={state.cards}
-            currentLevel={currentLevel}
-            initialSubMode={subtitleDeepLink.mode}
-            initialGuideLevel={subtitleDeepLink.level}
-            onConsumeDeepLink={() => setSubtitleDeepLink({ mode: 'trainer' })}
-            onRecordWpm={store.recordWpm}
-            onAddCard={store.addCard}
-            onNotify={store.notify}
-          />
-        )}
+          {tab === 'vocab' && (
+            <VocabHub
+              key={`vocab-${deepLink.tick}`}
+              state={state}
+              canUndoReview={store.canUndoReview}
+              initialSubView={deepLink.vocabSub}
+              onReview={store.reviewCard}
+              onUndoReview={store.undoLastReview}
+              onAddCard={store.addCard}
+              onAddCardsBatch={store.addCardsBatch}
+              onUpdateCard={store.updateCard}
+              onDeleteCard={store.deleteCard}
+              onToggleSuspendCard={store.toggleSuspendCard}
+              onBatchUpdateCards={store.batchUpdateCards}
+              onToggleAutoSpeak={store.toggleAutoSpeak}
+              onUpsertLexicon={store.upsertLexiconWord}
+              onNotify={store.notify}
+            />
+          )}
 
-        {tab === 'schedule' && (
-          <ScheduleModule
-            state={state}
-            selectedMonth={selectedMonth}
-            onSelectMonth={setSelectedMonth}
-            onOpenSession={openSession}
-            onToggleDone={store.toggleSessionDone}
-          />
-        )}
+          {tab === 'immersion' && (
+            <ImmersionHub
+              key={`immersion-${deepLink.tick}`}
+              state={state}
+              currentLevel={currentLevel}
+              initialSubView={deepLink.immersionSub}
+              initialGuideLevel={deepLink.immersionGuideLevel}
+              initialTextId={deepLink.immersionTextId}
+              onAddCard={store.addCard}
+              onRecordReading={store.recordReadingSession}
+              onToggleReadingFavorite={store.toggleReadingFavorite}
+              onRecordSubtitle={store.recordSubtitleSession}
+              onUpsertLexicon={store.upsertLexiconWord}
+              onToggleKnownWord={store.toggleKnownWord}
+              onMarkWordsBatchStatus={store.markWordsBatchStatus}
+              onSaveText={store.saveCustomText}
+              onSaveMediaPosition={store.saveMediaPosition}
+              onUpsertImmersion={store.upsertImmersionRecord}
+              onDeleteImmersion={store.deleteImmersionRecord}
+              onNotify={store.notify}
+            />
+          )}
 
-        {tab === 'progress' && (
-          <ProgressModule
-            state={state}
-            onUpdateEval={store.updateEval}
-            onSavePlacement={store.savePlacement}
-            onOpenWeek={openWeek}
-          />
-        )}
+          {tab === 'progress' && (
+            <ProgressModule
+              state={state}
+              skillProgress={skillProgress}
+              onUpdateEval={store.updateEval}
+              onOpenDiagnostic={openDiagnostic}
+              onOpenSkillPractice={openSkillPractice}
+            />
+          )}
+
+          {searchOpen && (
+            <GlobalSearchModal
+              open={searchOpen}
+              state={state}
+              onClose={() => setSearchOpen(false)}
+              onJump={handleGlobalJump}
+            />
+          )}
+
+          {settingsOpen && (
+            <SettingsModal
+              open={settingsOpen}
+              state={state}
+              syncStatus={store.syncStatus}
+              lastSyncAt={store.lastSyncAt}
+              onClose={() => setSettingsOpen(false)}
+              onToggleTheme={store.toggleTheme}
+              onUpdateSettings={store.updateSettings}
+              onApplyBackupImport={store.applyBackupImport}
+              onSyncNow={() => void store.syncFromCloud(false)}
+              onNotify={store.notify}
+            />
+          )}
+        </Suspense>
       </main>
 
       {/* BOTTOM NAV MOBILE */}
@@ -240,52 +581,6 @@ export function App() {
           );
         })}
       </nav>
-
-      {/* MODAL RÁPIDO: COMO ESTUDAR EM 4 PASSOS */}
-      {showHelp && (
-        <div className="modal-backdrop" onClick={() => setShowHelp(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="row-between" style={{ marginBottom: 14 }}>
-              <h2 style={{ fontSize: 24 }}>Como estudar aqui (em 4 passos)</h2>
-              <button className="icon-btn" onClick={() => setShowHelp(false)} aria-label="Fechar">
-                <X size={16} />
-              </button>
-            </div>
-            <p style={{ color: 'var(--ink-soft)', marginBottom: 14 }}>
-              Este programa é focado exclusivamente em <b>ler textos, jogar e assistir a filmes com legendas em inglês</b> — sem fala e sem redação. Todo progresso sincroniza automaticamente na nuvem.
-            </p>
-            <div style={{ display: 'grid', gap: 10 }}>
-              <div className="card-soft">
-                <b>01 · Comece pela aba Início</b>
-                <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
-                  Ela abre direto na sessão do dia. Siga os 4 blocos numerados de cima para baixo (01 → 04).
-                </p>
-              </div>
-              <div className="card-soft">
-                <b>02 · Revise no Anki por 10 min por dia</b>
-                <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
-                  O algoritmo FSRS agenda o momento ideal de cada revisão. Use Espaço para virar e 1–4 para avaliar.
-                </p>
-              </div>
-              <div className="card-soft">
-                <b>03 · Pratique no Leitor e em Legendas</b>
-                <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
-                  No <b>Leitor</b>, clique em palavras ou selecione expressões inteiras para traduzir, marcar como conhecidas e enviar ao Anki. Em <b>Legendas</b>, treine velocidade (95 a 185 WPM) e veja filmes e jogos ideais para o seu nível.
-                </p>
-              </div>
-              <div className="card-soft">
-                <b>04 · Dia corrido? Use o Modo Express (25 min)</b>
-                <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
-                  Nunca acumule sessões atrasadas. A constância diária somada aos seus minutos de jogos e filmes leva você ao B2 alto / C1.
-                </p>
-              </div>
-            </div>
-            <button className="btn btn-primary" style={{ width: '100%', marginTop: 16 }} onClick={() => setShowHelp(false)}>
-              Entendi, começar
-            </button>
-          </div>
-        </div>
-      )}
 
       {store.toast && (
         <div className="toast" role="status" aria-live="polite">

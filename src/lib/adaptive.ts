@@ -1,0 +1,352 @@
+import type {
+  AppState,
+  CefrLevel,
+  ExerciseAttempt,
+  ExerciseItem,
+  SkillNode,
+  SkillProgress,
+  SkillStatus,
+  UserSettings
+} from '../types';
+import { isoToSaoPauloDay } from './timezone';
+
+export const DEFAULT_MASTERY_THRESHOLDS: UserSettings['masteryThresholds'] = {
+  reviewBelow: 60,
+  masteryFrom: 85,
+  minDistinctDays: 2,
+  minUnseenAttempts: 3
+};
+
+/**
+ * Avalia o domínio de uma habilidade de forma determinística e transparente.
+ * Critérios:
+ * - Nunca considera dominada após 1 único acerto ou após visualizar a resposta antes de responder.
+ * - Exige >= masteryFrom (85%), >= minUnseenAttempts questões inéditas e >= minDistinctDays dias distintos.
+ * - Aciona 'needs_review' se desempenho < reviewBelow (60%) ou se passou mais de 21 dias desde a última revisão.
+ */
+export function evaluateSkillProgress(
+  skill: SkillNode,
+  attempts: ExerciseAttempt[],
+  thresholds: UserSettings['masteryThresholds'] = DEFAULT_MASTERY_THRESHOLDS,
+  now = new Date()
+): SkillProgress {
+  const rel = attempts
+    .filter((a) => a.skillId === skill.id)
+    .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+
+  if (rel.length === 0) {
+    return {
+      skillId: skill.id,
+      status: 'not_started',
+      attempts: 0,
+      correct: 0,
+      firstTryCorrect: 0,
+      distinctDays: 0,
+      unseenCorrect: 0,
+      accuracyPct: 0,
+      lastReviewedAt: null,
+      nextRecommendedAt: null
+    };
+  }
+
+  // Tentativas válidas para domínio (exclui respostas após revelar gabarito)
+  const valid = rel.filter((a) => !a.revealedBeforeAnswer);
+  const scored = valid.length ? valid : rel;
+
+  // Pondera tentativas recentes (últimas 12) + penaliza uso de dica/tradução
+  const recent = scored.slice(-12);
+  let weightedHits = 0;
+  let totalWeight = 0;
+  const distinctDaysSet = new Set<string>();
+  const unseenCorrectQIds = new Set<string>();
+  const seenQIds = new Set<string>();
+  let correctCount = 0;
+  let firstTryCorrect = 0;
+
+  for (const a of rel) {
+    distinctDaysSet.add(isoToSaoPauloDay(a.at));
+    const isUnseen = !seenQIds.has(a.questionId);
+    seenQIds.add(a.questionId);
+    if (a.correct && !a.revealedBeforeAnswer) {
+      correctCount++;
+      if (a.firstAttempt) firstTryCorrect++;
+      if (isUnseen && !a.usedHint) unseenCorrectQIds.add(a.questionId);
+    }
+  }
+
+  for (const a of recent) {
+    totalWeight += 1;
+    if (a.correct && !a.revealedBeforeAnswer) {
+      let credit = 1;
+      if (a.usedHint) credit -= 0.25;
+      if (a.usedTranslation) credit -= 0.15;
+      if (!a.firstAttempt) credit -= 0.2;
+      weightedHits += Math.max(0.25, credit);
+    }
+  }
+
+  const accuracyPct = totalWeight > 0 ? Math.round((weightedHits / totalWeight) * 100) : 0;
+  const distinctDays = distinctDaysSet.size;
+  const unseenCorrect = unseenCorrectQIds.size;
+  const lastReviewedAt = rel[rel.length - 1].at;
+  const daysSince = Math.floor((now.getTime() - new Date(lastReviewedAt).getTime()) / 86400000);
+
+  let status: SkillStatus;
+  if (rel.length === 1 && accuracyPct >= thresholds.reviewBelow) {
+    status = 'introduced';
+  } else if (accuracyPct < thresholds.reviewBelow) {
+    status = 'needs_review';
+  } else if (
+    accuracyPct >= thresholds.masteryFrom &&
+    distinctDays >= thresholds.minDistinctDays &&
+    unseenCorrect >= thresholds.minUnseenAttempts
+  ) {
+    status = daysSince >= 28 ? 'needs_review' : 'mastered';
+  } else if (accuracyPct >= thresholds.reviewBelow && rel.length >= 2) {
+    status = daysSince >= 18 ? 'needs_review' : 'consolidating';
+  } else {
+    status = 'learning';
+  }
+
+  const intervalDays =
+    status === 'needs_review' ? 0 : status === 'mastered' ? 21 : status === 'consolidating' ? 7 : 2;
+  const nextRecommendedAt = new Date(new Date(lastReviewedAt).getTime() + intervalDays * 86400000).toISOString();
+
+  return {
+    skillId: skill.id,
+    status,
+    attempts: rel.length,
+    correct: correctCount,
+    firstTryCorrect,
+    distinctDays,
+    unseenCorrect,
+    accuracyPct,
+    lastReviewedAt,
+    nextRecommendedAt
+  };
+}
+
+export function evaluateAllSkills(
+  skills: SkillNode[],
+  attempts: ExerciseAttempt[],
+  thresholds: UserSettings['masteryThresholds'] = DEFAULT_MASTERY_THRESHOLDS,
+  now = new Date()
+): Record<string, SkillProgress> {
+  const out: Record<string, SkillProgress> = {};
+  for (const sk of skills) {
+    out[sk.id] = evaluateSkillProgress(sk, attempts, thresholds, now);
+  }
+  return out;
+}
+
+/**
+ * Identifica pré-requisitos fracos quando o estudante tem desempenho baixo em uma habilidade.
+ */
+export function findWeakPrerequisites(
+  skill: SkillNode,
+  skillMap: Record<string, SkillNode>,
+  progressMap: Record<string, SkillProgress>
+): SkillNode[] {
+  const weak: SkillNode[] = [];
+  for (const preId of skill.prerequisites) {
+    const pre = skillMap[preId];
+    const prog = progressMap[preId];
+    if (!pre) continue;
+    if (!prog || prog.status === 'not_started' || prog.status === 'needs_review' || prog.accuracyPct < 70) {
+      weak.push(pre);
+    }
+  }
+  return weak;
+}
+
+/**
+ * Gera fila de revisão cumulativa adaptativa:
+ * Referência: 50% assunto atual, 30% assuntos anteriores já vistos, 20% dificuldades/erros recorrentes.
+ * Prioriza questões inéditas ou menos vistas recentemente para evitar decoreba.
+ */
+export function buildCumulativeExerciseQueue(params: {
+  bank: ExerciseItem[];
+  currentWeek: number;
+  currentLevel: CefrLevel;
+  attempts: ExerciseAttempt[];
+  errorSkillIds: string[];
+  skillProgress: Record<string, SkillProgress>;
+  count?: number;
+  seed?: number;
+}): ExerciseItem[] {
+  const { bank, currentWeek, currentLevel, attempts, errorSkillIds, skillProgress, count = 6, seed = 1 } = params;
+  if (!bank.length) return [];
+
+  const attemptCountByQ = new Map<string, number>();
+  const lastCorrectAt = new Map<string, number>();
+  for (const a of attempts) {
+    attemptCountByQ.set(a.questionId, (attemptCountByQ.get(a.questionId) || 0) + 1);
+    if (a.correct) {
+      const t = new Date(a.at).getTime();
+      if (t > (lastCorrectAt.get(a.questionId) || 0)) lastCorrectAt.set(a.questionId, t);
+    }
+  }
+
+  // Ordena priorizando questões inéditas (0 tentativas) ou que foram erradas/não vistas há mais tempo
+  const rankPool = (items: ExerciseItem[]) =>
+    [...items].sort((a, b) => {
+      const ca = attemptCountByQ.get(a.id) || 0;
+      const cb = attemptCountByQ.get(b.id) || 0;
+      if (ca !== cb) return ca - cb;
+      const la = lastCorrectAt.get(a.id) || 0;
+      const lb = lastCorrectAt.get(b.id) || 0;
+      if (la !== lb) return la - lb;
+      const ha = (a.id.charCodeAt(a.id.length - 1) * 19 + seed * 7) % 97;
+      const hb = (b.id.charCodeAt(b.id.length - 1) * 19 + seed * 7) % 97;
+      return ha - hb;
+    });
+
+  const weakSkillsSet = new Set<string>([
+    ...errorSkillIds,
+    ...Object.values(skillProgress)
+      .filter((p) => p.status === 'needs_review')
+      .map((p) => p.skillId)
+  ]);
+
+  const currentPool = rankPool(
+    bank.filter((q) => q.week === currentWeek || (q.week === undefined && q.level === currentLevel))
+  );
+  const previousPool = rankPool(
+    bank.filter((q) => q.week !== undefined && q.week < currentWeek && q.week >= Math.max(0, currentWeek - 10))
+  );
+  const weaknessPool = rankPool(bank.filter((q) => weakSkillsSet.has(q.skillId)));
+
+  const targetCurrent = Math.max(1, Math.round(count * 0.5));
+  const targetPrev = Math.round(count * 0.3);
+  const targetWeak = Math.max(0, count - targetCurrent - targetPrev);
+
+  const selected: ExerciseItem[] = [];
+  const usedIds = new Set<string>();
+
+  const take = (pool: ExerciseItem[], limit: number) => {
+    for (const q of pool) {
+      if (selected.length >= count || limit <= 0) break;
+      if (usedIds.has(q.id)) continue;
+      usedIds.add(q.id);
+      selected.push(q);
+      limit--;
+    }
+  };
+
+  take(currentPool, targetCurrent);
+  take(weaknessPool, targetWeak);
+  take(previousPool, targetPrev);
+
+  // Completa com questões do nível atual ou geral se faltar
+  if (selected.length < count) {
+    take(rankPool(bank.filter((q) => q.level === currentLevel)), count - selected.length);
+  }
+  if (selected.length < count) {
+    take(rankPool(bank), count - selected.length);
+  }
+
+  return selected;
+}
+
+export interface AdaptiveRecommendation {
+  id: string;
+  kind: 'skill_review' | 'reading' | 'subtitle' | 'game_lab' | 'assessment';
+  title: string;
+  reason: string;
+  targetLevel: CefrLevel;
+  actionTab: AppState['activeTimer'] extends never ? never : 'learn' | 'practice' | 'vocab' | 'immersion' | 'progress';
+  targetId?: string;
+}
+
+/**
+ * Gera recomendações transparentes baseadas em dados reais (erros, leitura, domínio e feedbacks anteriores).
+ */
+export function buildAdaptiveRecommendations(params: {
+  state: AppState;
+  skills: SkillNode[];
+  skillProgress: Record<string, SkillProgress>;
+  currentLevel: CefrLevel;
+}): AdaptiveRecommendation[] {
+  const { state, skills, skillProgress, currentLevel } = params;
+  const recs: AdaptiveRecommendation[] = [];
+  const fb = state.recommendationFeedback || {};
+  const isDismissed = (id: string) => fb[id]?.rating === 'uninteresting';
+
+  const levelOrder: CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1'];
+  const curIdx = levelOrder.indexOf(currentLevel);
+
+  // Ajusta nível sugerido com base no viés configurado ou desempenho recente de leitura
+  const recentReads = (state.readingHistory || []).slice(0, 3).filter((r) => r.comprehensionPct !== null);
+  const avgReadPct = recentReads.length
+    ? Math.round(recentReads.reduce((a, b) => a + (b.comprehensionPct || 0), 0) / recentReads.length)
+    : null;
+  let suggestedReadIdx = curIdx + (state.settings?.difficultyBias || 0);
+  if (avgReadPct !== null && avgReadPct >= 90 && recentReads.length >= 2) suggestedReadIdx += 1;
+  if (avgReadPct !== null && avgReadPct < 60) suggestedReadIdx -= 1;
+  const suggestedReadLevel = levelOrder[Math.max(0, Math.min(levelOrder.length - 1, suggestedReadIdx))];
+
+  // 1. Habilidades com necessidade de revisão prioritária
+  const needsReview = skills
+    .filter((s) => skillProgress[s.id]?.status === 'needs_review')
+    .sort((a, b) => (skillProgress[a.id]?.accuracyPct || 0) - (skillProgress[b.id]?.accuracyPct || 0));
+
+  if (needsReview[0] && !isDismissed(`rec-skill-${needsReview[0].id}`)) {
+    const sk = needsReview[0];
+    const p = skillProgress[sk.id];
+    recs.push({
+      id: `rec-skill-${sk.id}`,
+      kind: 'skill_review',
+      title: `Recuperar: ${sk.name}`,
+      reason: `Desempenho atual de ${p.accuracyPct}% (${p.correct}/${p.attempts}). Refaça com questões inéditas para consolidar.`,
+      targetLevel: sk.level,
+      actionTab: 'practice',
+      targetId: sk.id
+    });
+  }
+
+  // 2. Diagnóstico inicial se nunca realizado
+  if (!state.placement && !isDismissed('rec-diagnostic')) {
+    recs.push({
+      id: 'rec-diagnostic',
+      kind: 'assessment',
+      title: 'Fazer Diagnóstico Inicial (A1→C1)',
+      reason: 'Mapeia seus pontos fortes e lacunas em 12 habilidades sem adivinhar seu nível de partida.',
+      targetLevel: currentLevel,
+      actionTab: 'practice',
+      targetId: 'diagnostic'
+    });
+  }
+
+  // 3. Leitura adaptada ao desempenho real
+  const readRecId = `rec-read-${suggestedReadLevel}`;
+  if (!isDismissed(readRecId)) {
+    recs.push({
+      id: readRecId,
+      kind: 'reading',
+      title: `Leitura recomendada · Nível ${suggestedReadLevel}`,
+      reason:
+        avgReadPct !== null && avgReadPct >= 90
+          ? `Você atingiu ${avgReadPct}% nas últimas leituras — hora de subir um degrau.`
+          : `Texto graduado com perguntas de compreensão para validar sua velocidade real.`,
+      targetLevel: suggestedReadLevel,
+      actionTab: 'immersion',
+      targetId: 'reader'
+    });
+  }
+
+  // 4. Laboratório de jogos no nível atual
+  const gameRecId = `rec-game-${currentLevel}`;
+  if (!isDismissed(gameRecId)) {
+    recs.push({
+      id: gameRecId,
+      kind: 'game_lab',
+      title: `Laboratório de Jogos · Cenários ${currentLevel}`,
+      reason: 'Treine interpretação de missões, itens, buffs e diálogos de RPG com o Radar dos 5 Detalhes.',
+      targetLevel: currentLevel,
+      actionTab: 'practice',
+      targetId: 'gamelab'
+    });
+  }
+
+  return recs.slice(0, 3);
+}

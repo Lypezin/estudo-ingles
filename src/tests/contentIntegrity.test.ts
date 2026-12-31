@@ -1,0 +1,144 @@
+import { describe, expect, it } from 'vitest';
+import { WEEKS } from '../data/curriculum';
+import { buildStructuredAssessment, EXERCISE_BANK } from '../data/exercises/bank';
+import { DIAGNOSTIC_QUESTIONS } from '../data/exercises/diagnostic';
+import { GAME_LAB_SCENARIOS } from '../data/gameLab';
+import { GRAMMAR_COMPARISONS } from '../data/grammarComparisons';
+import { getDeepLessonForWeek } from '../data/lessons';
+import { SUBTITLE_SCENES } from '../data/readerLibrary';
+import { GRADED_READINGS } from '../data/readings';
+import { SKILL_BY_ID, SKILL_TREE } from '../data/skills';
+import { buildStarterCards } from '../data/starterDecks';
+import { EXPANDED_VOCAB_PACKS } from '../data/vocab/expandedPacks';
+
+const VALID_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1']);
+
+describe('Validador de Integridade dos Conteúdos Educacionais (Seção 33)', () => {
+  it('não possui IDs duplicados em nenhum banco de dados', () => {
+    const checkUnique = (ids: string[], label: string) => {
+      const seen = new Set<string>();
+      const dupes: string[] = [];
+      for (const id of ids) {
+        if (seen.has(id)) dupes.push(id);
+        seen.add(id);
+      }
+      expect(dupes, `IDs duplicados em ${label}`).toEqual([]);
+    };
+
+    checkUnique(SKILL_TREE.map((s) => s.id), 'SKILL_TREE');
+    checkUnique(EXERCISE_BANK.map((q) => q.id), 'EXERCISE_BANK');
+    checkUnique(DIAGNOSTIC_QUESTIONS.map((q) => q.id), 'DIAGNOSTIC_QUESTIONS');
+    checkUnique(GRADED_READINGS.map((r) => r.id), 'GRADED_READINGS');
+    checkUnique(SUBTITLE_SCENES.map((s) => s.id), 'SUBTITLE_SCENES');
+    checkUnique(GAME_LAB_SCENARIOS.map((g) => g.id), 'GAME_LAB_SCENARIOS');
+    checkUnique(GRAMMAR_COMPARISONS.map((c) => c.id), 'GRAMMAR_COMPARISONS');
+
+    const allCards = [
+      ...buildStarterCards(),
+      ...EXPANDED_VOCAB_PACKS.flatMap((p) => p.cards)
+    ];
+    checkUnique(allCards.map((c) => c.id), 'ALL_VOCAB_CARDS');
+  });
+
+  it('não possui referências quebradas de skillId nem pré-requisitos inexistentes', () => {
+    expect(SKILL_TREE.length).toBeGreaterThanOrEqual(45);
+    for (const sk of SKILL_TREE) {
+      expect(VALID_LEVELS.has(sk.level), `Nível inválido em skill ${sk.id}`).toBe(true);
+      for (const pre of sk.prerequisites) {
+        expect(SKILL_BY_ID[pre], `Pré-requisito quebrado "${pre}" em "${sk.id}"`).toBeDefined();
+      }
+    }
+    for (const q of EXERCISE_BANK) {
+      expect(SKILL_BY_ID[q.skillId], `skillId quebrado "${q.skillId}" em questão "${q.id}"`).toBeDefined();
+    }
+    for (const g of GAME_LAB_SCENARIOS) {
+      expect(SKILL_BY_ID[g.skillId], `skillId quebrado "${g.skillId}" em cenário "${g.id}"`).toBeDefined();
+    }
+    for (const c of GRAMMAR_COMPARISONS) {
+      expect(SKILL_BY_ID[c.skillId], `skillId quebrado "${c.skillId}" em comparação "${c.id}"`).toBeDefined();
+    }
+  });
+
+  it('valida todas as questões: gabarito válido, explicação preenchida e zero alternativas duplicadas', () => {
+    for (const q of EXERCISE_BANK) {
+      expect(VALID_LEVELS.has(q.level)).toBe(true);
+      expect(q.options.length).toBeGreaterThanOrEqual(2);
+      expect(q.correctIndex).toBeGreaterThanOrEqual(0);
+      expect(q.correctIndex).toBeLessThan(q.options.length);
+      expect(q.explanation.trim().length).toBeGreaterThan(8);
+      const normOpts = q.options.map((o) => o.trim().toLowerCase());
+      expect(new Set(normOpts).size, `Alternativas duplicadas em ${q.id}`).toBe(normOpts.length);
+    }
+  });
+
+  it('garante que o Diagnóstico de 30 questões tem distribuição equilibrada de respostas (nunca todas no mesmo índice)', () => {
+    expect(DIAGNOSTIC_QUESTIONS.length).toBe(30);
+    const counts: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0 };
+    for (const q of DIAGNOSTIC_QUESTIONS) {
+      expect(q.correctIndex).toBeGreaterThanOrEqual(0);
+      expect(q.correctIndex).toBeLessThan(q.options.length);
+      counts[q.correctIndex] = (counts[q.correctIndex] || 0) + 1;
+    }
+    for (const idx of [0, 1, 2, 3]) {
+      expect(counts[idx], `Índice ${idx} sub-representado no diagnóstico`).toBeGreaterThanOrEqual(4);
+      expect(counts[idx], `Índice ${idx} previsível demais no diagnóstico`).toBeLessThanOrEqual(12);
+    }
+  });
+
+  it('garante aulas aprofundadas válidas e exercícios para todas as semanas (0..52)', () => {
+    for (let w = 0; w <= 52; w++) {
+      expect(WEEKS[w], `Semana ${w} ausente`).toBeDefined();
+      const lesson = getDeepLessonForWeek(w);
+      expect(lesson.explanationPt.trim().length).toBeGreaterThan(20);
+      expect(lesson.examples.game[0].length).toBeGreaterThan(5);
+      expect(lesson.examples.movie[0].length).toBeGreaterThan(5);
+      expect(lesson.examples.tech[0].length).toBeGreaterThan(5);
+      const weekExercises = EXERCISE_BANK.filter((q) => q.week === w);
+      expect(weekExercises.length, `Semana ${w} sem exercícios`).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('garante que todos os textos graduados possuem perguntas de compreensão e avaliações mensais/trimestrais cobrem 4 áreas', () => {
+    expect(GRADED_READINGS.length).toBeGreaterThanOrEqual(18);
+    for (const r of GRADED_READINGS) {
+      expect(r.content.split(/\s+/).length).toBeGreaterThan(40);
+      expect(r.questions.length, `Texto ${r.id} sem perguntas de compreensão`).toBeGreaterThanOrEqual(2);
+      for (const q of r.questions) {
+        expect(q.a).toBeGreaterThanOrEqual(0);
+        expect(q.a).toBeLessThan(q.o.length);
+      }
+    }
+
+    for (let m = 1; m <= 12; m++) {
+      const asmt = buildStructuredAssessment('monthly', m);
+      const areas = new Set(asmt.items.map((it) => it.area));
+      expect(areas.size, `Avaliação mês ${m} com menos de 4 áreas`).toBe(4);
+      expect(new Set(asmt.items.map((it) => it.id)).size).toBe(asmt.items.length);
+    }
+    for (let q = 1; q <= 4; q++) {
+      const asmt = buildStructuredAssessment('quarterly', q);
+      const areas = new Set(asmt.items.map((it) => it.area));
+      expect(areas.size, `Avaliação trimestre ${q} com menos de 4 áreas`).toBe(4);
+      expect(new Set(asmt.items.map((it) => it.id)).size).toBe(asmt.items.length);
+    }
+  });
+
+  it('garante zero emojis e zero marca visível "Lexis" em todo o conteúdo pedagógico', () => {
+    const emojiRe = /\p{Extended_Pictographic}/u;
+    const lexisBrandRe = /\bLEXIS\b|Lexis\s+2027/i;
+    const corpus: string[] = [
+      ...Object.values(WEEKS).map((w) => `${w.title} ${w.focus} ${w.guide} ${w.trap}`),
+      ...SKILL_TREE.map((s) => `${s.name} ${s.explanation}`),
+      ...EXERCISE_BANK.map((q) => `${q.topic} ${q.prompt} ${q.explanation} ${q.options.join(' ')}`),
+      ...DIAGNOSTIC_QUESTIONS.map((q) => `${q.prompt} ${q.explanation}`),
+      ...GRADED_READINGS.map((r) => `${r.title} ${r.content}`),
+      ...SUBTITLE_SCENES.map((s) => `${s.title} ${s.lines.map((l) => `${l.en} ${l.pt}`).join(' ')}`),
+      ...GAME_LAB_SCENARIOS.map((g) => `${g.title} ${g.gameText} ${g.question} ${g.explanation}`),
+      ...GRAMMAR_COMPARISONS.map((c) => `${c.title} ${c.keyRule} ${c.brazilianTrap}`)
+    ];
+    for (const chunk of corpus) {
+      expect(emojiRe.test(chunk), `Emoji encontrado em: ${chunk.slice(0, 60)}`).toBe(false);
+      expect(lexisBrandRe.test(chunk), `Marca Lexis encontrada em: ${chunk.slice(0, 60)}`).toBe(false);
+    }
+  });
+});

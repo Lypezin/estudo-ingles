@@ -10,16 +10,25 @@ import {
   Save,
   PenLine,
   Bookmark,
+  Star,
   Check,
   Sparkles,
   Eye,
   Maximize2,
   Minimize2,
   Gauge,
-  X
+  X,
+  RotateCcw
 } from 'lucide-react';
-import type { AppState, DeckName, SRSCard } from '../types';
-import { SAMPLE_READINGS } from '../data/readerLibrary';
+import type {
+  AppState,
+  CefrLevel,
+  DeckName,
+  LexiconStatus,
+  ReadingHistoryEntry,
+  SRSCard
+} from '../types';
+import { GRADED_READINGS, type GradedReading } from '../data/readings';
 import { ALL_DECKS } from '../data/starterDecks';
 import { isCardMastered } from '../lib/fsrs';
 import {
@@ -28,6 +37,7 @@ import {
   lookupEnglishWord,
   normalizeWord,
   parseSrtContent,
+  shuffleOptionsWithAnswer,
   speakEnglish,
   translateEnglishText,
   type WordLookupResult
@@ -35,62 +45,149 @@ import {
 
 interface Props {
   state: AppState;
+  initialTextId?: string;
   onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; source: SRSCard['source'] }) => void;
-  onAddWordsRead: (count: number) => void;
-  onRecordReadingWpm: (wpm: number) => void;
+  onRecordReading: (p: Omit<ReadingHistoryEntry, 'id' | 'at' | 'verifiedWpm'>) => void;
+  onToggleReadingFavorite: (textId: string) => void;
+  onUpsertLexicon: (p: {
+    word: string;
+    status?: LexiconStatus;
+    meaning?: string;
+    phonetic?: string;
+    partOfSpeech?: string;
+    example?: { en: string; pt?: string; source: string };
+    incrementExposure?: boolean;
+    silent?: boolean;
+  }) => void;
   onToggleKnownWord: (word: string) => void;
-  onMarkWordsKnown: (words: string[]) => void;
+  onMarkWordsBatchStatus: (words: string[], status: LexiconStatus) => void;
   onSaveText: (title: string, level: string, content: string) => void;
   onNotify: (msg: string) => void;
 }
 
+type ReadingMode = 'intensive' | 'extensive' | 'no_translation' | 'focus';
 const AUDIO_SPEEDS = [0.75, 0.9, 1.0, 1.15];
 
-function computeTextCoveragePct(
+interface CoverageStats {
+  uniqueTotal: number;
+  uniqueKnown: number;
+  uniqueLearning: number;
+  uniqueUnknown: number;
+  uniqueKnownPct: number;
+  uniqueLearningPct: number;
+  occurrenceTotal: number;
+  occurrenceKnownPct: number;
+  occurrenceLearningPct: number;
+  difficultyLabel: 'Acessível' | 'Ideal (+1)' | 'Desafiador';
+  unknownList: string[];
+}
+
+function computeFullCoverage(
   content: string,
   statusResolver: (w: string) => 'known' | 'learning' | 'unknown'
-): number {
+): CoverageStats {
   const words = content.match(/[A-Za-z]+(?:['\u2019][A-Za-z]+)?/g) || [];
-  const uniq = new Set<string>();
-  for (const w of words) {
-    const n = normalizeWord(w);
-    if (n.length >= 2) uniq.add(n);
+  const uniq = new Map<string, 'known' | 'learning' | 'unknown'>();
+  let occTotal = 0;
+  let occKnown = 0;
+  let occLearning = 0;
+
+  for (const raw of words) {
+    const n = normalizeWord(raw);
+    if (n.length < 2) continue;
+    occTotal++;
+    let st = uniq.get(n);
+    if (!st) {
+      st = statusResolver(n);
+      uniq.set(n, st);
+    }
+    if (st === 'known') occKnown++;
+    else if (st === 'learning') occLearning++;
   }
-  if (!uniq.size) return 0;
-  let known = 0;
-  uniq.forEach((w) => {
-    if (statusResolver(w) === 'known') known++;
+
+  let uKnown = 0;
+  let uLearning = 0;
+  let uUnknown = 0;
+  const unknownList: string[] = [];
+  uniq.forEach((st, w) => {
+    if (st === 'known') uKnown++;
+    else if (st === 'learning') uLearning++;
+    else {
+      uUnknown++;
+      unknownList.push(w);
+    }
   });
-  return Math.round((known / uniq.size) * 100);
+
+  const uniqueTotal = uniq.size;
+  const uniqueKnownPct = uniqueTotal ? Math.round((uKnown / uniqueTotal) * 100) : 0;
+  const uniqueLearningPct = uniqueTotal ? Math.round((uLearning / uniqueTotal) * 100) : 0;
+  const occurrenceKnownPct = occTotal ? Math.round((occKnown / occTotal) * 100) : 0;
+  const occurrenceLearningPct = occTotal ? Math.round((occLearning / occTotal) * 100) : 0;
+
+  const difficultyLabel: CoverageStats['difficultyLabel'] =
+    occurrenceKnownPct >= 88 ? 'Acessível' : occurrenceKnownPct >= 70 ? 'Ideal (+1)' : 'Desafiador';
+
+  return {
+    uniqueTotal,
+    uniqueKnown: uKnown,
+    uniqueLearning: uLearning,
+    uniqueUnknown: uUnknown,
+    uniqueKnownPct,
+    uniqueLearningPct,
+    occurrenceTotal: occTotal,
+    occurrenceKnownPct,
+    occurrenceLearningPct,
+    difficultyLabel,
+    unknownList
+  };
 }
 
 export function ReaderModule({
   state,
+  initialTextId,
   onAddCard,
-  onAddWordsRead,
-  onRecordReadingWpm,
+  onRecordReading,
+  onToggleReadingFavorite,
+  onUpsertLexicon,
   onToggleKnownWord,
-  onMarkWordsKnown,
+  onMarkWordsBatchStatus,
   onSaveText,
   onNotify
 }: Props) {
-  const [title, setTitle] = useState(SAMPLE_READINGS[0].title);
-  const [level, setLevel] = useState<string>(SAMPLE_READINGS[0].level);
-  const [text, setText] = useState(SAMPLE_READINGS[0].content);
+  const initialReading =
+    (initialTextId && GRADED_READINGS.find((r) => r.id === initialTextId)) || GRADED_READINGS[0];
+
+  const [activeId, setActiveId] = useState<string>(initialReading.id);
+  const [title, setTitle] = useState(initialReading.title);
+  const [level, setLevel] = useState<string>(initialReading.level);
+  const [text, setText] = useState(initialReading.content);
   const [editMode, setEditMode] = useState(false);
 
-  // Controles de leitura estilo LingQ / Readlang
-  const [readingAloud, setReadingAloud] = useState(false);
-  const [audioSpeed, setAudioSpeed] = useState<number>(0.9);
-  const [highlightUnknown, setHighlightUnknown] = useState(true);
-  const [fontSize, setFontSize] = useState<number>(18);
-  const [focusMode, setFocusMode] = useState(false);
+  // Filtros da biblioteca
+  const [libLevel, setLibLevel] = useState<'ALL' | CefrLevel | 'FAV'>('ALL');
+  const [libSearch, setLibSearch] = useState('');
 
-  // Cronômetro Readlang de velocidade real de leitura (WPM)
+  // Modos e controles de leitura
+  const [readingMode, setReadingMode] = useState<ReadingMode>('intensive');
+  const [readingAloud, setReadingAloud] = useState(false);
+  const [audioSpeed, setAudioSpeed] = useState<number>(state.settings?.audioRate || 0.9);
+  const [highlightUnknown, setHighlightUnknown] = useState(true);
+  const [fontSize, setFontSize] = useState<number>(state.settings?.fontScale || 18);
+
+  // Cronômetro real de leitura (WPM só é validado com compreensão >= 75%)
   const [readingTimerOn, setReadingTimerOn] = useState(false);
   const [readingElapsedSec, setReadingElapsedSec] = useState(0);
-  const readingStartedAtRef = useRef<number | null>(null);
+  const [lookupsCount, setLookupsCount] = useState(0);
+  const [sessionRecorded, setSessionRecorded] = useState(false);
 
+  // Quiz de compreensão da leitura atual
+  const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
+
+  // Revisão explícita pós-leitura (substitui marcação automática indevida!)
+  const [showPostWordReview, setShowPostWordReview] = useState(false);
+  const [selectedReviewWords, setSelectedReviewWords] = useState<Record<string, boolean>>({});
+
+  // Inspetor de palavra/expressão com proteção contra race conditions (AbortController + seq)
   const [selectedWord, setSelectedWord] = useState<string>('');
   const [isPhraseSelection, setIsPhraseSelection] = useState(false);
   const [selectedSentence, setSelectedSentence] = useState<string>('');
@@ -99,13 +196,35 @@ export function ReaderModule({
   const [lookup, setLookup] = useState<WordLookupResult | null>(null);
   const [loadingLookup, setLoadingLookup] = useState(false);
 
+  const lookupSeqRef = useRef(0);
+  const lookupAbortRef = useRef<AbortController | null>(null);
+
   const [cardTerm, setCardTerm] = useState('');
   const [cardMeaning, setCardMeaning] = useState('');
   const [cardDeck, setCardDeck] = useState<DeckName>('Minhas Minerações');
 
+  const focusMode = readingMode === 'focus';
+  const hideTranslations = readingMode === 'no_translation';
+
+  const currentReadingMeta: GradedReading | null = useMemo(
+    () => GRADED_READINGS.find((r) => r.id === activeId) || null,
+    [activeId]
+  );
+
+  // Carrega texto quando deep-link mudar
+  useEffect(() => {
+    if (!initialTextId) return;
+    const match = GRADED_READINGS.find((r) => r.id === initialTextId);
+    if (match && match.id !== activeId) {
+      openGradedReading(match);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTextId]);
+
   useEffect(() => {
     return () => {
       window.speechSynthesis?.cancel();
+      lookupAbortRef.current?.abort();
     };
   }, []);
 
@@ -119,11 +238,27 @@ export function ReaderModule({
 
   const resetReadingSession = () => {
     window.speechSynthesis?.cancel();
+    lookupAbortRef.current?.abort();
     setReadingAloud(false);
     setReadingTimerOn(false);
     setReadingElapsedSec(0);
-    readingStartedAtRef.current = null;
+    setLookupsCount(0);
+    setSessionRecorded(false);
+    setQuizAnswers({});
+    setShowPostWordReview(false);
+    setSelectedReviewWords({});
     setSelectedWord('');
+    setLookup(null);
+    setSentencePt('');
+  };
+
+  const openGradedReading = (r: GradedReading) => {
+    resetReadingSession();
+    setActiveId(r.id);
+    setTitle(r.title);
+    setLevel(r.level);
+    setText(r.content);
+    setEditMode(false);
   };
 
   const toggleReadAloud = () => {
@@ -137,20 +272,32 @@ export function ReaderModule({
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'en-US';
     utter.rate = audioSpeed;
+    if (state.settings?.audioVoiceName) {
+      const voice = window.speechSynthesis.getVoices().find((v) => v.name === state.settings.audioVoiceName);
+      if (voice) utter.voice = voice;
+    }
     utter.onend = () => setReadingAloud(false);
     utter.onerror = () => setReadingAloud(false);
     setReadingAloud(true);
     window.speechSynthesis.speak(utter);
   };
 
-  // Mapa de status estilo LingQ: Known (knownWords ou dominadas no Anki) vs Learning (no Anki)
+  // Mapa unificado de status: Dicionário Pessoal + knownWords + Anki FSRS
   const vocabStatusMap = useMemo(() => {
     const map = new Map<string, 'known' | 'learning'>();
+    for (const [w, entry] of Object.entries(state.lexicon || {})) {
+      if (entry.status === 'familiar' || entry.status === 'consolidated' || entry.status === 'ignored') {
+        map.set(w, 'known');
+      } else if (entry.status === 'learning' || entry.status === 'needs_review') {
+        map.set(w, 'learning');
+      }
+    }
     for (const w of state.knownWords || []) {
       const norm = normalizeWord(w);
-      if (norm.length >= 2) map.set(norm, 'known');
+      if (norm.length >= 2 && !map.has(norm)) map.set(norm, 'known');
     }
     for (const c of state.cards) {
+      if (c.suspended) continue;
       const status = isCardMastered(c) ? 'known' : 'learning';
       const tokens = normalizeWord(c.term).match(/[a-z']+/g) || [];
       if (tokens.length === 1 && tokens[0].length >= 2) {
@@ -158,7 +305,7 @@ export function ReaderModule({
       }
     }
     return map;
-  }, [state.cards, state.knownWords]);
+  }, [state.cards, state.knownWords, state.lexicon]);
 
   const getStatusForToken = (raw: string): 'known' | 'learning' | 'unknown' => {
     const cands = getWordCandidates(raw);
@@ -171,15 +318,25 @@ export function ReaderModule({
     return 'unknown';
   };
 
-  // LingQ: % conhecido calculado para cada texto da biblioteca antes mesmo de abrir
+  // Cobertura por ocorrências + únicas calculada para toda a biblioteca antes de abrir
   const libraryCoverageMap = useMemo(() => {
-    const out: Record<string, number> = {};
-    for (const s of SAMPLE_READINGS) {
-      out[s.id] = computeTextCoveragePct(s.content, getStatusForToken);
+    const out: Record<string, CoverageStats> = {};
+    for (const s of GRADED_READINGS) {
+      out[s.id] = computeFullCoverage(s.content, getStatusForToken);
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vocabStatusMap]);
+
+  const visibleReadings = useMemo(() => {
+    const q = libSearch.trim().toLocaleLowerCase('pt-BR');
+    return GRADED_READINGS.filter((r) => {
+      if (libLevel === 'FAV' && !state.readingBookmarks?.[r.id]?.favorite) return false;
+      if (libLevel !== 'ALL' && libLevel !== 'FAV' && r.level !== libLevel) return false;
+      if (!q) return true;
+      return `${r.title} ${r.category} ${r.theme} ${r.keywords.join(' ')}`.toLocaleLowerCase('pt-BR').includes(q);
+    });
+  }, [libLevel, libSearch, state.readingBookmarks]);
 
   const tokens = useMemo(() => {
     const out: { text: string; isWord: boolean; idx: number }[] = [];
@@ -192,35 +349,31 @@ export function ReaderModule({
   }, [text]);
 
   const wordCount = useMemo(() => tokens.filter((t) => t.isWord).length, [tokens]);
-
-  const coverage = useMemo(() => {
-    const uniqueWords = new Map<string, 'known' | 'learning' | 'unknown'>();
-    for (const tk of tokens) {
-      if (!tk.isWord) continue;
-      const norm = normalizeWord(tk.text);
-      if (norm.length < 2) continue;
-      if (!uniqueWords.has(norm)) {
-        uniqueWords.set(norm, getStatusForToken(norm));
-      }
-    }
-    let known = 0;
-    let learning = 0;
-    let unknown = 0;
-    const unknownList: string[] = [];
-    uniqueWords.forEach((st, w) => {
-      if (st === 'known') known++;
-      else if (st === 'learning') learning++;
-      else {
-        unknown++;
-        unknownList.push(w);
-      }
-    });
-    const total = uniqueWords.size || 1;
-    const knownPct = Math.round((known / total) * 100);
-    const learningPct = Math.round((learning / total) * 100);
-    return { known, learning, unknown, total: uniqueWords.size, knownPct, learningPct, unknownList };
+  const coverage = useMemo(
+    () => computeFullCoverage(text, getStatusForToken),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tokens, vocabStatusMap]);
+    [text, vocabStatusMap]
+  );
+
+  // Questões embaralhadas deterministicamente para o texto atual
+  const shuffledQuestions = useMemo(() => {
+    if (!currentReadingMeta?.questions.length) return [];
+    return currentReadingMeta.questions.map((q, qi) => {
+      const sh = shuffleOptionsWithAnswer(q.o, q.a, `${currentReadingMeta.id}-q${qi}`);
+      return { ...q, shuffledOptions: sh.options, shuffledAnswer: sh.correctIndex };
+    });
+  }, [currentReadingMeta]);
+
+  const quizScore = useMemo(() => {
+    if (!shuffledQuestions.length) return null;
+    if (Object.keys(quizAnswers).length < shuffledQuestions.length) return null;
+    const correct = shuffledQuestions.filter((q, i) => quizAnswers[i] === q.shuffledAnswer).length;
+    return {
+      correct,
+      total: shuffledQuestions.length,
+      pct: Math.round((correct / shuffledQuestions.length) * 100)
+    };
+  }, [quizAnswers, shuffledQuestions]);
 
   const extractSentenceAt = (fullText: string, charIndex: number): string => {
     const before = fullText.slice(0, charIndex);
@@ -238,6 +391,13 @@ export function ReaderModule({
   };
 
   const inspectSelection = async (phraseOrWord: string, sentence: string, isPhrase: boolean) => {
+    // Cancela requisição anterior imediatamente para nunca exibir tradução de seleção anterior!
+    lookupAbortRef.current?.abort();
+    const controller = new AbortController();
+    lookupAbortRef.current = controller;
+    const reqId = ++lookupSeqRef.current;
+
+    setLookupsCount((n) => n + 1);
     setSelectedWord(phraseOrWord);
     setIsPhraseSelection(isPhrase);
     setSelectedSentence(sentence);
@@ -245,30 +405,47 @@ export function ReaderModule({
     setCardMeaning('');
     setSentencePt('');
     setLoadingLookup(true);
-    setLoadingSentencePt(true);
+    setLoadingSentencePt(!hideTranslations);
     setLookup(null);
 
-    const sentencePromise = sentence ? translateEnglishText(sentence) : Promise.resolve(null);
+    const sentencePromise =
+      !hideTranslations && sentence
+        ? translateEnglishText(sentence, controller.signal)
+        : Promise.resolve(null);
 
     try {
       if (isPhrase) {
-        const pt = await translateEnglishText(phraseOrWord);
+        const pt = hideTranslations ? null : await translateEnglishText(phraseOrWord, controller.signal);
+        if (reqId !== lookupSeqRef.current) return;
         setLookup({ word: phraseOrWord, translationPt: pt || undefined });
         setCardMeaning(pt || '');
       } else {
-        const res = await lookupEnglishWord(phraseOrWord);
+        const res = await lookupEnglishWord(phraseOrWord, controller.signal);
+        if (reqId !== lookupSeqRef.current) return;
         setLookup(res);
         setCardMeaning(res.translationPt || res.definitionEn || '');
+        // Alimenta automaticamente o Dicionário Pessoal Unificado
+        onUpsertLexicon({
+          word: phraseOrWord,
+          meaning: res.translationPt || res.definitionEn || undefined,
+          phonetic: res.phonetic,
+          partOfSpeech: res.partOfSpeech,
+          example: sentence ? { en: sentence, source: `Leitor · ${title}` } : undefined,
+          incrementExposure: true,
+          silent: true
+        });
       }
     } finally {
-      setLoadingLookup(false);
+      if (reqId === lookupSeqRef.current) setLoadingLookup(false);
     }
 
-    try {
-      const sPt = await sentencePromise;
-      setSentencePt(sPt || '');
-    } finally {
-      setLoadingSentencePt(false);
+    if (!hideTranslations) {
+      try {
+        const sPt = await sentencePromise;
+        if (reqId === lookupSeqRef.current) setSentencePt(sPt || '');
+      } finally {
+        if (reqId === lookupSeqRef.current) setLoadingSentencePt(false);
+      }
     }
   };
 
@@ -299,8 +476,9 @@ export function ReaderModule({
     const isSrt = file.name.toLowerCase().endsWith('.srt') || /\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->/.test(raw);
     const parsed = isSrt ? parseSrtContent(raw).join('\n') : raw;
     resetReadingSession();
+    setActiveId(`imported-${Date.now()}`);
     setTitle(file.name.replace(/\.(srt|txt)$/i, ''));
-    setLevel(isSrt ? 'Legenda .SRT' : 'Texto');
+    setLevel(isSrt ? 'B1' : 'B1');
     setText(parsed);
     setEditMode(false);
     e.target.value = '';
@@ -317,46 +495,82 @@ export function ReaderModule({
       term: cardTerm,
       context: selectedSentence,
       meaning: cardMeaning,
-      source: level.includes('SRT') ? 'Legenda' : 'Mineração'
+      source: 'Mineração'
     });
+    if (!isPhraseSelection && selectedWord) {
+      onUpsertLexicon({
+        word: selectedWord,
+        status: 'learning',
+        meaning: cardMeaning,
+        example: selectedSentence ? { en: selectedSentence, pt: sentencePt || undefined, source: `Leitor · ${title}` } : undefined,
+        silent: true
+      });
+    }
   };
 
-  const handleCompleteLesson = () => {
-    let measuredWpm: number | null = null;
-    if (readingElapsedSec >= 10 && wordCount >= 40) {
-      measuredWpm = Math.round((wordCount / readingElapsedSec) * 60);
-      onRecordReadingWpm(measuredWpm);
-    }
+  const handleFinishReading = () => {
     setReadingTimerOn(false);
-    onAddWordsRead(wordCount);
+    const elapsed = Math.max(15, readingElapsedSec || Math.round((wordCount / 120) * 60));
+    const presentationWpm = readingElapsedSec >= 10 && wordCount >= 30
+      ? Math.round((wordCount / readingElapsedSec) * 60)
+      : 0;
+    const validLevel: CefrLevel =
+      level === 'A1' || level === 'A2' || level === 'B1' || level === 'B2' || level === 'C1'
+        ? level
+        : 'B1';
+
+    onRecordReading({
+      textId: activeId,
+      title,
+      level: validLevel,
+      wordCount,
+      elapsedSec: elapsed,
+      presentationWpm,
+      comprehensionPct: quizScore ? quizScore.pct : null,
+      lookupsCount,
+      mode: readingMode
+    });
+    setSessionRecorded(true);
+
+    // NUNCA marca palavras desconhecidas como conhecidas automaticamente!
+    // Oferece revisão explícita opcional para o usuário escolher apenas o que realmente entendeu.
     if (coverage.unknownList.length > 0) {
-      onMarkWordsKnown(coverage.unknownList);
+      setShowPostWordReview(true);
     }
-    if (measuredWpm) {
-      onNotify(`Leitura concluída a ${measuredWpm} WPM (+${wordCount} palavras).`);
+  };
+
+  const applyExplicitWordReview = (status: LexiconStatus) => {
+    const picked = Object.keys(selectedReviewWords).filter((w) => selectedReviewWords[w]);
+    if (!picked.length) {
+      onNotify('Selecione ao menos uma palavra na lista abaixo.');
+      return;
     }
+    onMarkWordsBatchStatus(picked, status);
+    setSelectedReviewWords({});
   };
 
   const isSelectedKnown = !isPhraseSelection && selectedWord ? getStatusForToken(selectedWord) === 'known' : false;
+  const isFav = !!state.readingBookmarks?.[activeId]?.favorite;
+  const isCompleted = !!state.readingBookmarks?.[activeId]?.completed;
 
   return (
     <div>
       <div className="page-intro">
         <div>
-          <span className="page-kicker">LEITURA ATIVA · {SAMPLE_READINGS.length} TEXTOS GRADUADOS (A1→C1)</span>
+          <span className="page-kicker">LEITURA ASSISTIDA · {GRADED_READINGS.length} TEXTOS GRADUADOS (A1→C1)</span>
           <h1 className="page-title">Leitor Interativo</h1>
           <p className="page-desc">
-            Clique em uma palavra ou arraste sobre uma expressão para traduzir no contexto, marcar como conhecida e acompanhar seu ritmo real de leitura.
+            Veja cobertura real de vocabulário antes de abrir, alterne entre leitura intensiva, extensiva ou sem tradução, responda ao quiz para validar seu WPM e nunca marque palavras sem revisar.
           </p>
         </div>
         <div className="row-gap">
           {(state.bestReadingWpm || 0) > 0 && (
             <span className="badge b-ok" style={{ padding: '6px 11px' }}>
-              <Gauge size={13} /> Melhor leitura: {state.bestReadingWpm} WPM
+              <Gauge size={13} /> WPM validado: {state.bestReadingWpm}
             </span>
           )}
           <label className="btn btn-accent btn-sm" style={{ cursor: 'pointer' }}>
-            <Upload size={14} /> Importar .SRT / .TXT
+            <Upload size={14} /> Importar .TXT / .SRT
             <input type="file" accept=".srt,.txt" hidden onChange={handleFileUpload} />
           </label>
           <button className="btn btn-soft btn-sm" onClick={() => setEditMode((m) => !m)}>
@@ -365,34 +579,61 @@ export function ReaderModule({
         </div>
       </div>
 
-      {/* BIBLIOTECA COM SELO % CONHECIDO EM CADA TEXTO (ESTILO LINGQ) */}
+      {/* BIBLIOTECA GRADUADA COM FILTROS E COBERTURA REAL */}
       <div className="card" style={{ padding: 14 }}>
-        <div className="row-gap">
-          {SAMPLE_READINGS.map((s) => {
-            const pct = libraryCoverageMap[s.id] ?? 0;
+        <div className="row-between" style={{ marginBottom: 10 }}>
+          <div className="row-gap" style={{ gap: 6 }}>
+            {(['ALL', 'A1', 'A2', 'B1', 'B2', 'C1', 'FAV'] as const).map((lv) => (
+              <button
+                key={lv}
+                className={`chip ${libLevel === lv ? 'active' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setLibLevel(lv)}
+              >
+                {lv === 'ALL' ? `Todos (${GRADED_READINGS.length})` : lv === 'FAV' ? 'Favoritos' : lv}
+              </button>
+            ))}
+          </div>
+          <input
+            type="search"
+            className="input"
+            style={{ width: 220, padding: '6px 10px', fontSize: 13 }}
+            value={libSearch}
+            onChange={(e) => setLibSearch(e.target.value)}
+            placeholder="Buscar texto ou tema..."
+          />
+        </div>
+
+        <div className="row-gap" style={{ gap: 7 }}>
+          {visibleReadings.map((s) => {
+            const cov = libraryCoverageMap[s.id];
+            const done = !!state.readingBookmarks?.[s.id]?.completed;
+            const fav = !!state.readingBookmarks?.[s.id]?.favorite;
             return (
               <button
                 key={s.id}
-                className={`chip ${title === s.title ? 'active' : ''}`}
-                onClick={() => {
-                  resetReadingSession();
-                  setTitle(s.title);
-                  setLevel(s.level);
-                  setText(s.content);
-                  setEditMode(false);
-                }}
+                className={`chip ${activeId === s.id ? 'active' : ''}`}
+                onClick={() => openGradedReading(s)}
+                title={`${s.theme} · Ocorrências conhecidas: ${cov?.occurrenceKnownPct ?? 0}% · Únicas: ${cov?.uniqueKnownPct ?? 0}% (${cov?.difficultyLabel})`}
               >
-                {s.level} · {s.category}
-                {pct > 0 && <span style={{ marginLeft: 5, opacity: 0.85, fontFamily: 'var(--font-mono)', fontSize: 11 }}>{pct}%</span>}
+                {done && <Check size={11} style={{ marginRight: 3, verticalAlign: 'middle' }} />}
+                {fav && <Star size={11} style={{ marginRight: 3, verticalAlign: 'middle' }} />}
+                {s.level} · {s.title.length > 26 ? `${s.title.slice(0, 25)}…` : s.title}
+                {cov && cov.occurrenceKnownPct > 0 && (
+                  <span style={{ marginLeft: 5, opacity: 0.85, fontFamily: 'var(--font-mono)', fontSize: 11 }}>
+                    {cov.occurrenceKnownPct}%
+                  </span>
+                )}
               </button>
             );
           })}
           {state.savedTexts.map((st) => (
             <button
               key={st.id}
-              className={`chip ${title === st.title ? 'active' : ''}`}
+              className={`chip ${activeId === st.id ? 'active' : ''}`}
               onClick={() => {
                 resetReadingSession();
+                setActiveId(st.id);
                 setTitle(st.title);
                 setLevel(st.level);
                 setText(st.content);
@@ -408,127 +649,145 @@ export function ReaderModule({
 
       <div className={focusMode ? '' : 'reader-layout'}>
         <article className="card" style={focusMode ? { maxWidth: 820, marginInline: 'auto' } : undefined}>
-          {/* BARRA SUPERIOR DO TEXTO: VELOCIDADE, FONTE, MODO FOCO, CRONÔMETRO WPM */}
-          <div className="row-between" style={{ marginBottom: 12, gap: 10 }}>
-            <div className="row-gap">
+          {/* BARRA SUPERIOR: MODOS DE LEITURA + CRONÔMETRO + ÁUDIO */}
+          <div className="row-between" style={{ marginBottom: 12, gap: 8 }}>
+            <div className="row-gap" style={{ gap: 6 }}>
               <span className="badge b-text">{level}</span>
               <span className="badge b-neutral">{wordCount} palavras</span>
+              <span
+                className={`badge ${
+                  coverage.difficultyLabel === 'Acessível'
+                    ? 'b-ok'
+                    : coverage.difficultyLabel === 'Ideal (+1)'
+                      ? 'b-game'
+                      : 'b-exam'
+                }`}
+              >
+                {coverage.difficultyLabel}
+              </span>
+              {isCompleted && (
+                <span className="badge b-ok">
+                  <Check size={11} /> Lido
+                </span>
+              )}
+              <button
+                className={`btn btn-sm ${isFav ? 'btn-accent' : 'btn-ghost'}`}
+                onClick={() => onToggleReadingFavorite(activeId)}
+                title="Favoritar texto"
+              >
+                <Star size={13} />
+              </button>
               {!editMode && (
                 <button
                   className={`btn btn-sm ${readingTimerOn ? 'btn-accent' : 'btn-soft'}`}
-                  onClick={() => {
-                    if (!readingTimerOn && !readingStartedAtRef.current) {
-                      readingStartedAtRef.current = Date.now();
-                    }
-                    setReadingTimerOn((v) => !v);
-                  }}
-                  title="Meça sua velocidade real de leitura em palavras por minuto (WPM)"
+                  onClick={() => setReadingTimerOn((v) => !v)}
+                  title="Meça seu tempo real de leitura (validado somente após >=75% no quiz)"
                 >
                   <Gauge size={13} />{' '}
                   {readingTimerOn
                     ? `Lendo · ${formatClock(readingElapsedSec)}`
                     : readingElapsedSec > 0
                       ? `Pausado · ${formatClock(readingElapsedSec)}`
-                      : 'Medir WPM'}
+                      : 'Cronometrar'}
                 </button>
               )}
             </div>
 
-            <div className="row-gap" style={{ gap: 6 }}>
-              {!editMode && (
-                <>
-                  <button
-                    className={`btn btn-sm ${highlightUnknown ? 'btn-soft' : 'btn-ghost'}`}
-                    onClick={() => setHighlightUnknown((v) => !v)}
-                    title="Destaca em azul suave as palavras ainda não marcadas como conhecidas"
-                  >
-                    <Eye size={14} /> Novas: {highlightUnknown ? 'ON' : 'OFF'}
-                  </button>
-
-                  {/* CONTROLE DE FONTE E MODO FOCO (LINGQ / KINDLE) */}
-                  <div className="pace-switch" aria-label="Tamanho da fonte">
-                    <button
-                      className="pace-btn"
-                      onClick={() => setFontSize((f) => Math.max(15, f - 2))}
-                      title="Diminuir fonte"
-                    >
-                      A-
-                    </button>
-                    <button
-                      className="pace-btn"
-                      onClick={() => setFontSize((f) => Math.min(24, f + 2))}
-                      title="Aumentar fonte"
-                    >
-                      A+
-                    </button>
-                  </div>
-
-                  <button
-                    className={`btn btn-sm ${focusMode ? 'btn-primary' : 'btn-soft'}`}
-                    onClick={() => setFocusMode((v) => !v)}
-                    title="Ocultar barra lateral para leitura sem distração"
-                  >
-                    {focusMode ? <><Minimize2 size={14} /> Sair Foco</> : <><Maximize2 size={14} /> Foco</>}
-                  </button>
-
-                  {/* ÁUDIO COM CONTROLE DE VELOCIDADE */}
-                  <button className="btn btn-soft btn-sm" onClick={toggleReadAloud}>
-                    {readingAloud ? <><VolumeX size={14} /> Parar</> : <><Volume2 size={14} /> Ouvir</>}
-                  </button>
-                  <select
-                    className="select"
-                    style={{ width: 'auto', padding: '5px 8px', fontSize: 12, fontFamily: 'var(--font-mono)' }}
-                    value={audioSpeed}
-                    onChange={(e) => setAudioSpeed(Number(e.target.value))}
-                    aria-label="Velocidade da narração"
-                  >
-                    {AUDIO_SPEEDS.map((sp) => (
-                      <option key={sp} value={sp}>{sp.toFixed(2).replace(/0$/, '')}x</option>
-                    ))}
-                  </select>
-
-                  <button
-                    className="btn btn-ok btn-sm"
-                    onClick={handleCompleteLesson}
-                    title="Soma as palavras lidas, calcula WPM se cronometrado e marca palavras restantes como conhecidas"
-                  >
-                    <CheckCircle2 size={14} /> Concluir (+{wordCount})
-                  </button>
-                </>
-              )}
-              {editMode && (
-                <button
-                  className="btn btn-primary btn-sm"
-                  onClick={() => {
-                    onSaveText(title || 'Texto personalizado', level || 'B1', text);
-                    setEditMode(false);
+            {!editMode && (
+              <div className="row-gap" style={{ gap: 6 }}>
+                <select
+                  className="select"
+                  style={{ width: 'auto', padding: '5px 8px', fontSize: 12.5 }}
+                  value={readingMode}
+                  onChange={(e) => {
+                    const m = e.target.value as ReadingMode;
+                    setReadingMode(m);
+                    if (m === 'extensive') setHighlightUnknown(false);
+                    if (m === 'intensive') setHighlightUnknown(true);
                   }}
+                  aria-label="Modo de leitura"
                 >
-                  <Save size={14} /> Salvar e ler
+                  <option value="intensive">Intensiva (destaque + PT)</option>
+                  <option value="extensive">Extensiva (fluida)</option>
+                  <option value="no_translation">Sem tradução PT</option>
+                  <option value="focus">Modo Foco</option>
+                </select>
+
+                <button
+                  className={`btn btn-sm ${highlightUnknown ? 'btn-soft' : 'btn-ghost'}`}
+                  onClick={() => setHighlightUnknown((v) => !v)}
+                  title="Destacar palavras ainda desconhecidas"
+                >
+                  <Eye size={13} /> {highlightUnknown ? 'ON' : 'OFF'}
                 </button>
-              )}
-            </div>
+
+                <div className="pace-switch" aria-label="Tamanho da fonte">
+                  <button className="pace-btn" onClick={() => setFontSize((f) => Math.max(15, f - 2))}>A-</button>
+                  <button className="pace-btn" onClick={() => setFontSize((f) => Math.min(24, f + 2))}>A+</button>
+                </div>
+
+                <button
+                  className="btn btn-soft btn-sm"
+                  onClick={() => setReadingMode((m) => (m === 'focus' ? 'intensive' : 'focus'))}
+                  title="Alternar Modo Foco"
+                >
+                  {focusMode ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                </button>
+
+                <button className="btn btn-soft btn-sm" onClick={toggleReadAloud}>
+                  {readingAloud ? <><VolumeX size={14} /> Parar</> : <><Volume2 size={14} /> Ouvir</>}
+                </button>
+                <select
+                  className="select"
+                  style={{ width: 'auto', padding: '5px 8px', fontSize: 12, fontFamily: 'var(--font-mono)' }}
+                  value={audioSpeed}
+                  onChange={(e) => setAudioSpeed(Number(e.target.value))}
+                  aria-label="Velocidade da narração"
+                >
+                  {AUDIO_SPEEDS.map((sp) => (
+                    <option key={sp} value={sp}>{sp.toFixed(2).replace(/0$/, '')}x</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {editMode && (
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  onSaveText(title || 'Texto personalizado', level || 'B1', text);
+                  setEditMode(false);
+                }}
+              >
+                <Save size={14} /> Salvar e ler
+              </button>
+            )}
           </div>
 
-          {/* MEDIDOR DE COMPREENSÃO ESTILO LINGQ */}
+          {/* COBERTURA DUPLA: OCORRÊNCIAS vs PALAVRAS ÚNICAS */}
           {!editMode && (
             <div className="lingq-meter">
               <div className="row-between" style={{ fontSize: 12.5, marginBottom: 6 }}>
                 <span style={{ fontWeight: 600, color: 'var(--ink-soft)' }}>
-                  Cobertura deste texto: <b style={{ color: 'var(--ok)' }}>{coverage.knownPct}% conhecido</b>
+                  Ocorrências conhecidas: <b style={{ color: 'var(--ok)' }}>{coverage.occurrenceKnownPct}%</b> · Palavras únicas: <b>{coverage.uniqueKnownPct}%</b>
                 </span>
                 <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                  {coverage.known} {coverage.known === 1 ? 'conhecida' : 'conhecidas'} · {coverage.learning} no Anki · {coverage.unknown} {coverage.unknown === 1 ? 'nova' : 'novas'}
+                  {coverage.uniqueKnown} conhecidas · {coverage.uniqueLearning} aprendendo · {coverage.uniqueUnknown} novas · {lookupsCount} consultas
                 </span>
               </div>
               <div className="lingq-bar">
-                <div className="lingq-seg-known" style={{ width: `${coverage.knownPct}%` }} />
-                <div className="lingq-seg-learning" style={{ width: `${coverage.learningPct}%` }} />
+                <div className="lingq-seg-known" style={{ width: `${coverage.occurrenceKnownPct}%` }} />
+                <div className="lingq-seg-learning" style={{ width: `${coverage.occurrenceLearningPct}%` }} />
               </div>
+              {currentReadingMeta && (
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 6 }}>
+                  <b>Objetivo pedagógico:</b> {currentReadingMeta.objective}
+                </div>
+              )}
             </div>
           )}
 
-          {/* BARRA FLUTUANTE INLINE QUANDO EM MODO FOCO (READLANG GLOSS) */}
+          {/* BARRA INLINE NO MODO FOCO */}
           {focusMode && selectedWord && !editMode && (
             <div className="card-soft" style={{ marginBottom: 14, borderColor: 'var(--brand)' }}>
               <div className="row-between" style={{ marginBottom: 4 }}>
@@ -538,11 +797,11 @@ export function ReaderModule({
                     <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--ink-muted)' }}>{lookup.phonetic}</span>
                   )}
                   <span style={{ fontSize: 14, color: 'var(--ink)' }}>
-                    — {loadingLookup ? 'Consultando…' : cardMeaning || 'Indisponível offline'}
+                    — {loadingLookup ? 'Consultando…' : cardMeaning || lookup?.definitionEn || 'Indisponível offline'}
                   </span>
                 </div>
                 <div className="row-gap">
-                  <button className="btn btn-soft btn-sm" onClick={() => speakEnglish(selectedWord)}>
+                  <button className="btn btn-soft btn-sm" onClick={() => speakEnglish(selectedWord, audioSpeed, state.settings?.audioVoiceName)}>
                     <Volume2 size={13} />
                   </button>
                   {!isPhraseSelection && (
@@ -550,7 +809,7 @@ export function ReaderModule({
                       className={`btn btn-sm ${isSelectedKnown ? 'btn-ok' : 'btn-soft'}`}
                       onClick={() => onToggleKnownWord(selectedWord)}
                     >
-                      <Check size={13} /> {isSelectedKnown ? 'Conhecida' : 'Já conheço'}
+                      <Check size={13} /> {isSelectedKnown ? 'Familiar' : 'Marcar familiar'}
                     </button>
                   )}
                   <button className="btn btn-primary btn-sm" disabled={loadingLookup} onClick={sendToAnki}>
@@ -561,7 +820,7 @@ export function ReaderModule({
                   </button>
                 </div>
               </div>
-              {sentencePt && (
+              {!hideTranslations && sentencePt && (
                 <div style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>
                   <b>Frase no contexto:</b> {sentencePt}
                 </div>
@@ -582,7 +841,7 @@ export function ReaderModule({
                   rows={12}
                   value={text}
                   onChange={(e) => setText(e.target.value)}
-                  placeholder="Cole aqui qualquer artigo, diálogo de jogo ou legenda em inglês..."
+                  placeholder="Cole aqui qualquer artigo, diálogo de jogo, documentação ou legenda em inglês..."
                 />
               </div>
             </div>
@@ -614,9 +873,114 @@ export function ReaderModule({
                   );
                 })}
               </div>
-              <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 18 }}>
-                Dica: arraste o mouse sobre 2 a 6 palavras (ex: <i>run out of</i>) para traduzir e salvar a expressão inteira.
+              <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 14 }}>
+                Dica: arraste sobre 2 a 6 palavras (ex: <i>run out of</i>) para consultar e minerar a expressão inteira.
               </p>
+
+              {/* QUIZ DE COMPREENSÃO INTEGRADO (VALIDA WPM SOMENTE COM >= 75%) */}
+              {shuffledQuestions.length > 0 && (
+                <div style={{ marginTop: 22, paddingTop: 18, borderTop: '1px solid var(--border)' }}>
+                  <div className="row-between" style={{ marginBottom: 6 }}>
+                    <h4 style={{ fontSize: 17 }}>Checagem de Compreensão do Texto</h4>
+                    <div className="row-gap">
+                      {quizScore && (
+                        <span className={`badge ${quizScore.pct >= 75 ? 'b-ok' : 'b-exam'}`}>
+                          {quizScore.correct}/{quizScore.total} ({quizScore.pct}%) {quizScore.pct >= 75 ? '· Compreensão validada' : '· Abaixo de 75%'}
+                        </span>
+                      )}
+                      {Object.keys(quizAnswers).length > 0 && (
+                        <button className="btn btn-ghost btn-sm" onClick={() => setQuizAnswers({})}>
+                          <RotateCcw size={13} /> Refazer
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {shuffledQuestions.map((q, qi) => {
+                    const picked = quizAnswers[qi];
+                    const answered = picked !== undefined;
+                    return (
+                      <div key={qi} className="quiz-q">
+                        <div style={{ fontWeight: 600, fontSize: 14.5, marginBottom: 6 }}>
+                          {qi + 1}. {q.p}
+                        </div>
+                        {q.shuffledOptions.map((opt, oi) => {
+                          let cls = '';
+                          if (answered) {
+                            if (oi === q.shuffledAnswer) cls = 'correct';
+                            else if (oi === picked) cls = 'wrong';
+                          }
+                          return (
+                            <button
+                              key={oi}
+                              className={`quiz-opt ${cls}`}
+                              disabled={answered}
+                              onClick={() => setQuizAnswers((prev) => ({ ...prev, [qi]: oi }))}
+                            >
+                              {opt}
+                            </button>
+                          );
+                        })}
+                        {answered && (
+                          <div style={{ marginTop: 8, fontSize: 13, color: 'var(--ink-soft)' }}>
+                            <b>{picked === q.shuffledAnswer ? 'Correto:' : 'Referência no texto:'}</b> {q.e}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* CONCLUSÃO HONESTA + REVISÃO EXPLÍCITA DE PALAVRAS NOVAS (ZERO AUTO-MARK!) */}
+              <div className="row-between" style={{ marginTop: 20, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+                <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                  {shuffledQuestions.length > 0 && !quizScore
+                    ? 'Responda às perguntas acima antes de registrar para validar seu WPM real.'
+                    : 'Nenhuma palavra desconhecida é marcada automaticamente como conhecida.'}
+                </span>
+                <button className="btn btn-ok" onClick={handleFinishReading} disabled={sessionRecorded}>
+                  <CheckCircle2 size={15} /> {sessionRecorded ? 'Leitura registrada' : `Registrar leitura (+${wordCount} palavras)`}
+                </button>
+              </div>
+
+              {showPostWordReview && coverage.unknownList.length > 0 && (
+                <div className="card-soft" style={{ marginTop: 14, borderColor: 'var(--brand)' }}>
+                  <div className="row-between" style={{ marginBottom: 8 }}>
+                    <div>
+                      <strong style={{ fontSize: 14.5 }}>Revisão opcional de palavras novas ({coverage.unknownList.length})</strong>
+                      <p style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>
+                        Marque apenas as palavras que você realmente reconheceu e deseja promover manualmente no Dicionário Pessoal.
+                      </p>
+                    </div>
+                    <button className="btn btn-ghost btn-sm" onClick={() => setShowPostWordReview(false)}>
+                      Fechar
+                    </button>
+                  </div>
+                  <div className="row-gap" style={{ gap: 6, marginBottom: 10 }}>
+                    {coverage.unknownList.slice(0, 40).map((w) => {
+                      const on = !!selectedReviewWords[w];
+                      return (
+                        <button
+                          key={w}
+                          className={`chip ${on ? 'active' : ''}`}
+                          style={{ padding: '4px 9px', fontSize: 12 }}
+                          onClick={() => setSelectedReviewWords((prev) => ({ ...prev, [w]: !prev[w] }))}
+                        >
+                          {w}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="row-gap">
+                    <button className="btn btn-ok btn-sm" onClick={() => applyExplicitWordReview('familiar')}>
+                      <Check size={13} /> Marcar selecionadas como Familiares
+                    </button>
+                    <button className="btn btn-soft btn-sm" onClick={() => applyExplicitWordReview('learning')}>
+                      Marcar como Em aprendizado
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </article>
@@ -632,7 +996,7 @@ export function ReaderModule({
 
             {!selectedWord ? (
               <div className="card-soft" style={{ color: 'var(--ink-soft)', fontSize: 14 }}>
-                Clique em qualquer palavra — ou selecione uma expressão com o mouse — para consultar significado, ver a tradução da frase inteira, marcar como conhecida ou enviar ao Anki.
+                Clique em qualquer palavra — ou arraste sobre uma expressão — para ver definição em inglês, tradução no contexto, registrar no Dicionário Pessoal ou salvar no Anki.
               </div>
             ) : (
               <div>
@@ -648,10 +1012,16 @@ export function ReaderModule({
                     )}
                   </div>
                   <div className="row-gap">
-                    <button className="btn btn-soft btn-sm" onClick={() => speakEnglish(selectedWord)}>
+                    <button
+                      className="btn btn-soft btn-sm"
+                      onClick={() => speakEnglish(selectedWord, audioSpeed, state.settings?.audioVoiceName)}
+                    >
                       <Volume2 size={14} /> {isPhraseSelection ? 'Trecho' : 'Palavra'}
                     </button>
-                    <button className="btn btn-soft btn-sm" onClick={() => speakEnglish(selectedSentence)}>
+                    <button
+                      className="btn btn-soft btn-sm"
+                      onClick={() => speakEnglish(selectedSentence, audioSpeed, state.settings?.audioVoiceName)}
+                    >
                       <Volume2 size={14} /> Frase
                     </button>
                   </div>
@@ -663,7 +1033,7 @@ export function ReaderModule({
                     style={{ width: '100%', marginBottom: 12 }}
                     onClick={() => onToggleKnownWord(selectedWord)}
                   >
-                    <Check size={14} /> {isSelectedKnown ? 'Palavra conhecida (clique para desmarcar)' : 'Já conheço esta palavra'}
+                    <Check size={14} /> {isSelectedKnown ? 'Palavra familiar (clique para voltar a aprendendo)' : 'Marcar como familiar'}
                   </button>
                 )}
 
@@ -679,9 +1049,15 @@ export function ReaderModule({
 
                 <div className="card-soft" style={{ fontSize: 13.5, marginBottom: 12 }}>
                   <div style={{ fontStyle: 'italic' }}>“{selectedSentence}”</div>
-                  <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px dashed var(--border-strong)', fontSize: 13, color: 'var(--brand-ink)' }}>
-                    {loadingSentencePt ? 'Traduzindo frase no contexto…' : sentencePt || 'Tradução da frase indisponível offline.'}
-                  </div>
+                  {!hideTranslations ? (
+                    <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px dashed var(--border-strong)', fontSize: 13, color: 'var(--brand-ink)' }}>
+                      {loadingSentencePt ? 'Traduzindo frase no contexto…' : sentencePt || 'Tradução indisponível offline (use a definição ou glossário).'}
+                    </div>
+                  ) : (
+                    <div style={{ marginTop: 6, fontSize: 12, color: 'var(--ink-muted)' }}>
+                      Modo Sem Tradução ativo — interprete pelo contexto e pela definição em inglês.
+                    </div>
+                  )}
                 </div>
 
                 <div className="field">
@@ -708,7 +1084,7 @@ export function ReaderModule({
 
                 <div className="row-gap">
                   <button className="btn btn-primary" style={{ flex: 1 }} disabled={loadingLookup} onClick={sendToAnki}>
-                    <Plus size={15} /> {loadingLookup ? 'Buscando tradução…' : 'Enviar ao Anki'}
+                    <Plus size={15} /> {loadingLookup ? 'Consultando…' : 'Enviar ao Anki'}
                   </button>
                   <a
                     href={`https://dictionary.cambridge.org/dictionary/english/${encodeURIComponent(selectedWord.split(' ')[0].toLowerCase())}`}

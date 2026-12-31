@@ -23,8 +23,9 @@ import {
 } from 'lucide-react';
 import type { AppState, DeckName, Rating, SRSCard } from '../types';
 import { ALL_DECKS } from '../data/starterDecks';
-import { isCardDue, isCardMastered, previewCardRatings } from '../lib/fsrs';
-import { downloadTextFile, isoToLocalDay, speakEnglish, todayISO } from '../lib/utils';
+import { getOverduePriority, isCardDue, isCardMastered, previewCardRatings } from '../lib/fsrs';
+import { isoToSaoPauloDay, saoPauloTodayISO } from '../lib/timezone';
+import { downloadTextFile, speakEnglish } from '../lib/utils';
 
 interface Props {
   state: AppState;
@@ -170,18 +171,27 @@ export function AnkiModule({
   const [source, setSource] = useState<SRSCard['source']>('Jogo');
 
   const now = new Date();
-  const today = todayISO();
+  const today = saoPauloTodayISO(now);
+  const dailyNewBase = state.settings?.dailyNewCardLimit ?? DAILY_NEW_BASE;
+  const audioRate = state.settings?.audioRate || 0.94;
+  const audioVoice = state.settings?.audioVoiceName || '';
+  const sayEn = (txt: string) => speakEnglish(txt, audioRate, audioVoice);
 
   const deckFiltered = useMemo(
     () => (selectedDeck === 'ALL' ? state.cards : state.cards.filter((c) => c.deck === selectedDeck)),
     [state.cards, selectedDeck]
   );
 
+  const activeDeckCards = useMemo(
+    () => deckFiltered.filter((c) => !c.suspended),
+    [deckFiltered]
+  );
+
   const newStartedToday = useMemo(() => {
     const startedIds = new Set<string>();
     const cardById = new Map(state.cards.map((c) => [c.id, c]));
     for (const log of state.reviewLogs) {
-      if (isoToLocalDay(log.at) !== today) continue;
+      if (isoToSaoPauloDay(log.at) !== today) continue;
       if (log.wasNew === true) {
         startedIds.add(log.cardId);
       } else if (log.wasNew === undefined) {
@@ -192,17 +202,21 @@ export function AnkiModule({
     return startedIds.size;
   }, [state.cards, state.reviewLogs, today]);
 
-  const remainingNewToday = Math.max(0, DAILY_NEW_BASE + extraNewAllowance - newStartedToday);
+  const remainingNewToday = Math.max(0, dailyNewBase + extraNewAllowance - newStartedToday);
 
   const { queue, dueInDeck, newInQueue } = useMemo(() => {
-    const dueLearning = deckFiltered.filter((c) => (c.state === 1 || c.state === 3) && isCardDue(c, now));
-    const dueReview = deckFiltered.filter((c) => c.state === 2 && isCardDue(c, now));
-    const newCards = deckFiltered.filter((c) => c.state === 0).slice(0, remainingNewToday);
+    const dueLearning = activeDeckCards
+      .filter((c) => (c.state === 1 || c.state === 3) && isCardDue(c, now))
+      .sort((a, b) => new Date(a.due).getTime() - new Date(b.due).getTime());
+    const dueReview = activeDeckCards
+      .filter((c) => c.state === 2 && isCardDue(c, now))
+      .sort((a, b) => getOverduePriority(b, now) - getOverduePriority(a, now));
+    const newCards = activeDeckCards.filter((c) => c.state === 0).slice(0, remainingNewToday);
 
     let list = [...dueLearning, ...dueReview, ...newCards];
     if (list.length === 0) {
       const soonCutoff = now.getTime() + 25 * 60000;
-      const soonLearning = deckFiltered
+      const soonLearning = activeDeckCards
         .filter((c) => (c.state === 1 || c.state === 3) && new Date(c.due).getTime() <= soonCutoff)
         .sort((a, b) => new Date(a.due).getTime() - new Date(b.due).getTime());
       list = soonLearning;
@@ -214,22 +228,23 @@ export function AnkiModule({
       newInQueue: newCards.length
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deckFiltered, state.reviewLogs.length, remainingNewToday]);
+  }, [activeDeckCards, state.reviewLogs.length, remainingNewToday]);
 
-  const totalNewAvailable = deckFiltered.filter((c) => c.state === 0).length;
-  const leechCount = deckFiltered.filter((c) => c.lapses >= 2).length;
+  const totalNewAvailable = activeDeckCards.filter((c) => c.state === 0).length;
+  const leechCount = activeDeckCards.filter((c) => c.lapses >= 2).length;
   const currentCard = queue[0] || null;
   const previews = useMemo(() => (currentCard ? previewCardRatings(currentCard) : null), [currentCard]);
 
   // Rodada atual do modo Clozemaster
   const clozeRound = useMemo(
-    () => buildClozeRound(deckFiltered, state.cards, clozeIdx),
-    [deckFiltered, state.cards, clozeIdx]
+    () => buildClozeRound(activeDeckCards, state.cards.filter((c) => !c.suspended), clozeIdx),
+    [activeDeckCards, state.cards, clozeIdx]
   );
 
-  // Rodada atual de Pares Rápidos (5 pares EN <-> PT estilo Duolingo Match Madness)
+  // Rodada atual de Pares Rápidos (5 pares EN <-> PT)
   const matchData = useMemo(() => {
-    const sourcePool = deckFiltered.length >= 5 ? deckFiltered : state.cards;
+    const activeAll = state.cards.filter((c) => !c.suspended);
+    const sourcePool = activeDeckCards.length >= 5 ? activeDeckCards : activeAll;
     if (sourcePool.length < 4) return null;
     const size = Math.min(5, sourcePool.length);
     const offset = (matchRound * size) % sourcePool.length;
@@ -337,7 +352,7 @@ export function AnkiModule({
       d.setDate(d.getDate() + i);
       const next = new Date(d.getTime() + 86400000);
       const count = state.cards.filter((c) => {
-        if (c.state === 0) return false;
+        if (c.suspended || c.state === 0) return false;
         const t = new Date(c.due).getTime();
         return i === 0 ? t < next.getTime() : t >= d.getTime() && t < next.getTime();
       }).length;
@@ -486,7 +501,7 @@ export function AnkiModule({
           <span className="page-kicker">REPETIÇÃO ESPAÇADA · FSRS-5 + MODO CLOZEMASTER</span>
           <h1 className="page-title">Anki · Revisão Espaçada</h1>
           <p className="page-desc">
-            Revise suas expressões com FSRS-5 ({DAILY_NEW_BASE} novos/dia) ou treine reconhecimento rápido em frases reais no modo Clozemaster.
+            Revise suas expressões com FSRS-5 ({dailyNewBase} novos/dia · priorizando revisões atrasadas) ou treine reconhecimento rápido em frases reais no modo Clozemaster.
           </p>
         </div>
       </div>
@@ -621,7 +636,7 @@ export function AnkiModule({
                     </span>
                     <button
                       className="btn btn-soft btn-sm"
-                      onClick={() => speakEnglish(currentCard.context || currentCard.term)}
+                      onClick={() => sayEn(currentCard.context || currentCard.term)}
                       title="Ouvir frase"
                     >
                       <Volume2 size={14} /> Ouvir
@@ -1009,6 +1024,7 @@ export function AnkiModule({
                           <div className="row-gap">
                             <strong style={{ fontSize: 15.5, color: 'var(--brand-ink)' }}>{c.term}</strong>
                             <span className="badge b-neutral">{c.deck}</span>
+                            {c.suspended && <span className="badge b-neutral">Suspenso</span>}
                             {c.lapses >= 2 && <span className="badge b-exam">Difícil ({c.lapses})</span>}
                             {isCardMastered(c) && <span className="badge b-ok">Dominado ({c.scheduledDays}d)</span>}
                           </div>

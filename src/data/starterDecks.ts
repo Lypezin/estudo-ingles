@@ -160,5 +160,7 @@ export const ALL_DECKS: DeckName[] = [
   'Jogos, RPG & Interfaces',
   'Filmes & Legendas EN',
   'Alta Frequência B1→C1',
+  'Tecnologia & Programação',
+  'Multi-Sentidos & Phrasal Verbs',
   'Minhas Minerações'
 ];

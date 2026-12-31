@@ -1,3 +1,4 @@
+export type CefrLevel = 'A1' | 'A2' | 'B1' | 'B2' | 'C1';
 export type CardState = 0 | 1 | 2 | 3; // 0=New, 1=Learning, 2=Review, 3=Relearning
 export type Rating = 1 | 2 | 3 | 4; // 1=Again, 2=Hard, 3=Good, 4=Easy
 
@@ -6,6 +7,8 @@ export type DeckName =
   | 'Jogos, RPG & Interfaces'
   | 'Filmes & Legendas EN'
   | 'Alta Frequência B1→C1'
+  | 'Tecnologia & Programação'
+  | 'Multi-Sentidos & Phrasal Verbs'
   | 'Minhas Minerações';
 
 export interface SRSCard {
@@ -14,8 +17,17 @@ export interface SRSCard {
   term: string;
   context: string;
   meaning: string;
+  altMeanings?: string[];
+  partOfSpeech?: string;
   notes?: string;
-  source: 'Diagnóstico' | 'Jogo' | 'Legenda' | 'Texto' | 'Mineração';
+  tags?: string[];
+  level?: CefrLevel;
+  relatedExpressions?: string[];
+  synonyms?: string[];
+  antonyms?: string[];
+  collocations?: string[];
+  source: 'Diagnóstico' | 'Jogo' | 'Legenda' | 'Texto' | 'Mineração' | 'Tecnologia' | 'Aula';
+  suspended?: boolean;
   // FSRS Scheduling State
   state: CardState;
   due: string; // ISO timestamp
@@ -27,13 +39,16 @@ export interface SRSCard {
   lapses: number;
   lastReview: string | null;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface ReviewRecord {
+  id?: string;
   cardId: string;
   rating: Rating;
   at: string; // ISO timestamp
   wasNew?: boolean;
+  prevState?: CardState;
 }
 
 export interface QuizQuestion {
@@ -43,11 +58,223 @@ export interface QuizQuestion {
   e: string;
 }
 
+// =============================================================================
+// EXERCÍCIOS MODULARES & BANCO DE QUESTÕES
+// =============================================================================
+export type ExerciseType =
+  | 'multiple_choice'
+  | 'true_false'
+  | 'word_match'
+  | 'meaning_match'
+  | 'sentence_cloze'
+  | 'context_interpretation'
+  | 'main_idea'
+  | 'detail'
+  | 'inference'
+  | 'condition'
+  | 'exception'
+  | 'chronological_order'
+  | 'dialogue'
+  | 'instruction_analysis'
+  | 'idiom_recognition'
+  | 'menu_description'
+  | 'paraphrase'
+  | 'non_literal';
+
+export type ErrorCause =
+  | 'vocabulary'
+  | 'grammar'
+  | 'interpretation'
+  | 'false_cognate'
+  | 'condition_exception'
+  | 'verb_tense'
+  | 'literal_translation'
+  | 'detail_attention'
+  | 'idiom';
+
+export interface ExerciseItem {
+  id: string;
+  level: CefrLevel;
+  week?: number;
+  skillId: string;
+  topic: string;
+  type: ExerciseType;
+  prompt: string;
+  passage?: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+  wrongReasons?: string[];
+  defaultErrorCause: ErrorCause;
+  difficulty: 1 | 2 | 3 | 4 | 5;
+  recommendedSec: number;
+  sourceNote?: string;
+}
+
+export interface ExerciseAttempt {
+  id: string;
+  questionId: string;
+  skillId: string;
+  level: CefrLevel;
+  sessionId?: string;
+  pickedIndex: number;
+  correct: boolean;
+  firstAttempt: boolean;
+  usedHint: boolean;
+  usedTranslation: boolean;
+  revealedBeforeAnswer?: boolean;
+  responseSec: number;
+  at: string;
+}
+
+export interface ErrorNotebookEntry {
+  id: string;
+  questionId: string;
+  skillId: string;
+  topic: string;
+  level: CefrLevel;
+  prompt: string;
+  pickedText: string;
+  correctText: string;
+  probableCause: ErrorCause;
+  explanation: string;
+  count: number;
+  resolved: boolean;
+  createdAt: string;
+  lastSeenAt: string;
+  lastReviewedAt?: string;
+}
+
+// =============================================================================
+// ÁRVORE DE CONHECIMENTOS & DOMÍNIO
+// =============================================================================
+export type SkillStatus =
+  | 'not_started'
+  | 'introduced'
+  | 'learning'
+  | 'consolidating'
+  | 'mastered'
+  | 'needs_review';
+
+export interface SkillNode {
+  id: string;
+  name: string;
+  category: string;
+  level: CefrLevel;
+  week: number;
+  prerequisites: string[];
+  explanation: string;
+  relatedContent: string[];
+}
+
+export interface SkillProgress {
+  skillId: string;
+  status: SkillStatus;
+  attempts: number;
+  correct: number;
+  firstTryCorrect: number;
+  distinctDays: number;
+  unseenCorrect: number;
+  accuracyPct: number;
+  lastReviewedAt: string | null;
+  nextRecommendedAt: string | null;
+}
+
+// =============================================================================
+// DICIONÁRIO PESSOAL UNIFICADO
+// =============================================================================
+export type LexiconStatus =
+  | 'unknown'
+  | 'encountered'
+  | 'learning'
+  | 'familiar'
+  | 'consolidated'
+  | 'needs_review'
+  | 'ignored';
+
+export interface LexiconEntry {
+  word: string; // normalizada
+  display: string;
+  status: LexiconStatus;
+  meaning: string;
+  senses?: string[];
+  partOfSpeech?: string;
+  phonetic?: string;
+  exposures: number;
+  examples: { en: string; pt?: string; source: string }[];
+  family?: string[];
+  firstSeenAt: string;
+  updatedAt: string;
+}
+
+// =============================================================================
+// IMERSÃO EXTERNA, HISTÓRICO DE LEITURA, LEGENDAS & MÍDIA
+// =============================================================================
+export type ImmersionCategory =
+  | 'Jogo'
+  | 'Filme'
+  | 'Série'
+  | 'Livro'
+  | 'Artigo'
+  | 'Canal'
+  | 'Documentação';
+
+export type ImmersionShelf = 'want' | 'consuming' | 'completed' | 'favorite' | 'dropped';
+
+export interface ImmersionRecord {
+  id: string;
+  title: string;
+  category: ImmersionCategory;
+  level: CefrLevel;
+  shelf: ImmersionShelf;
+  progressText: string; // ex: "Ep 4/10", "Cap 3", "12h jogadas"
+  minutesLogged: number;
+  languageUsed: string; // ex: "EN", "EN + Legenda EN"
+  subtitlesUsed: string;
+  selfComprehension: 1 | 2 | 3 | 4 | 5;
+  wordsFound: string[];
+  notes: string;
+  startedAt: string;
+  completedAt?: string;
+  updatedAt: string;
+}
+
+export interface ReadingHistoryEntry {
+  id: string;
+  textId: string;
+  title: string;
+  level: string;
+  wordCount: number;
+  elapsedSec: number;
+  presentationWpm: number;
+  comprehensionPct: number | null; // null se não havia quiz ou não respondeu
+  verifiedWpm: number | null; // somente quando comprehensionPct >= 75
+  lookupsCount: number;
+  mode: 'intensive' | 'extensive' | 'no_translation' | 'focus';
+  at: string;
+}
+
+export interface SubtitleHistoryEntry {
+  id: string;
+  sceneId: string;
+  title: string;
+  level: string;
+  passNumber: 1 | 2 | 3;
+  presentationWpm: number;
+  comprehensionPct: number | null;
+  verifiedWpm: number | null;
+  lookupsCount: number;
+  at: string;
+}
+
+// =============================================================================
+// SESSÕES, CRONÔMETRO GLOBAL, AVALIAÇÕES & CONFIGURAÇÕES
+// =============================================================================
 export interface WeekCurriculum {
   w: number;
   title: string;
   focus: string;
-  tier: 'A1' | 'A2' | 'B1' | 'B2' | 'C1';
+  tier: CefrLevel;
   guide: string;
   trap: string;
   ex: {
@@ -86,6 +313,26 @@ export interface StudySession {
   label: string;
 }
 
+export type SessionStageId = 'vocab' | 'lesson' | 'exercises' | 'comprehension' | 'review';
+
+export interface SessionRecord {
+  sessionId: string;
+  completedAt: string;
+  plannedMin: number;
+  actualMin: number;
+  pace: '60' | '25';
+  creditedDay: string; // YYYY-MM-DD (America/Sao_Paulo)
+}
+
+export interface GlobalTimerState {
+  sessionId: string;
+  stageId: SessionStageId;
+  label: string;
+  durationSec: number;
+  accumulatedSec: number;
+  startedAt: string | null; // ISO timestamp quando rodando
+}
+
 export interface MonthEval {
   read?: string;
   game?: string;
@@ -94,18 +341,62 @@ export interface MonthEval {
   note?: string;
 }
 
+export interface StructuredAssessmentResult {
+  id: string;
+  kind: 'diagnostic' | 'monthly' | 'quarterly';
+  periodKey: string; // ex: "diag-2027-01-01", "month-1", "q-1"
+  score: number;
+  total: number;
+  pct: number;
+  estimatedLevel: CefrLevel;
+  byCategory: Record<string, { correct: number; total: number }>;
+  weakSkills: string[];
+  strongSkills: string[];
+  suggestedWeek: number;
+  at: string;
+}
+
 export interface DailyActivity {
   studyMin: number;
+  plannedMin?: number;
   immersionMin: number;
   reviews: number;
   wordsRead: number;
+  exercisesDone?: number;
 }
 
 export interface PlacementResult {
-  level: 'A1' | 'A2' | 'B1' | 'B2' | 'C1';
+  level: CefrLevel;
   score: number;
   total: number;
+  byCategory?: Record<string, { correct: number; total: number }>;
+  weakAreas?: string[];
+  suggestedWeek?: number;
   at: string;
+}
+
+export type InterfaceLanguageLevel = 'pt_full' | 'pt_reduced' | 'en_prompts' | 'en_mostly';
+export type RecFeedbackRating = 'too_easy' | 'adequate' | 'too_hard' | 'uninteresting' | 'useful';
+
+export interface UserSettings {
+  fontScale: number; // 15..22
+  audioVoiceName: string; // '' = auto
+  audioRate: number; // 0.75..1.25
+  standardDurations: Record<SessionStageId, number>; // soma 60
+  expressDurations: Record<SessionStageId, number>; // soma 25
+  dailyNewCardLimit: number; // padrão 10
+  vocabGoal: number; // padrão 1500
+  restDays: number[]; // [0] = domingo
+  interfaceLang: InterfaceLanguageLevel;
+  translationSupport: 'full' | 'blur' | 'minimal';
+  difficultyBias: -1 | 0 | 1; // -1 mais leve, 0 adaptativo, +1 mais desafiador
+  notificationsEnabled: boolean;
+  masteryThresholds: {
+    reviewBelow: number; // 60
+    masteryFrom: number; // 85
+    minDistinctDays: number; // 2
+    minUnseenAttempts: number; // 3
+  };
 }
 
 export interface AppState {
@@ -115,21 +406,37 @@ export interface AppState {
   theme: 'day' | 'night';
   autoSpeak: boolean;
   done: Record<string, boolean>;
+  sessionRecords: Record<string, SessionRecord>;
   stepDone: Record<string, boolean>;
   notes: Record<string, string>;
   quiz: Record<string, number>;
   evals: Record<number, MonthEval>;
   cards: SRSCard[];
+  deletedCardIds: string[];
   reviewLogs: ReviewRecord[];
-  activity: Record<string, DailyActivity>; // key = YYYY-MM-DD (real calendar day)
+  activity: Record<string, DailyActivity>; // key = YYYY-MM-DD (America/Sao_Paulo)
   bestWpm: number;
   bestReadingWpm?: number;
   wordsReadTotal: number;
-  knownWords: string[];
+  knownWords: string[]; // legado preservado + sincronizado com lexicon
+  lexicon: Record<string, LexiconEntry>;
   placement?: PlacementResult;
+  placementHistory: PlacementResult[];
+  assessments: StructuredAssessmentResult[];
+  exerciseAttempts: ExerciseAttempt[];
+  errorNotebook: Record<string, ErrorNotebookEntry>;
+  readingHistory: ReadingHistoryEntry[];
+  subtitleHistory: SubtitleHistoryEntry[];
+  readingBookmarks: Record<string, { scrollPct: number; favorite: boolean; completed: boolean; updatedAt: string }>;
+  immersionLog: ImmersionRecord[];
+  mediaPositions: Record<string, { timeSec: number; delaySec: number; bookmarks: { timeSec: number; label: string }[]; updatedAt: string }>;
+  recommendationFeedback: Record<string, { rating: RecFeedbackRating; at: string }>;
+  activeTimer: GlobalTimerState | null;
+  settings: UserSettings;
   savedTexts: { id: string; title: string; level: string; content: string; createdAt: string }[];
+  onboardingCompleted?: boolean;
 }
 
-export type SyncStatus = 'local' | 'connecting' | 'synced' | 'syncing' | 'error';
+export type SyncStatus = 'local' | 'connecting' | 'synced' | 'syncing' | 'offline' | 'error';
 
-export type NavTab = 'today' | 'anki' | 'reader' | 'subtitles' | 'schedule' | 'progress';
+export type NavTab = 'today' | 'learn' | 'practice' | 'vocab' | 'immersion' | 'progress';
