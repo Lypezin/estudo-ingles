@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, CheckCircle2, Compass, Plus, Volume2, ArrowRight } from 'lucide-react';
 import type { AppState, DeckName, SRSCard } from '../types';
 import { STORY_CAMPAIGN } from '../data/storyCampaign';
@@ -6,17 +6,22 @@ import { shuffleOptionsWithAnswer, speakEnglish } from '../lib/utils';
 
 interface Props {
   state: AppState;
+  initialChapterId?: string;
   onRecordStoryChapter: (chapterId: string, payload: { paragraphIndex?: number; choiceId?: string; completed?: boolean }) => void;
   onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; source: SRSCard['source'] }) => void;
 }
 
-export function StoryCampaignModule({ state, onRecordStoryChapter, onAddCard }: Props) {
+export function StoryCampaignModule({ state, initialChapterId, onRecordStoryChapter, onAddCard }: Props) {
   const storyProg = state.storyProgress || {};
   const completedCount = STORY_CAMPAIGN.filter((ch) => storyProg[ch.id]?.completed).length;
   const firstUnread = STORY_CAMPAIGN.find((ch) => !storyProg[ch.id]?.completed) || STORY_CAMPAIGN[0];
 
-  const [selectedId, setSelectedId] = useState<string>(firstUnread.id);
+  const [selectedId, setSelectedId] = useState<string>(initialChapterId || firstUnread.id);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (initialChapterId) setSelectedId(initialChapterId);
+  }, [initialChapterId]);
 
   const chapter = useMemo(
     () => STORY_CAMPAIGN.find((c) => c.id === selectedId) || STORY_CAMPAIGN[0],

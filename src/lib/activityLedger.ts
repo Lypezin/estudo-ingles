@@ -176,7 +176,14 @@ export function syncActivityWithEvents(
   events: StudyActivityEvent[] = []
 ): Record<string, DailyActivity> {
   const fromEvents = computeDailyBreakdownFromEvents(events);
-  const allDays = new Set<string>([...Object.keys(baseActivity || {}), ...Object.keys(fromEvents)]);
+  // Qualquer data que possua evento (mesmo marcado como deleted: true) deve refletir o livro-razão,
+  // impedindo que minutos removidos fiquem "presos" no activity[day].
+  const daysTouchedByEvents = new Set<string>(events.map((e) => e.date).filter(Boolean));
+  const allDays = new Set<string>([
+    ...Object.keys(baseActivity || {}),
+    ...Object.keys(fromEvents),
+    ...daysTouchedByEvents
+  ]);
   const next: Record<string, DailyActivity> = {};
 
   for (const day of allDays) {
@@ -198,6 +205,15 @@ export function syncActivityWithEvents(
         independentMin: ev.independentMin,
         immersionMin: ev.immersionMin,
         plannedMin: Math.max(prev.plannedMin || 0, ev.plannedMin)
+      };
+    } else if (daysTouchedByEvents.has(day)) {
+      next[day] = {
+        ...prev,
+        studyMin: 0,
+        timedMin: 0,
+        manualMin: 0,
+        independentMin: 0,
+        immersionMin: 0
       };
     } else {
       next[day] = prev;

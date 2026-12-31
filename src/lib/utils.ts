@@ -1,4 +1,5 @@
-import { saoPauloTodayISO } from './timezone';
+import type { PausePeriod } from '../types';
+import { isDateInPausePeriod, saoPauloTodayISO } from './timezone';
 
 export function pad(n: number): string {
   return String(n).padStart(2, '0');
@@ -9,13 +10,14 @@ export function plural(count: number, singular: string, pluralForm: string): str
 }
 
 /**
- * Calcula sequência de dias ativos protegendo os dias de descanso configurados (domingo = 0 por padrão),
- * sempre no calendário de America/Sao_Paulo independente do fuso do dispositivo.
+ * Calcula sequência de dias ativos protegendo os dias de descanso configurados (domingo = 0 por padrão)
+ * e períodos de pausa/férias registrados, sempre no calendário de America/Sao_Paulo.
  */
 export function computeStudyStreak(
   activity: Record<string, { studyMin?: number; immersionMin?: number; reviews?: number; wordsRead?: number; exercisesDone?: number }>,
   restDays: number[] = [0],
-  now = new Date()
+  now = new Date(),
+  pausePeriods: PausePeriod[] = []
 ): { current: number; longest: number; todayMin: number } {
   const isActive = (iso: string) => {
     const a = activity[iso];
@@ -42,7 +44,7 @@ export function computeStudyStreak(
     const iso = cursor.toISOString().slice(0, 10);
     if (isActive(iso)) {
       current++;
-    } else if (!restDays.includes(cursor.getUTCDay())) {
+    } else if (!restDays.includes(cursor.getUTCDay()) && !isDateInPausePeriod(iso, pausePeriods)) {
       break;
     }
     cursor.setUTCDate(cursor.getUTCDate() - 1);
@@ -59,7 +61,7 @@ export function computeStudyStreak(
     if (isActive(iso)) {
       run++;
       if (run > longest) longest = run;
-    } else if (!restDays.includes(d.getUTCDay())) {
+    } else if (!restDays.includes(d.getUTCDay()) && !isDateInPausePeriod(iso, pausePeriods)) {
       run = 0;
     }
   }

@@ -162,13 +162,14 @@ export function ReaderModule({
   onSaveText,
   onNotify
 }: Props) {
-  const initialReading =
-    (initialTextId && GRADED_READINGS.find((r) => r.id === initialTextId)) || GRADED_READINGS[0];
+  const initialGraded = initialTextId ? GRADED_READINGS.find((r) => r.id === initialTextId) : undefined;
+  const initialSaved = !initialGraded && initialTextId ? state.savedTexts.find((t) => t.id === initialTextId) : undefined;
+  const initialReading = initialGraded || GRADED_READINGS[0];
 
-  const [activeId, setActiveId] = useState<string>(initialReading.id);
-  const [title, setTitle] = useState(initialReading.title);
-  const [level, setLevel] = useState<string>(initialReading.level);
-  const [text, setText] = useState(initialReading.content);
+  const [activeId, setActiveId] = useState<string>(initialSaved ? initialSaved.id : initialReading.id);
+  const [title, setTitle] = useState(initialSaved ? initialSaved.title : initialReading.title);
+  const [level, setLevel] = useState<string>(initialSaved ? initialSaved.level : initialReading.level);
+  const [text, setText] = useState(initialSaved ? initialSaved.content : initialReading.content);
   const [editMode, setEditMode] = useState(false);
 
   // Biblioteca offline de livros .EPUB (IndexedDB) + capítulo ativo
@@ -247,15 +248,26 @@ export function ReaderModule({
     [activeId]
   );
 
-  // Carrega texto quando deep-link mudar
+  // Carrega texto quando deep-link mudar (suporta tanto biblioteca graduada quanto textos salvos/capturados)
   useEffect(() => {
     if (!initialTextId) return;
-    const match = GRADED_READINGS.find((r) => r.id === initialTextId);
-    if (match && match.id !== activeId) {
-      openGradedReading(match);
+    const matchGraded = GRADED_READINGS.find((r) => r.id === initialTextId);
+    if (matchGraded && matchGraded.id !== activeId) {
+      openGradedReading(matchGraded);
+      return;
+    }
+    const matchSaved = state.savedTexts.find((t) => t.id === initialTextId);
+    if (matchSaved && matchSaved.id !== activeId) {
+      resetReadingSession();
+      setActiveEpubBook(null);
+      setActiveId(matchSaved.id);
+      setTitle(matchSaved.title);
+      setLevel(matchSaved.level);
+      setText(matchSaved.content);
+      setEditMode(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialTextId]);
+  }, [initialTextId, state.savedTexts]);
 
   useEffect(() => {
     let cancelled = false;
@@ -417,6 +429,18 @@ export function ReaderModule({
     }
     return out;
   }, [text]);
+
+  // Pré-computa âncoras de parágrafo em O(N) para Retomar §N sem custo O(N²) em capítulos longos
+  const paraBreakByTokenIndex = useMemo(() => {
+    const map = new Map<number, number>();
+    let paraNum = 1;
+    for (let i = 0; i < tokens.length; i++) {
+      if (!tokens[i].isWord && /\n\s*\n/.test(tokens[i].text)) {
+        map.set(i, paraNum++);
+      }
+    }
+    return map;
+  }, [tokens]);
 
   const wordCount = useMemo(() => tokens.filter((t) => t.isWord).length, [tokens]);
   const coverage = useMemo(
@@ -1109,12 +1133,12 @@ export function ReaderModule({
                   </div>
                 )}
               </div>
-              <div className="reader-prose" style={{ fontSize: `${fontSize}px` }} onMouseUp={handleProseMouseUp}>
+              <div id="reader-p-0" className="reader-prose" style={{ fontSize: `${fontSize}px` }} onMouseUp={handleProseMouseUp}>
                 {tokens.map((tk, i) => {
                   if (!tk.isWord) {
-                    const isBreak = /\n\s*\n/.test(tk.text);
-                    return isBreak ? (
-                      <span key={i} id={`reader-p-${tokens.slice(0, i).filter((x) => !x.isWord && /\n\s*\n/.test(x.text)).length + 1}`}>
+                    const paraAnchor = paraBreakByTokenIndex.get(i);
+                    return paraAnchor !== undefined ? (
+                      <span key={i} id={`reader-p-${paraAnchor}`}>
                         {tk.text}
                       </span>
                     ) : (

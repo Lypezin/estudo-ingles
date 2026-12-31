@@ -165,7 +165,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
     const studyHours = Number((totalStudyMin / 60).toFixed(1));
     const plannedHours = Number((totalPlannedMin / 60).toFixed(1));
     const immersionHours = Number((totalImmersionMin / 60).toFixed(1));
-    const streak = computeStudyStreak(state.activity, state.settings.restDays);
+    const streak = computeStudyStreak(state.activity, state.settings.restDays, new Date(), state.pausePeriods || []);
 
     // Evolução receptiva por nível A1..C1
     const levelBreakdown = LEVELS.map((lv) => {

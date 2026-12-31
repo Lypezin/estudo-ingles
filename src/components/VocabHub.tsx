@@ -65,7 +65,7 @@ export function VocabHub({
 }: Props) {
   const [subView, setSubView] = useState<VocabSubView>(initialSubView);
   const [explorerTab, setExplorerTab] = useState<'senses' | 'families' | 'confusables'>('senses');
-  const [explorerQuery, setExplorerQuery] = useState('');
+  const [explorerQuery, setExplorerQuery] = useState(initialSubView === 'explorer' ? initialSearch : '');
   const [dictQuery, setDictQuery] = useState(initialSubView === 'dictionary' ? initialSearch : '');
   const [dictStatus, setDictStatus] = useState<'ALL' | LexiconStatus>('ALL');
   const [newWord, setNewWord] = useState('');

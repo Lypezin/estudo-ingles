@@ -66,6 +66,7 @@ interface DeepLinkState {
   immersionGuideLevel?: CefrLevel;
   immersionTextId?: string;
   immersionSceneId?: string;
+  immersionChapterId?: string;
 }
 
 export function App() {
@@ -108,8 +109,15 @@ export function App() {
   }, [liveTodayIso, store]);
 
   const sched = useMemo(
-    () => analyzeScheduleForToday(SESSIONS, state.done, state.settings.restDays, new Date(`${liveTodayIso}T12:00:00-03:00`)),
-    [state.done, state.settings.restDays, liveTodayIso]
+    () =>
+      analyzeScheduleForToday(
+        SESSIONS,
+        state.done,
+        state.settings.restDays,
+        new Date(`${liveTodayIso}T12:00:00-03:00`),
+        state.pausePeriods || []
+      ),
+    [state.done, state.settings.restDays, state.pausePeriods, liveTodayIso]
   );
 
   const [tab, setTab] = useState<NavTab>('today');
@@ -377,6 +385,22 @@ export function App() {
         setTab('learn');
         goTop();
         break;
+      case 'decoder':
+        openInDecoder(target.sentence);
+        break;
+      case 'tech':
+        setDeepLink((d) => ({ ...d, tick: d.tick + 1, learnSub: 'tech' }));
+        setTab('learn');
+        goTop();
+        break;
+      case 'gamelab':
+        openGameLab();
+        break;
+      case 'story':
+        setDeepLink((d) => ({ ...d, tick: d.tick + 1, immersionSub: 'story', immersionChapterId: target.chapterId }));
+        setTab('immersion');
+        goTop();
+        break;
       case 'reading':
         openReaderText(target.textId);
         break;
@@ -390,6 +414,11 @@ export function App() {
         break;
       case 'vocab_dict':
         setDeepLink((d) => ({ ...d, tick: d.tick + 1, vocabSub: 'dictionary', vocabSearch: target.query }));
+        setTab('vocab');
+        goTop();
+        break;
+      case 'vocab_explorer':
+        setDeepLink((d) => ({ ...d, tick: d.tick + 1, vocabSub: 'explorer', vocabSearch: target.query }));
         setTab('vocab');
         goTop();
         break;
@@ -726,6 +755,7 @@ export function App() {
               initialGuideLevel={deepLink.immersionGuideLevel}
               initialTextId={deepLink.immersionTextId}
               initialSceneId={deepLink.immersionSceneId}
+              initialChapterId={deepLink.immersionChapterId}
               onAddCard={store.addCard}
               onRecordReading={store.recordReadingSession}
               onSaveReadingPosition={store.saveReadingPosition}

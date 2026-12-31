@@ -7,6 +7,7 @@ import { SKILL_BY_ID, SKILL_TREE } from '../data/skills';
 import {
   computeDailyBreakdownFromEvents,
   computeLexicalMetrics,
+  getSessionTimedSeconds,
   mergeActivityEvents,
   mergeOverlappingIntervalsSec,
   syncActivityWithEvents
@@ -33,7 +34,8 @@ import {
   mergeAppStates,
   parseAndPreviewBackup
 } from '../lib/syncMerge';
-import { analyzeScheduleForToday, buildScheduleIcs } from '../lib/timezone';
+import { analyzeScheduleForToday, buildScheduleIcs, getSessionStatus, isDateInPausePeriod } from '../lib/timezone';
+import { getDeepLessonForWeek } from '../data/lessons';
 import { computeStudyStreak, parseTimedSubtitles, plural, shuffleOptionsWithAnswer } from '../lib/utils';
 import { createDefaultState, getTimerElapsedSec, hydrateState } from '../store/useLexisStore';
 import type { ExerciseAttempt, GlobalTimerState, SRSCard, StudyActivityEvent } from '../types';
@@ -841,5 +843,138 @@ describe('Parser de Legendas .SRT/.VTT e Sequência com Domingo Livre', () => {
     expect(formatIntervalLabel(1051200)).toBe('2 anos');
     expect(plural(1, 'palavra', 'palavras')).toBe('1 palavra');
     expect(plural(3, 'sessão', 'sessões')).toBe('3 sessões');
+  });
+});
+
+describe('Regressão — Auditoria Forense de Bugs & Qualidade Linguística', () => {
+  it('deletar o último evento do dia zera minutos no activity sem apagar reviews/wordsRead', () => {
+    const baseActivity = {
+      '2027-01-05': {
+        studyMin: 45,
+        timedMin: 30,
+        manualMin: 15,
+        independentMin: 0,
+        plannedMin: 60,
+        immersionMin: 20,
+        reviews: 12,
+        wordsRead: 350,
+        exercisesDone: 4
+      }
+    };
+    const deletedEvents: StudyActivityEvent[] = [
+      {
+        id: 'ev-del-1',
+        kind: 'manual_session',
+        date: '2027-01-05',
+        startedAt: '2027-01-05T14:00:00Z',
+        endedAt: '2027-01-05T14:15:00Z',
+        durationSec: 900,
+        durationMin: 15,
+        label: 'Sessão removida',
+        source: 'manual',
+        version: 2,
+        updatedAt: '2027-01-05T15:00:00Z',
+        deleted: true
+      },
+      {
+        id: 'ev-del-2',
+        kind: 'immersion',
+        date: '2027-01-05',
+        startedAt: '2027-01-05T16:00:00Z',
+        endedAt: '2027-01-05T16:20:00Z',
+        durationSec: 1200,
+        durationMin: 20,
+        label: 'Imersão removida',
+        source: 'immersion',
+        version: 2,
+        updatedAt: '2027-01-05T16:30:00Z',
+        deleted: true
+      }
+    ];
+    const synced = syncActivityWithEvents(baseActivity, deletedEvents);
+    expect(synced['2027-01-05'].studyMin).toBe(0);
+    expect(synced['2027-01-05'].timedMin).toBe(0);
+    expect(synced['2027-01-05'].manualMin).toBe(0);
+    expect(synced['2027-01-05'].immersionMin).toBe(0);
+    // Preserva contadores não-temporais do dia
+    expect(synced['2027-01-05'].reviews).toBe(12);
+    expect(synced['2027-01-05'].wordsRead).toBe(350);
+    expect(synced['2027-01-05'].exercisesDone).toBe(4);
+    expect(synced['2027-01-05'].plannedMin).toBe(60);
+  });
+
+  it('getSessionTimedSeconds reflete edições e exclusões de eventos cronometrados sem deixar saldo fantasma', () => {
+    const events: StudyActivityEvent[] = [
+      {
+        id: 'ev-t1',
+        kind: 'timed_stage',
+        date: '2027-01-05',
+        startedAt: '2027-01-05T14:00:00Z',
+        endedAt: '2027-01-05T14:15:00Z',
+        durationSec: 900,
+        durationMin: 15,
+        sessionId: '2027-01-05',
+        label: 'Vocabulário',
+        source: 'timer',
+        version: 1,
+        updatedAt: '2027-01-05T14:15:00Z'
+      }
+    ];
+    expect(getSessionTimedSeconds(events, '2027-01-05')).toBe(900);
+    const deleted = events.map((e) => ({ ...e, deleted: true }));
+    expect(getSessionTimedSeconds(deleted, '2027-01-05')).toBe(0);
+  });
+
+  it('pausePeriods protege constância, marca status paused e exclui férias de delayedSessions', () => {
+    const pauses = [{ id: 'p1', startDate: '2027-01-04', endDate: '2027-01-09', label: 'Viagem' }];
+    // Funciona mesmo se datas vierem invertidas
+    expect(isDateInPausePeriod('2027-01-06', [{ id: 'p2', startDate: '2027-01-09', endDate: '2027-01-04', label: 'Invertida' }])).toBe(true);
+
+    const jan6 = SESSIONS.find((s) => s.id === '2027-01-06')!;
+    expect(getSessionStatus(jan6, {}, '2027-01-12', pauses)).toBe('paused');
+
+    const snap = analyzeScheduleForToday(
+      SESSIONS,
+      { '2027-01-01': true, '2027-01-02': true },
+      [0],
+      new Date('2027-01-11T15:00:00Z'),
+      pauses
+    );
+    expect(snap.delayedSessions.some((s) => s.id >= '2027-01-04' && s.id <= '2027-01-09')).toBe(false);
+    expect(snap.delayedSessions.length).toBe(0);
+
+    const snapDuringPause = analyzeScheduleForToday(
+      SESSIONS,
+      {},
+      [0],
+      new Date('2027-01-06T15:00:00Z'),
+      pauses
+    );
+    expect(snapDuringPause.isPausedToday).toBe(true);
+
+    // Constância protegida durante pausa registrada (01-02 ativos, 03 dom livre, 04-09 pausa, 11 ativo)
+    const activity = {
+      '2027-01-01': { studyMin: 60, immersionMin: 0, reviews: 10, wordsRead: 0 },
+      '2027-01-02': { studyMin: 60, immersionMin: 0, reviews: 10, wordsRead: 0 },
+      '2027-01-11': { studyMin: 60, immersionMin: 0, reviews: 10, wordsRead: 0 }
+    };
+    const streak = computeStudyStreak(activity, [0], new Date('2027-01-11T15:00:00Z'), pauses);
+    expect(streak.current).toBe(3);
+  });
+
+  it('nenhuma das 53 aulas profundas contém rascunho/autocorreção quebrada nos exemplos EN', () => {
+    for (let w = 0; w <= 52; w++) {
+      const lesson = getDeepLessonForWeek(w);
+      const allExamples = [
+        lesson.examples.simple[0],
+        lesson.examples.intermediate[0],
+        lesson.examples.game[0],
+        lesson.examples.movie[0],
+        lesson.examples.tech[0]
+      ];
+      for (const ex of allExamples) {
+        expect(ex).not.toMatch(/\?\s*No,\s+/i);
+      }
+    }
   });
 });

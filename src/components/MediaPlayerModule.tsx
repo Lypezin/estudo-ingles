@@ -145,33 +145,29 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
   };
 
   const adjustDelay = (delta: number) => {
-    setDelaySec((prev) => {
-      const next = Number((prev + delta).toFixed(1));
-      if (mediaKey && videoRef.current) {
-        onSaveMediaPosition(mediaKey, {
-          timeSec: Math.floor(videoRef.current.currentTime),
-          delaySec: next,
-          ptDelaySec,
-          bookmarks
-        });
-      }
-      return next;
-    });
+    const next = Number((delaySec + delta).toFixed(1));
+    setDelaySec(next);
+    if (mediaKey && videoRef.current) {
+      onSaveMediaPosition(mediaKey, {
+        timeSec: Math.floor(videoRef.current.currentTime),
+        delaySec: next,
+        ptDelaySec,
+        bookmarks
+      });
+    }
   };
 
   const adjustPtDelay = (delta: number) => {
-    setPtDelaySec((prev) => {
-      const next = Number((prev + delta).toFixed(1));
-      if (mediaKey && videoRef.current) {
-        onSaveMediaPosition(mediaKey, {
-          timeSec: Math.floor(videoRef.current.currentTime),
-          delaySec,
-          ptDelaySec: next,
-          bookmarks
-        });
-      }
-      return next;
-    });
+    const next = Number((ptDelaySec + delta).toFixed(1));
+    setPtDelaySec(next);
+    if (mediaKey && videoRef.current) {
+      onSaveMediaPosition(mediaKey, {
+        timeSec: Math.floor(videoRef.current.currentTime),
+        delaySec,
+        ptDelaySec: next,
+        bookmarks
+      });
+    }
   };
 
   const handlePauseOrSeekSave = () => {
@@ -471,7 +467,15 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
                 </button>
                 <button
                   className={`btn btn-sm ${loopB !== null ? 'btn-primary' : 'btn-soft'}`}
-                  onClick={() => setLoopB(videoRef.current?.currentTime ?? currentTime)}
+                  onClick={() => {
+                    const t = videoRef.current?.currentTime ?? currentTime;
+                    if (loopA !== null && t < loopA) {
+                      setLoopB(loopA);
+                      setLoopA(t);
+                    } else {
+                      setLoopB(t);
+                    }
+                  }}
                 >
                   B: {loopB !== null ? formatClock(Math.floor(loopB)) : 'Marcar'}
                 </button>

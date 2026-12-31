@@ -56,7 +56,7 @@ export const Q2Q4_REMAINING_PART2: Record<number, Partial<DeepLessonUnit>> = {
       simple: ["I shouldn't have stayed up so late.", 'Eu não deveria ter ficado acordado tão tarde (arrependimento).'],
       intermediate: ['The retry storm might have saturated the connection pool.', 'A tempestade de retentativas pode ter saturado o pool de conexões.'],
       game: ['"You could\'ve warned me about the ambush!" — "I would\'ve, if the radio hadn\'t died."', '"Você poderia ter me avisado da emboscada!" — "Eu teria avisado, se o rádio não tivesse morrido."'],
-      movie: ["Look at the dust on this shelf — nobody can't? No, nobody could've touched it for years.", 'Olhe a poeira nesta prateleira — ninguém poderia ter tocado nela por anos.'],
+      movie: ["Look at the dust on this shelf — nobody could've touched it for years.", 'Olhe a poeira nesta prateleira — ninguém poderia ter tocado nela por anos.'],
       tech: ['A rogue script must have overwritten the staging config overnight.', 'Um script descontrolado deve ter sobrescrito a config de staging durante a noite.']
     },
     comparisonNote: 'O oposto lógico de "must have" (certeza positiva) NÃO é "mustn\'t have", e sim "can\'t have / couldn\'t have" (impossibilidade lógica)!',

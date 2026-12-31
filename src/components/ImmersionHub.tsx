@@ -26,6 +26,7 @@ interface Props {
   initialGuideLevel?: CefrLevel;
   initialTextId?: string;
   initialSceneId?: string;
+  initialChapterId?: string;
   onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; source: SRSCard['source'] }) => void;
   onRecordReading: (p: Omit<ReadingHistoryEntry, 'id' | 'at' | 'verifiedWpm'>) => void;
   onSaveReadingPosition?: (textId: string, paragraphIndex: number, scrollPct: number) => void;
@@ -49,6 +50,7 @@ export function ImmersionHub({
   initialGuideLevel,
   initialTextId,
   initialSceneId,
+  initialChapterId,
   onAddCard,
   onRecordReading,
   onSaveReadingPosition,
@@ -106,6 +108,7 @@ export function ImmersionHub({
       {subView === 'story' && onRecordStoryChapter && (
         <StoryCampaignModule
           state={state}
+          initialChapterId={initialChapterId}
           onRecordStoryChapter={onRecordStoryChapter}
           onAddCard={onAddCard}
         />

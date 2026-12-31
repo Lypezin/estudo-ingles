@@ -29,15 +29,25 @@ import { GRADED_READINGS } from '../data/readings';
 import { SUBTITLE_SCENES } from '../data/readerLibrary';
 import { EXERCISE_BANK } from '../data/exercises/bank';
 import { GRAMMAR_COMPARISONS } from '../data/grammarComparisons';
+import { STORY_CAMPAIGN } from '../data/storyCampaign';
+import { TECH_DATA_TRACK } from '../data/techDataTrack';
+import { CURATED_DECODED_SENTENCES } from '../data/sentenceDecoder';
+import { GAME_LAB_SCENARIOS } from '../data/gameLab';
+import { CONFUSABLE_CLUSTERS, POLYSEMY_ENTRIES, WORD_FAMILIES } from '../data/lexicalExplorer';
 
 export type SearchJumpTarget =
   | { kind: 'lesson'; week: number }
   | { kind: 'skill'; skillId: string }
   | { kind: 'grammar' }
+  | { kind: 'decoder'; sentence: string }
+  | { kind: 'tech' }
+  | { kind: 'gamelab' }
+  | { kind: 'story'; chapterId: string }
   | { kind: 'reading'; textId: string }
   | { kind: 'subtitle'; sceneId: string }
   | { kind: 'vocab_anki'; query: string }
   | { kind: 'vocab_dict'; query: string }
+  | { kind: 'vocab_explorer'; query: string }
   | { kind: 'exercise_skill'; skillId: string }
   | { kind: 'immersion_lib' }
   | { kind: 'session'; sessionId: string };
@@ -219,7 +229,113 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
       }
     }
 
-    // 10. Anotações de sessões
+    // 10. História Contínua (12 capítulos)
+    let storyCount = 0;
+    for (const ch of STORY_CAMPAIGN) {
+      if (`${ch.title} ${ch.summaryPt} ${ch.level} capitulo ${ch.chapterNum}`.toLocaleLowerCase('pt-BR').includes(q)) {
+        out.push({
+          id: `st-${ch.id}`,
+          group: 'História',
+          title: `Cap. ${ch.chapterNum} (${ch.level}) · ${ch.title}`,
+          sub: ch.summaryPt,
+          target: { kind: 'story', chapterId: ch.id }
+        });
+        storyCount++;
+        if (storyCount >= 3) break;
+      }
+    }
+
+    // 11. Trilha Tech & Dados
+    let techCount = 0;
+    for (const mod of TECH_DATA_TRACK) {
+      if (`${mod.title} ${mod.area} ${mod.goalPt} ${mod.excerptEn}`.toLocaleLowerCase('pt-BR').includes(q)) {
+        out.push({
+          id: `tech-${mod.id}`,
+          group: 'Tech & Dados',
+          title: `${mod.level} · ${mod.title}`,
+          sub: `${mod.area} — ${mod.goalPt}`,
+          target: { kind: 'tech' }
+        });
+        techCount++;
+        if (techCount >= 3) break;
+      }
+    }
+
+    // 12. Decodificador de Frases
+    let decCount = 0;
+    for (const dec of CURATED_DECODED_SENTENCES) {
+      if (`${dec.sentence} ${dec.naturalPt} ${dec.grammarPattern}`.toLocaleLowerCase('pt-BR').includes(q)) {
+        out.push({
+          id: `dec-${dec.id}`,
+          group: 'Decodificador',
+          title: `${dec.level} · ${dec.grammarPattern}`,
+          sub: dec.sentence.slice(0, 95),
+          target: { kind: 'decoder', sentence: dec.sentence }
+        });
+        decCount++;
+        if (decCount >= 3) break;
+      }
+    }
+
+    // 13. Laboratório de Jogos & RPG
+    let gameCount = 0;
+    for (const g of GAME_LAB_SCENARIOS) {
+      if (`${g.title} ${g.kind} ${g.gameText} ${g.question}`.toLocaleLowerCase('pt-BR').includes(q)) {
+        out.push({
+          id: `gl-${g.id}`,
+          group: 'Jogos RPG',
+          title: `${g.level} · ${g.title}`,
+          sub: `${g.kind} — ${g.question.slice(0, 80)}`,
+          target: { kind: 'gamelab' }
+        });
+        gameCount++;
+        if (gameCount >= 3) break;
+      }
+    }
+
+    // 14. Explorador Lexical (Sentidos, Famílias e Confundíveis)
+    let expCount = 0;
+    for (const p of POLYSEMY_ENTRIES) {
+      if (`${p.word} ${p.senses.map((s) => s.meaningPt).join(' ')}`.toLocaleLowerCase('pt-BR').includes(q)) {
+        out.push({
+          id: `exp-p-${p.word}`,
+          group: 'Explorador',
+          title: `${p.word} (${p.senses.length} sentidos)`,
+          sub: p.senses.map((s) => s.meaningPt).slice(0, 3).join(' · '),
+          target: { kind: 'vocab_explorer', query: p.word }
+        });
+        expCount++;
+        if (expCount >= 3) break;
+      }
+    }
+    for (const fam of WORD_FAMILIES) {
+      if (expCount >= 5) break;
+      if (`${fam.baseWord} ${fam.coreMeaningPt} ${fam.members.map((m) => m.word).join(' ')}`.toLocaleLowerCase('pt-BR').includes(q)) {
+        out.push({
+          id: `exp-f-${fam.id}`,
+          group: 'Explorador',
+          title: `Família: ${fam.baseWord}`,
+          sub: `${fam.coreMeaningPt} (${fam.members.map((m) => m.word).slice(0, 4).join(', ')})`,
+          target: { kind: 'vocab_explorer', query: fam.baseWord }
+        });
+        expCount++;
+      }
+    }
+    for (const cl of CONFUSABLE_CLUSTERS) {
+      if (expCount >= 7) break;
+      if (`${cl.title} ${cl.tipPt} ${cl.items.map((i) => i.word).join(' ')}`.toLocaleLowerCase('pt-BR').includes(q)) {
+        out.push({
+          id: `exp-c-${cl.id}`,
+          group: 'Explorador',
+          title: cl.title,
+          sub: cl.tipPt.slice(0, 95),
+          target: { kind: 'vocab_explorer', query: cl.items[0]?.word || '' }
+        });
+        expCount++;
+      }
+    }
+
+    // 15. Anotações de sessões
     let noteCount = 0;
     for (const [sid, note] of Object.entries(state.notes || {})) {
       if (note && note.toLocaleLowerCase('pt-BR').includes(q)) {
@@ -235,7 +351,7 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
       }
     }
 
-    return out.slice(0, 36);
+    return out.slice(0, 42);
   }, [query, state]);
 
   if (!open) return null;

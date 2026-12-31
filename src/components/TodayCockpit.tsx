@@ -155,8 +155,8 @@ export function TodayCockpit({
   const totalPlannedMins = STAGE_ORDER.reduce((acc, k) => acc + (durations[k] || 0), 0);
 
   const sched = useMemo(
-    () => analyzeScheduleForToday(SESSIONS, state.done, state.settings.restDays),
-    [state.done, state.settings.restDays]
+    () => analyzeScheduleForToday(SESSIONS, state.done, state.settings.restDays, new Date(), state.pausePeriods || []),
+    [state.done, state.settings.restDays, state.pausePeriods]
   );
 
   const [focusMode, setFocusMode] = useState(false);
@@ -310,7 +310,7 @@ export function TodayCockpit({
     [state, skillProgress, week.tier]
   );
 
-  const streak = computeStudyStreak(state.activity, state.settings.restDays);
+  const streak = computeStudyStreak(state.activity, state.settings.restDays, new Date(), state.pausePeriods || []);
   const doneStagesCount = STAGE_ORDER.filter((st) => stageDone[st]).length;
 
   const goStage = (st: SessionStageId) => {
@@ -372,14 +372,21 @@ export function TodayCockpit({
     }
   };
 
-  const trackedMinutesForThisSession = Math.round(
-    (Math.max(
-      state.sessionTrackedSec?.[session.id] || 0,
-      getSessionTimedSeconds(state.activityEvents || [], session.id)
-    ) +
-      (activeTimer && activeTimer.sessionId === session.id ? timerElapsedSec : 0)) /
-      60
+  const hasLedgerTimedForSession = (state.activityEvents || []).some(
+    (e) => e.sessionId === session.id && e.kind === 'timed_stage'
   );
+  const flushedSessionSec = hasLedgerTimedForSession
+    ? getSessionTimedSeconds(state.activityEvents || [], session.id)
+    : Math.max(
+        state.sessionTrackedSec?.[session.id] || 0,
+        getSessionTimedSeconds(state.activityEvents || [], session.id)
+      );
+  // Soma apenas o segmento ativo ainda NÃO gravado (startedAt → agora), evitando dupla contagem após pausar!
+  const liveUnflushedSec =
+    activeTimer && activeTimer.sessionId === session.id && activeTimer.startedAt
+      ? Math.max(0, Math.floor((nowMs - Date.parse(activeTimer.startedAt)) / 1000))
+      : 0;
+  const trackedMinutesForThisSession = Math.round((flushedSessionSec + liveUnflushedSec) / 60);
 
   const stageMeta: Record<SessionStageId, { num: string; title: string; subtitle: string; min: number }> = {
     vocab: {
@@ -590,6 +597,11 @@ export function TodayCockpit({
         {sched.isRestDayToday && (
           <div style={{ marginTop: 10, fontSize: 13, color: 'var(--brand-ink)', fontWeight: 600 }}>
             Hoje é seu dia livre configurado — descansar faz parte da retenção. Se quiser, faça apenas imersão leve ou adiante uma sessão.
+          </div>
+        )}
+        {sched.isPausedToday && (
+          <div style={{ marginTop: 8, fontSize: 13, color: 'var(--gold)', fontWeight: 600 }}>
+            Período de pausa/férias ativo hoje — sua constância está protegida e nenhum dia em pausa conta como atraso.
           </div>
         )}
 
@@ -844,7 +856,7 @@ export function TodayCockpit({
                         style={{ alignSelf: 'flex-start' }}
                         onClick={() => setRevealed((r) => ({ ...r, [ex.k]: true }))}
                       >
-                        Ver tradução
+                        {uiCopy.showTranslation}
                       </button>
                     )}
                   </div>

@@ -1,4 +1,4 @@
-import type { StudySession } from '../types';
+import type { PausePeriod, StudySession } from '../types';
 import { pad } from './utils';
 
 const SP_TIMEZONE = 'America/Sao_Paulo';
@@ -62,13 +62,24 @@ export function formatSaoPauloLongDate(iso: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-export type SessionScheduleStatus = 'done' | 'today' | 'delayed' | 'upcoming' | 'ahead';
+export type SessionScheduleStatus = 'done' | 'today' | 'delayed' | 'upcoming' | 'ahead' | 'paused';
+
+export function isDateInPausePeriod(iso: string, pausePeriods: PausePeriod[] = []): boolean {
+  if (!iso || !pausePeriods || pausePeriods.length === 0) return false;
+  return pausePeriods.some((p) => {
+    if (!p?.startDate || !p?.endDate) return false;
+    const start = p.startDate <= p.endDate ? p.startDate : p.endDate;
+    const end = p.startDate <= p.endDate ? p.endDate : p.startDate;
+    return iso >= start && iso <= end;
+  });
+}
 
 export interface ScheduleSnapshot {
   realTodayIso: string;
   isPre2027: boolean;
   isPost2027: boolean;
   isRestDayToday: boolean;
+  isPausedToday: boolean;
   todaySession: StudySession | null;
   delayedSessions: StudySession[];
   recommendedSession: StudySession;
@@ -79,7 +90,8 @@ export function analyzeScheduleForToday(
   sessions: StudySession[],
   doneMap: Record<string, boolean>,
   restDays: number[] = [0],
-  now = new Date()
+  now = new Date(),
+  pausePeriods: PausePeriod[] = []
 ): ScheduleSnapshot {
   const realTodayIso = saoPauloTodayISO(now);
   const isPre2027 = realTodayIso < '2027-01-01';
@@ -87,12 +99,16 @@ export function analyzeScheduleForToday(
 
   const todayDate = new Date(`${realTodayIso}T12:00:00-03:00`);
   const isRestDayToday = restDays.includes(todayDate.getDay());
+  const isPausedToday = isDateInPausePeriod(realTodayIso, pausePeriods);
 
   const todaySession = sessions.find((s) => s.id === realTodayIso) || null;
   const delayedSessions = isPre2027
     ? []
-    : sessions.filter((s) => s.id < realTodayIso && !doneMap[s.id]);
-  const nextPendingSession = sessions.find((s) => !doneMap[s.id]) || null;
+    : sessions.filter((s) => s.id < realTodayIso && !doneMap[s.id] && !isDateInPausePeriod(s.id, pausePeriods));
+  const nextPendingSession =
+    sessions.find((s) => !doneMap[s.id] && !isDateInPausePeriod(s.id, pausePeriods)) ||
+    sessions.find((s) => !doneMap[s.id]) ||
+    null;
 
   let recommendedSession = sessions[0];
   if (todaySession && !doneMap[todaySession.id]) {
@@ -112,6 +128,7 @@ export function analyzeScheduleForToday(
     isPre2027,
     isPost2027,
     isRestDayToday,
+    isPausedToday,
     todaySession,
     delayedSessions,
     recommendedSession,
@@ -122,12 +139,14 @@ export function analyzeScheduleForToday(
 export function getSessionStatus(
   session: StudySession,
   doneMap: Record<string, boolean>,
-  realTodayIso: string
+  realTodayIso: string,
+  pausePeriods: PausePeriod[] = []
 ): SessionScheduleStatus {
   const done = !!doneMap[session.id];
   if (done) {
     return session.id > realTodayIso ? 'ahead' : 'done';
   }
+  if (isDateInPausePeriod(session.id, pausePeriods)) return 'paused';
   if (session.id === realTodayIso) return 'today';
   if (session.id < realTodayIso && realTodayIso >= '2027-01-01') return 'delayed';
   return 'upcoming';

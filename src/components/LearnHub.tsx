@@ -166,7 +166,7 @@ export function LearnHub({
     const q = schedSearch.trim().toLocaleLowerCase('pt-BR');
     const pool = isFilteringSched ? SESSIONS : SESSIONS.filter((s) => s.m === selectedMonth);
     return pool.filter((s) => {
-      const st = getSessionStatus(s, state.done, realTodayIso);
+      const st = getSessionStatus(s, state.done, realTodayIso, state.pausePeriods || []);
       if (schedFilter === 'pending' && state.done[s.id]) return false;
       if (schedFilter === 'delayed' && st !== 'delayed') return false;
       if (schedFilter === 'game' && s.kind !== 'game') return false;
@@ -179,7 +179,7 @@ export function LearnHub({
         .toLocaleLowerCase('pt-BR')
         .includes(q);
     });
-  }, [schedSearch, schedFilter, isFilteringSched, selectedMonth, state.done, realTodayIso]);
+  }, [schedSearch, schedFilter, isFilteringSched, selectedMonth, state.done, state.pausePeriods, realTodayIso]);
 
   const weekGroups = useMemo(() => {
     const out: { week: number; items: typeof filteredSessions }[] = [];
@@ -794,15 +794,15 @@ export function LearnHub({
                       <div className="row-gap" style={{ gap: 6, marginTop: 6 }}>
                         {g.items.map((s) => {
                           const done = !!state.done[s.id];
-                          const st = getSessionStatus(s, state.done, realTodayIso);
+                          const st = getSessionStatus(s, state.done, realTodayIso, state.pausePeriods || []);
                           return (
                             <button
                               key={s.id}
                               className={`btn btn-sm ${done ? 'btn-ok' : st === 'today' ? 'btn-primary' : st === 'delayed' ? 'btn-accent' : 'btn-soft'}`}
                               onClick={() => onOpenSession(s.id)}
-                              title={`${s.dowName} ${brDate(s.id)} · ${s.label}`}
+                              title={`${s.dowName} ${brDate(s.id)} · ${s.label}${st === 'paused' ? ' (Em pausa planejada)' : ''}`}
                             >
-                              {s.dowName.slice(0, 3)} {brDate(s.id)} {done && <Check size={12} />}
+                              {s.dowName.slice(0, 3)} {brDate(s.id)} {done && <Check size={12} />} {st === 'paused' && '(Pausa)'}
                             </button>
                           );
                         })}
@@ -812,7 +812,7 @@ export function LearnHub({
                     {schedView === 'month' &&
                       g.items.map((s) => {
                         const done = !!state.done[s.id];
-                        const st = getSessionStatus(s, state.done, realTodayIso);
+                        const st = getSessionStatus(s, state.done, realTodayIso, state.pausePeriods || []);
                         const rec = state.sessionRecords?.[s.id];
                         return (
                           <div key={s.id} className={`day-row ${done ? 'is-done' : ''}`}>
@@ -830,6 +830,7 @@ export function LearnHub({
                                 </span>
                                 {st === 'today' && <span className="badge b-ok">Hoje</span>}
                                 {st === 'delayed' && <span className="badge b-exam">Atrasada</span>}
+                                {st === 'paused' && <span className="badge b-neutral">Pausa</span>}
                                 {st === 'ahead' && <span className="badge b-text">Antecipada</span>}
                                 {rec && (
                                   <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}>

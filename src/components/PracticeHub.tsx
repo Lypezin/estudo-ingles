@@ -1082,7 +1082,12 @@ export function PracticeHub({
                   className="select"
                   style={{ width: 'auto', padding: '5px 10px' }}
                   value={asmtPeriod}
-                  onChange={(e) => { setAsmtPeriod(Number(e.target.value)); setAsmtAnswers({}); setAsmtSubmitted(false); }}
+                  onChange={(e) => {
+                    setAsmtPeriod(Number(e.target.value));
+                    setAsmtAnswers({});
+                    setAsmtSubmitted(false);
+                    setLastSubmittedReport(null);
+                  }}
                 >
                   {Array.from({ length: 12 }, (_, i) => (
                     <option key={i + 1} value={i + 1}>Mês {i + 1}</option>
@@ -1094,7 +1099,12 @@ export function PracticeHub({
                   className="select"
                   style={{ width: 'auto', padding: '5px 10px' }}
                   value={Math.min(4, asmtPeriod)}
-                  onChange={(e) => { setAsmtPeriod(Number(e.target.value)); setAsmtAnswers({}); setAsmtSubmitted(false); }}
+                  onChange={(e) => {
+                    setAsmtPeriod(Number(e.target.value));
+                    setAsmtAnswers({});
+                    setAsmtSubmitted(false);
+                    setLastSubmittedReport(null);
+                  }}
                 >
                   {[1, 2, 3, 4].map((q) => (
                     <option key={q} value={q}>{q}º Trimestre</option>
@@ -1106,6 +1116,7 @@ export function PracticeHub({
                 onClick={() => {
                   setAsmtAnswers({});
                   setAsmtSubmitted(false);
+                  setLastSubmittedReport(null);
                   setAsmtSeed((s) => s + 1);
                 }}
               >

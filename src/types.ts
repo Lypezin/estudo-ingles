@@ -478,6 +478,13 @@ export interface QuickInboxItem {
   processed?: boolean;
 }
 
+export interface PausePeriod {
+  id: string;
+  startDate: string;
+  endDate: string;
+  label: string;
+}
+
 export interface AutonomyChallengeRecord {
   id: string;
   challengeId: string;
@@ -536,7 +543,7 @@ export interface AppState {
   quickInbox?: QuickInboxItem[];
   autonomyChallenges?: AutonomyChallengeRecord[];
   storyProgress?: Record<string, { completed: boolean; choiceId?: string; paragraphIndex?: number; completedAt: string }>;
-  pausePeriods?: { id: string; startDate: string; endDate: string; label: string }[];
+  pausePeriods?: PausePeriod[];
   activeTimer: GlobalTimerState | null;
   settings: UserSettings;
   savedTexts: { id: string; title: string; level: string; content: string; createdAt: string }[];

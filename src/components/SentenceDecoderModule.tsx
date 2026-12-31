@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Crosshair,
   Layers,
@@ -81,6 +81,13 @@ export function SentenceDecoderModule({
   const [customText, setCustomText] = useState<string>(
     initialCustomSentence || 'You must deliver the supplies before sunset unless the bridge is closed.'
   );
+
+  useEffect(() => {
+    if (initialCustomSentence) {
+      setMode('custom');
+      setCustomText(initialCustomSentence);
+    }
+  }, [initialCustomSentence]);
 
   const visibleCurated = useMemo(
     () =>

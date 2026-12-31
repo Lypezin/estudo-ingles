@@ -326,6 +326,7 @@ function bumpActivity(
   return {
     ...activity,
     [day]: {
+      ...prev,
       studyMin: Math.max(0, (prev.studyMin || 0) + (delta.studyMin || 0)),
       plannedMin: Math.max(0, (prev.plannedMin || 0) + (delta.plannedMin || 0)),
       immersionMin: Math.max(0, (prev.immersionMin || 0) + (delta.immersionMin || 0)),
@@ -658,10 +659,15 @@ export function useLexisStore() {
             ? flushActiveTimerSegment(s, now)
             : { events: [...(s.activityEvents || [])], activity: s.activity, trackedSec: { ...(s.sessionTrackedSec || {}) } };
 
-        const timedSec = Math.max(
-          getSessionTimedSeconds(flushed.events, sessionId),
-          flushed.trackedSec[sessionId] || 0
+        const hasTimedLedgerForSession = flushed.events.some(
+          (e) => e.sessionId === sessionId && e.kind === 'timed_stage'
         );
+        const timedSec = hasTimedLedgerForSession
+          ? getSessionTimedSeconds(flushed.events, sessionId)
+          : Math.max(
+              getSessionTimedSeconds(flushed.events, sessionId),
+              flushed.trackedSec[sessionId] || 0
+            );
         const timedMin = Math.round(timedSec / 60);
         const creditedDay = saoPauloTodayISO(now);
         const hasManualOverride =
@@ -732,8 +738,10 @@ export function useLexisStore() {
     (eventId: string, patch: { durationMin?: number; label?: string }) => {
       const nowIso = new Date().toISOString();
       mutate((s) => {
+        let affectedSessionId: string | undefined;
         const nextEvents = (s.activityEvents || []).map((ev) => {
           if (ev.id !== eventId) return ev;
+          affectedSessionId = ev.sessionId;
           const nextMin =
             patch.durationMin !== undefined && Number.isFinite(patch.durationMin)
               ? Math.max(0, Math.round(patch.durationMin))
@@ -754,9 +762,14 @@ export function useLexisStore() {
             updatedAt: nowIso
           };
         });
+        const nextTrackedSec = { ...(s.sessionTrackedSec || {}) };
+        if (affectedSessionId) {
+          nextTrackedSec[affectedSessionId] = getSessionTimedSeconds(nextEvents, affectedSessionId);
+        }
         return {
           ...s,
           activityEvents: nextEvents,
+          sessionTrackedSec: nextTrackedSec,
           activity: syncActivityWithEvents(s.activity, nextEvents)
         };
       });
@@ -769,12 +782,20 @@ export function useLexisStore() {
     (eventId: string) => {
       const nowIso = new Date().toISOString();
       mutate((s) => {
-        const nextEvents = (s.activityEvents || []).map((ev) =>
-          ev.id === eventId ? { ...ev, deleted: true, version: (ev.version || 1) + 1, updatedAt: nowIso } : ev
-        );
+        let affectedSessionId: string | undefined;
+        const nextEvents = (s.activityEvents || []).map((ev) => {
+          if (ev.id !== eventId) return ev;
+          affectedSessionId = ev.sessionId;
+          return { ...ev, deleted: true, version: (ev.version || 1) + 1, updatedAt: nowIso };
+        });
+        const nextTrackedSec = { ...(s.sessionTrackedSec || {}) };
+        if (affectedSessionId) {
+          nextTrackedSec[affectedSessionId] = getSessionTimedSeconds(nextEvents, affectedSessionId);
+        }
         return {
           ...s,
           activityEvents: nextEvents,
+          sessionTrackedSec: nextTrackedSec,
           activity: syncActivityWithEvents(s.activity, nextEvents)
         };
       });
@@ -1515,11 +1536,21 @@ export function useLexisStore() {
   );
 
   const deleteImmersionRecord = useCallback((id: string) => {
-    mutate((s) => ({
-      ...s,
-      immersionLog: s.immersionLog.filter((x) => x.id !== id),
-      deletedImmersionIds: Array.from(new Set([...(s.deletedImmersionIds || []), id])).slice(-500)
-    }));
+    const nowIso = new Date().toISOString();
+    mutate((s) => {
+      const nextEvents = (s.activityEvents || []).map((ev) =>
+        ev.contentId === id && ev.kind === 'immersion' && !ev.deleted
+          ? { ...ev, deleted: true, version: (ev.version || 1) + 1, updatedAt: nowIso }
+          : ev
+      );
+      return {
+        ...s,
+        immersionLog: s.immersionLog.filter((x) => x.id !== id),
+        deletedImmersionIds: Array.from(new Set([...(s.deletedImmersionIds || []), id])).slice(-500),
+        activityEvents: nextEvents,
+        activity: syncActivityWithEvents(s.activity, nextEvents)
+      };
+    });
     notify('Registro removido.');
   }, [mutate, notify]);
 
@@ -1647,11 +1678,16 @@ export function useLexisStore() {
   );
 
   const addPausePeriod = useCallback((startDate: string, endDate: string, label: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+      notify('Informe datas válidas para o período de pausa.');
+      return;
+    }
+    const [normStart, normEnd] = startDate <= endDate ? [startDate, endDate] : [endDate, startDate];
     mutate((s) => ({
       ...s,
       pausePeriods: [
         ...(s.pausePeriods || []),
-        { id: `pause-${Date.now()}`, startDate, endDate, label: label.trim() || 'Pausa programada' }
+        { id: `pause-${Date.now()}`, startDate: normStart, endDate: normEnd, label: label.trim() || 'Pausa programada' }
       ]
     }));
     notify('Período de pausa/férias registrado no cronograma.');

@@ -377,7 +377,7 @@ export function SettingsModal({
               </div>
             </div>
 
-            <div style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>
+            <div style={{ fontSize: 12.5, color: 'var(--ink-soft)', marginBottom: 10 }}>
               <b>Etapas Padrão ({Object.values(s.standardDurations).reduce((a, b) => a + b, 0)} min):</b>
               <div className="grid-5-resp" style={{ marginTop: 6 }}>
                 {(['vocab', 'lesson', 'exercises', 'comprehension', 'review'] as const).map((k) => (
@@ -393,6 +393,30 @@ export function SettingsModal({
                       onChange={(e) =>
                         onUpdateSettings({
                           standardDurations: { ...s.standardDurations, [k]: Math.max(1, Number(e.target.value) || 1) }
+                        })
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>
+              <b>Etapas Express ({Object.values(s.expressDurations).reduce((a, b) => a + b, 0)} min):</b>
+              <div className="grid-5-resp" style={{ marginTop: 6 }}>
+                {(['vocab', 'lesson', 'exercises', 'comprehension', 'review'] as const).map((k) => (
+                  <label key={k} style={{ fontSize: 11.5 }}>
+                    {k === 'vocab' ? 'Vocab' : k === 'lesson' ? 'Aula' : k === 'exercises' ? 'Exerc.' : k === 'comprehension' ? 'Compr.' : 'Erros'}
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      className="input"
+                      style={{ padding: '5px 7px', marginTop: 3 }}
+                      value={s.expressDurations[k]}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          expressDurations: { ...s.expressDurations, [k]: Math.max(1, Number(e.target.value) || 1) }
                         })
                       }
                     />

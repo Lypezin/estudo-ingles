@@ -149,7 +149,7 @@ export function ProgressModule({
 
     const hoursTotal = Number(((totalStudyMin + totalImmersionMin) / 60).toFixed(1));
     const doneSessions = SESSIONS.filter((s) => state.done[s.id]).length;
-    const streak = computeStudyStreak(state.activity, state.settings.restDays);
+    const streak = computeStudyStreak(state.activity, state.settings.restDays, new Date(), state.pausePeriods || []);
 
     // Desempenho real em exercícios
     const attempts = state.exerciseAttempts || [];
@@ -276,7 +276,13 @@ export function ProgressModule({
 
     // Grupo 4: Autonomia real + Retrospectiva Semanal Automática (Seções 32, 35, 36)
     const autonomyRecords = state.autonomyChallenges || [];
-    const passedAutonomy = autonomyRecords.filter((c) => c.passed).length;
+    const latestAutonomyById = new Map<string, (typeof autonomyRecords)[number]>();
+    for (const rec of autonomyRecords) {
+      if (!latestAutonomyById.has(rec.challengeId)) {
+        latestAutonomyById.set(rec.challengeId, rec);
+      }
+    }
+    const passedAutonomy = Array.from(latestAutonomyById.values()).filter((c) => c.passed).length;
     const autonomousReads = testedReads.filter((r) => (r.comprehensionPct || 0) >= 75 && r.lookupsCount <= 2).length;
     const autonomousSubs = testedSubs.filter((s) => (s.comprehensionPct || 0) >= 75 && s.passNumber === 3).length;
 
@@ -790,8 +796,8 @@ export function ProgressModule({
       <div className="card">
         <div className="row-between" style={{ marginBottom: 10 }}>
           <div>
-            <span className="kpi-label" style={{ color: 'var(--brand)' }}>FECHAMENTO REAL DOS ÚLTIMOS 7 DIAS</span>
-            <h3 style={{ fontSize: 19, marginTop: 2, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span className="kpi-label" style={{ color: 'var(--brand)', display: 'block' }}>FECHAMENTO REAL DOS ÚLTIMOS 7 DIAS</span>
+            <h3 style={{ fontSize: 19, marginTop: 3, display: 'flex', alignItems: 'center', gap: 6 }}>
               <CalendarCheck2 size={16} color="var(--brand)" /> Retrospectiva Semanal Automática
             </h3>
           </div>
@@ -858,8 +864,8 @@ export function ProgressModule({
       <div className="card">
         <div className="row-between" style={{ marginBottom: 12 }}>
           <div>
-            <span className="kpi-label" style={{ color: 'var(--brand)' }}>LIVRO-RAZÃO DE ESTUDO · SEM DUPLICAÇÃO</span>
-            <h3 style={{ fontSize: 19, marginTop: 2, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span className="kpi-label" style={{ color: 'var(--brand)', display: 'block' }}>LIVRO-RAZÃO DE ESTUDO · SEM DUPLICAÇÃO</span>
+            <h3 style={{ fontSize: 19, marginTop: 3, display: 'flex', alignItems: 'center', gap: 6 }}>
               <Clock size={16} color="var(--brand)" /> Histórico Editável de Atividades
             </h3>
           </div>

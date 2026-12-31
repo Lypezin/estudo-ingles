@@ -10,15 +10,15 @@ export interface SupabaseConfig {
 }
 
 export function getSavedSupabaseConfig(): SupabaseConfig | null {
-  const envUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-  const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
-  const envSecret = import.meta.env.VITE_SYNC_SECRET as string | undefined;
+  const envUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim();
+  const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
+  const envSecret = (import.meta.env.VITE_SYNC_SECRET as string | undefined)?.trim();
 
   if (envUrl && envKey && envSecret) {
     return {
-      url: envUrl.trim(),
-      anonKey: envKey.trim(),
-      syncSecret: envSecret.trim()
+      url: envUrl,
+      anonKey: envKey,
+      syncSecret: envSecret
     };
   }
   try {
