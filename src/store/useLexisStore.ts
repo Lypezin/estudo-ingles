@@ -1608,16 +1608,27 @@ export function useLexisStore() {
     }));
   }, [mutate]);
 
-  const recordStoryChapter = useCallback((chapterId: string, choiceId?: string) => {
-    mutate((s) => ({
-      ...s,
-      storyProgress: {
-        ...(s.storyProgress || {}),
-        [chapterId]: { completed: true, choiceId, completedAt: new Date().toISOString() }
-      }
-    }));
-    notify('Progresso salvo na História Contínua.');
-  }, [mutate, notify]);
+  const recordStoryChapter = useCallback(
+    (chapterId: string, payload: { paragraphIndex?: number; choiceId?: string; completed?: boolean }) => {
+      mutate((s) => {
+        const prev = s.storyProgress?.[chapterId];
+        return {
+          ...s,
+          storyProgress: {
+            ...(s.storyProgress || {}),
+            [chapterId]: {
+              completed: payload.completed ?? prev?.completed ?? false,
+              choiceId: payload.choiceId ?? prev?.choiceId,
+              paragraphIndex: payload.paragraphIndex ?? prev?.paragraphIndex,
+              completedAt: new Date().toISOString()
+            }
+          }
+        };
+      });
+      notify(payload.completed ? 'Capítulo concluído na História Contínua!' : 'Posição/escolha salva na História Contínua.');
+    },
+    [mutate, notify]
+  );
 
   const recordAutonomyChallenge = useCallback(
     (rec: Omit<AutonomyChallengeRecord, 'id' | 'at'>) => {

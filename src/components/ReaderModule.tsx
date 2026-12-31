@@ -54,6 +54,7 @@ interface Props {
   initialTextId?: string;
   onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; source: SRSCard['source'] }) => void;
   onRecordReading: (p: Omit<ReadingHistoryEntry, 'id' | 'at' | 'verifiedWpm'>) => void;
+  onSaveReadingPosition?: (textId: string, paragraphIndex: number, scrollPct: number) => void;
   onToggleReadingFavorite: (textId: string) => void;
   onUpsertLexicon: (p: {
     word: string;
@@ -153,6 +154,7 @@ export function ReaderModule({
   initialTextId,
   onAddCard,
   onRecordReading,
+  onSaveReadingPosition,
   onToggleReadingFavorite,
   onUpsertLexicon,
   onToggleKnownWord,
@@ -1073,10 +1075,52 @@ export function ReaderModule({
             </div>
           ) : (
             <div>
-              <h3 style={{ fontSize: 23, marginBottom: 12 }}>{title}</h3>
+              <div className="row-between" style={{ marginBottom: 12 }}>
+                <h3 style={{ fontSize: 23, margin: 0 }}>{title}</h3>
+                {onSaveReadingPosition && (
+                  <div className="row-gap" style={{ gap: 6 }}>
+                    {state.readingBookmarks?.[activeId]?.paragraphIndex !== undefined && (
+                      <button
+                        type="button"
+                        className="btn btn-soft btn-sm"
+                        onClick={() => {
+                          const pIdx = state.readingBookmarks?.[activeId]?.paragraphIndex || 0;
+                          document.getElementById(`reader-p-${pIdx}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }}
+                      >
+                        <Bookmark size={12} /> Retomar §{(state.readingBookmarks?.[activeId]?.paragraphIndex || 0) + 1}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        const paras = text.split(/\n{2,}/).filter((p) => p.trim().length > 0);
+                        const curSaved = state.readingBookmarks?.[activeId]?.paragraphIndex ?? -1;
+                        const nextIdx = paras.length > 0 ? (curSaved + 1) % paras.length : 0;
+                        const pct = paras.length > 0 ? Math.round(((nextIdx + 1) / paras.length) * 100) : 0;
+                        onSaveReadingPosition(activeId, nextIdx, pct);
+                        onNotify(`Posição salva no parágrafo ${nextIdx + 1}/${Math.max(1, paras.length)}.`);
+                      }}
+                      title="Salva o parágrafo atual para retomar exatamente deste ponto"
+                    >
+                      <Bookmark size={12} /> Salvar posição
+                    </button>
+                  </div>
+                )}
+              </div>
               <div className="reader-prose" style={{ fontSize: `${fontSize}px` }} onMouseUp={handleProseMouseUp}>
                 {tokens.map((tk, i) => {
-                  if (!tk.isWord) return <span key={i}>{tk.text}</span>;
+                  if (!tk.isWord) {
+                    const isBreak = /\n\s*\n/.test(tk.text);
+                    return isBreak ? (
+                      <span key={i} id={`reader-p-${tokens.slice(0, i).filter((x) => !x.isWord && /\n\s*\n/.test(x.text)).length + 1}`}>
+                        {tk.text}
+                      </span>
+                    ) : (
+                      <span key={i}>{tk.text}</span>
+                    );
+                  }
                   const norm = normalizeWord(tk.text);
                   const status = norm.length >= 2 ? getStatusForToken(norm) : 'known';
                   const isSel = !isPhraseSelection && normalizeWord(selectedWord) === norm;

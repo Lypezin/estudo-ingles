@@ -39,14 +39,14 @@ Organização incremental seguindo a ordem obrigatória de prioridades (**P0 →
 
 | Item | Entrega | Critério de Aceitação | Status |
 |---|---|---|---|
-| **12 & 25** | **Decodificador de Frases** + **Radar de Interpretação de Jogos** (blocos semânticos curados + identificação interativa de ação/alvo/quantidade/prazo/exceção + analisador transparente para frases livres) | Integrado em Aprender/Praticar e acessível a partir de frases das aulas e textos | Pendente |
-| **19 & 20** | **Explorador Lexical & Dicionário por Sentidos** (famílias de palavras, grupo de palavras confundíveis `though/thought/through/tough`, múltiplos sentidos independentes por lema como `run`) | Marcar um sentido de `run` não marca os demais como conhecidos | Pendente |
-| **21 & 23** | **História Contínua do Ano** (campanha narrativa serializada A1→C1 com capítulos progressivos, glossário, escolhas opcionais) + retomada exata de parágrafo no Leitor | Fechar no meio do capítulo/texto e retornar ao mesmo parágrafo | Pendente |
-| **24** | Expansão do RPG Educacional com decisões ramificadas e consequências didáticas | Erros explicam o detalhe mal interpretado e alimentam o Caderno de Erros | Pendente |
-| **26 & 27** | **Captura Rápida (`Capturar`)** com caixa de entrada pendente + **OCR Local sob demanda** (recorte/upload/colar imagem com fallback manual, zero impacto no bundle inicial) | Fluxo acessível por atalho/botão sem travar jogo/filme | Pendente |
-| **29** | Player de Mídia aprimorado: fingerprint de arquivo (`name+size+lastModified`), Loop A–B, busca em legendas, atraso separado EN/PT | Vídeos distintos com mesmo nome não misturam posição | Pendente |
-| **30 & 32** | Trilha Complementar **Inglês para Tecnologia & Dados** + **Desafios Mensais de Autonomia** | Integrados à evolução e métricas de autonomia | Pendente |
-| **34–36** | **Cronograma Resiliente** (férias/pausas/modo retorno após ausência + continuidade 2028) + **Painel 4 grupos (incl. Autonomia)** + **Retrospectiva Semanal Automática** | Filtros temporais refletem período exato; retrospectiva semanal sem dados fictícios | Pendente |
+| **12 & 25** | **Decodificador de Frases** + **Radar de Interpretação de Jogos** (blocos semânticos curados + identificação interativa de ação/alvo/quantidade/prazo/exceção + analisador transparente para frases livres) | Integrado em Aprender/Praticar e acessível a partir de frases das aulas e textos | Concluído |
+| **19 & 20** | **Explorador Lexical & Dicionário por Sentidos** (famílias de palavras, grupo de palavras confundíveis `though/thought/through/tough`, múltiplos sentidos independentes por lema como `run`) | Marcar um sentido de `run` não marca os demais como conhecidos | Concluído |
+| **21 & 23** | **História Contínua do Ano** (campanha narrativa serializada A1→C1 com capítulos progressivos, glossário, escolhas opcionais) + retomada exata de parágrafo no Leitor | Fechar no meio do capítulo/texto e retornar ao mesmo parágrafo | Concluído |
+| **24** | Expansão do RPG Educacional com decisões ramificadas e consequências didáticas | Erros explicam o detalhe mal interpretado e alimentam o Caderno de Erros | Concluído |
+| **26 & 27** | **Captura Rápida (`Capturar`)** com caixa de entrada pendente + **OCR Local sob demanda** (recorte/upload/colar imagem com fallback manual, zero impacto no bundle inicial) | Fluxo acessível por atalho/botão sem travar jogo/filme | Concluído |
+| **29** | Player de Mídia aprimorado: fingerprint de arquivo (`name+size+lastModified`), Loop A–B, busca em legendas, atraso separado EN/PT | Vídeos distintos com mesmo nome não misturam posição | Concluído |
+| **30 & 32** | Trilha Complementar **Inglês para Tecnologia & Dados** + **Desafios Mensais de Autonomia** | Integrados à evolução e métricas de autonomia | Concluído |
+| **34–36** | **Cronograma Resiliente** (férias/pausas/modo retorno após ausência + continuidade 2028) + **Painel 4 grupos (incl. Autonomia)** + **Retrospectiva Semanal Automática** | Filtros temporais refletem período exato; retrospectiva semanal sem dados fictícios | Concluído |
 
 ---
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Upload, Repeat, SkipBack, SkipForward, Bookmark, Plus, Volume2, X, Eye, EyeOff } from 'lucide-react';
+import { Upload, Repeat, SkipBack, SkipForward, Bookmark, Plus, Volume2, X, Eye, EyeOff, Search } from 'lucide-react';
 import type { AppState, DeckName, LexiconStatus, SRSCard } from '../types';
 import {
   formatClock,
@@ -13,7 +13,7 @@ import {
 
 interface Props {
   state: AppState;
-  onSaveMediaPosition: (mediaKey: string, data: { timeSec: number; delaySec: number; bookmarks: { timeSec: number; label: string }[] }) => void;
+  onSaveMediaPosition: (mediaKey: string, data: { timeSec: number; delaySec: number; ptDelaySec?: number; bookmarks: { timeSec: number; label: string }[] }) => void;
   onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; source: SRSCard['source'] }) => void;
   onUpsertLexicon: (p: { word: string; status?: LexiconStatus; meaning?: string; example?: { en: string; pt?: string; source: string }; incrementExposure?: boolean; silent?: boolean }) => void;
   onNotify: (msg: string) => void;
@@ -27,12 +27,17 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
 
   const [videoUrl, setVideoUrl] = useState<string>('');
   const [mediaName, setMediaName] = useState<string>('');
+  const [mediaKey, setMediaKey] = useState<string>('');
   const [enCues, setEnCues] = useState<TimedSubtitleCue[]>([]);
   const [ptCues, setPtCues] = useState<TimedSubtitleCue[]>([]);
   const [currentTime, setCurrentTime] = useState(0);
   const [delaySec, setDelaySec] = useState(0);
+  const [ptDelaySec, setPtDelaySec] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [loopCue, setLoopCue] = useState(false);
+  const [loopA, setLoopA] = useState<number | null>(null);
+  const [loopB, setLoopB] = useState<number | null>(null);
+  const [subSearch, setSubSearch] = useState('');
   const loopTargetRef = useRef<TimedSubtitleCue | null>(null);
   const [showPt, setShowPt] = useState<'visible' | 'blur' | 'hidden'>(() =>
     state.settings.translationSupport === 'full'
@@ -59,20 +64,27 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
     if (!file) return;
     if (videoUrl) URL.revokeObjectURL(videoUrl);
     const url = URL.createObjectURL(file);
+    // Fingerprint confiável para não misturar arquivos diferentes com o mesmo nome (Seção 29)
+    const fp = `${file.name}::${file.size}::${file.lastModified}`;
     setVideoUrl(url);
     setMediaName(file.name);
-    const saved = state.mediaPositions?.[file.name];
+    setMediaKey(fp);
+    setLoopA(null);
+    setLoopB(null);
+    const saved = state.mediaPositions?.[fp] || state.mediaPositions?.[file.name];
     if (saved) {
       setDelaySec(saved.delaySec || 0);
+      setPtDelaySec(saved.ptDelaySec || 0);
       setBookmarks(saved.bookmarks || []);
       pendingSeekRef.current = saved.timeSec > 2 ? saved.timeSec : null;
     } else {
       setDelaySec(0);
+      setPtDelaySec(0);
       setBookmarks([]);
       pendingSeekRef.current = null;
     }
     e.target.value = '';
-    onNotify('Vídeo carregado localmente (nenhum arquivo é enviado para a nuvem).');
+    onNotify('Vídeo carregado localmente com fingerprint único (nenhum arquivo é enviado para a nuvem).');
   };
 
   const handleLoadSubtitle = async (e: React.ChangeEvent<HTMLInputElement>, lang: 'en' | 'pt') => {
@@ -86,6 +98,7 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
   };
 
   const adjustedTime = Math.max(0, currentTime + delaySec);
+  const adjustedPtTime = Math.max(0, currentTime + ptDelaySec);
 
   const activeEnIndex = useMemo(
     () => enCues.findIndex((c) => adjustedTime >= c.startSec && adjustedTime <= c.endSec),
@@ -93,9 +106,15 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
   );
   const activeEnCue = activeEnIndex >= 0 ? enCues[activeEnIndex] : null;
   const activePtCue = useMemo(
-    () => ptCues.find((c) => adjustedTime >= c.startSec && adjustedTime <= c.endSec) || null,
-    [ptCues, adjustedTime]
+    () => ptCues.find((c) => adjustedPtTime >= c.startSec && adjustedPtTime <= c.endSec) || null,
+    [ptCues, adjustedPtTime]
   );
+
+  const searchMatches = useMemo(() => {
+    const q = subSearch.trim().toLowerCase();
+    if (!q || !enCues.length) return [];
+    return enCues.filter((c) => c.text.toLowerCase().includes(q)).slice(0, 8);
+  }, [subSearch, enCues]);
 
   // Loop de trecho travado na fala alvo (evita que ticks de ~250ms saltem endSec)
   const toggleLoopCue = () => {
@@ -111,6 +130,11 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
     if (!el) return;
     const t = el.currentTime;
     setCurrentTime(t);
+    // Loop A-B dedicado (prioridade quando A e B estão definidos)
+    if (loopA !== null && loopB !== null && loopB > loopA && t >= loopB - 0.08) {
+      el.currentTime = loopA;
+      return;
+    }
     if (loopCue) {
       if (!loopTargetRef.current && activeEnCue) loopTargetRef.current = activeEnCue;
       const target = loopTargetRef.current;
@@ -123,10 +147,26 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
   const adjustDelay = (delta: number) => {
     setDelaySec((prev) => {
       const next = Number((prev + delta).toFixed(1));
-      if (mediaName && videoRef.current) {
-        onSaveMediaPosition(mediaName, {
+      if (mediaKey && videoRef.current) {
+        onSaveMediaPosition(mediaKey, {
           timeSec: Math.floor(videoRef.current.currentTime),
           delaySec: next,
+          ptDelaySec,
+          bookmarks
+        });
+      }
+      return next;
+    });
+  };
+
+  const adjustPtDelay = (delta: number) => {
+    setPtDelaySec((prev) => {
+      const next = Number((prev + delta).toFixed(1));
+      if (mediaKey && videoRef.current) {
+        onSaveMediaPosition(mediaKey, {
+          timeSec: Math.floor(videoRef.current.currentTime),
+          delaySec,
+          ptDelaySec: next,
           bookmarks
         });
       }
@@ -135,10 +175,11 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
   };
 
   const handlePauseOrSeekSave = () => {
-    if (!mediaName || !videoRef.current) return;
-    onSaveMediaPosition(mediaName, {
+    if (!mediaKey || !videoRef.current) return;
+    onSaveMediaPosition(mediaKey, {
       timeSec: Math.floor(videoRef.current.currentTime),
       delaySec,
+      ptDelaySec,
       bookmarks
     });
   };
@@ -221,7 +262,7 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
     const label = activeEnCue?.text.slice(0, 48) || `Marcação em ${formatClock(sec)}`;
     const next = [{ timeSec: sec, label }, ...bookmarks].slice(0, 20);
     setBookmarks(next);
-    if (mediaName) onSaveMediaPosition(mediaName, { timeSec: sec, delaySec, bookmarks: next });
+    if (mediaKey) onSaveMediaPosition(mediaKey, { timeSec: sec, delaySec, ptDelaySec, bookmarks: next });
     onNotify(`Trecho marcado em ${formatClock(sec)}.`);
   };
 
@@ -385,12 +426,21 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
               )}
             </div>
 
-            <div className="row-gap">
+            <div className="row-gap" style={{ flexWrap: 'wrap' }}>
               <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}>
-                Atraso: {delaySec >= 0 ? `+${delaySec.toFixed(1)}s` : `${delaySec.toFixed(1)}s`}
+                EN: {delaySec >= 0 ? `+${delaySec.toFixed(1)}s` : `${delaySec.toFixed(1)}s`}
               </span>
               <button className="btn btn-soft btn-sm" onClick={() => adjustDelay(-0.2)}>-0.2s</button>
               <button className="btn btn-soft btn-sm" onClick={() => adjustDelay(0.2)}>+0.2s</button>
+              {ptCues.length > 0 && (
+                <>
+                  <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}>
+                    PT: {ptDelaySec >= 0 ? `+${ptDelaySec.toFixed(1)}s` : `${ptDelaySec.toFixed(1)}s`}
+                  </span>
+                  <button className="btn btn-soft btn-sm" onClick={() => adjustPtDelay(-0.2)}>-0.2s</button>
+                  <button className="btn btn-soft btn-sm" onClick={() => adjustPtDelay(0.2)}>+0.2s</button>
+                </>
+              )}
               <select
                 className="select"
                 style={{ width: 'auto', padding: '5px 8px', fontSize: 12 }}
@@ -406,6 +456,60 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
                 ))}
               </select>
             </div>
+          </div>
+
+          {/* LOOP A–B & BUSCA NAS LEGENDAS (SEÇÃO 29) */}
+          <div className="card-soft" style={{ marginBottom: 12 }}>
+            <div className="row-between" style={{ gap: 10, flexWrap: 'wrap' }}>
+              <div className="row-gap">
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-soft)' }}>Loop A–B:</span>
+                <button
+                  className={`btn btn-sm ${loopA !== null ? 'btn-primary' : 'btn-soft'}`}
+                  onClick={() => setLoopA(videoRef.current?.currentTime ?? currentTime)}
+                >
+                  A: {loopA !== null ? formatClock(Math.floor(loopA)) : 'Marcar'}
+                </button>
+                <button
+                  className={`btn btn-sm ${loopB !== null ? 'btn-primary' : 'btn-soft'}`}
+                  onClick={() => setLoopB(videoRef.current?.currentTime ?? currentTime)}
+                >
+                  B: {loopB !== null ? formatClock(Math.floor(loopB)) : 'Marcar'}
+                </button>
+                {(loopA !== null || loopB !== null) && (
+                  <button className="btn btn-ghost btn-sm" onClick={() => { setLoopA(null); setLoopB(null); }}>
+                    Limpar A–B
+                  </button>
+                )}
+              </div>
+              {enCues.length > 0 && (
+                <div className="row-gap" style={{ flex: '1 1 220px', maxWidth: 340 }}>
+                  <Search size={14} color="var(--ink-muted)" />
+                  <input
+                    type="search"
+                    className="input"
+                    style={{ padding: '5px 9px', fontSize: 12.5 }}
+                    value={subSearch}
+                    onChange={(e) => setSubSearch(e.target.value)}
+                    placeholder="Buscar fala nas legendas EN…"
+                  />
+                </div>
+              )}
+            </div>
+            {searchMatches.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                {searchMatches.map((m, i) => (
+                  <button
+                    key={i}
+                    className="btn btn-soft btn-sm"
+                    onClick={() => {
+                      if (videoRef.current) videoRef.current.currentTime = Math.max(0, m.startSec - delaySec);
+                    }}
+                  >
+                    {formatClock(Math.floor(m.startSec))} · {m.text.slice(0, 42)}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {bookmarks.length > 0 && (

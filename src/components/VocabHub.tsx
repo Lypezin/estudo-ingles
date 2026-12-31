@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
-import { Layers, BookA, PackagePlus, Volume2, Plus, Check, Undo2, PauseCircle, PlayCircle, CopyCheck, Trash2 } from 'lucide-react';
-import type { AppState, DeckName, LexiconStatus, Rating, SRSCard } from '../types';
+import { Layers, BookA, PackagePlus, Volume2, Plus, Check, Undo2, PauseCircle, PlayCircle, CopyCheck, Trash2, Network } from 'lucide-react';
+import type { AppState, DeckName, LexiconSense, LexiconStatus, Rating, SRSCard } from '../types';
+import { CONFUSABLE_CLUSTERS, POLYSEMY_ENTRIES, WORD_FAMILIES } from '../data/lexicalExplorer';
 import { EXPANDED_VOCAB_PACKS } from '../data/vocab/expandedPacks';
 import { ALL_DECKS } from '../data/starterDecks';
 import { AnkiModule } from './AnkiModule';
 import { normalizeWord, plural, speakEnglish } from '../lib/utils';
 
-export type VocabSubView = 'anki' | 'dictionary' | 'packs';
+export type VocabSubView = 'anki' | 'dictionary' | 'explorer' | 'packs';
 
 interface Props {
   state: AppState;
@@ -28,6 +29,7 @@ interface Props {
     meaning?: string;
     example?: { en: string; pt?: string; source: string };
   }) => void;
+  onUpsertLexiconSense?: (word: string, sense: Omit<LexiconSense, 'updatedAt'>) => void;
   onDeleteLexicon?: (word: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -57,10 +59,13 @@ export function VocabHub({
   onBatchUpdateCards,
   onToggleAutoSpeak,
   onUpsertLexicon,
+  onUpsertLexiconSense,
   onDeleteLexicon,
   onNotify
 }: Props) {
   const [subView, setSubView] = useState<VocabSubView>(initialSubView);
+  const [explorerTab, setExplorerTab] = useState<'senses' | 'families' | 'confusables'>('senses');
+  const [explorerQuery, setExplorerQuery] = useState('');
   const [dictQuery, setDictQuery] = useState(initialSubView === 'dictionary' ? initialSearch : '');
   const [dictStatus, setDictStatus] = useState<'ALL' | LexiconStatus>('ALL');
   const [newWord, setNewWord] = useState('');
@@ -136,6 +141,9 @@ export function VocabHub({
           </button>
           <button className={`btn btn-sm ${subView === 'dictionary' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('dictionary')}>
             <BookA size={14} /> Dicionário Pessoal ({Object.keys(state.lexicon || {}).length})
+          </button>
+          <button className={`btn btn-sm ${subView === 'explorer' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('explorer')}>
+            <Network size={14} /> Explorador &amp; Sentidos
           </button>
           <button className={`btn btn-sm ${subView === 'packs' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('packs')}>
             <PackagePlus size={14} /> Coleções Progressivas ({EXPANDED_VOCAB_PACKS.length})
@@ -395,6 +403,210 @@ export function VocabHub({
             ) : (
               <div className="card-soft" style={{ textAlign: 'center', color: 'var(--ink-muted)', padding: 28 }}>
                 Nenhuma palavra registrada neste filtro. Consulte palavras no Leitor ou em Legendas para construir seu dicionário pessoal.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== 2B. EXPLORADOR LEXICAL & DICIONÁRIO POR SENTIDOS (SEÇÕES 19 & 20) ==================== */}
+      {subView === 'explorer' && (
+        <div>
+          <div className="page-intro">
+            <div>
+              <span className="page-kicker">EXPLORADOR LEXICAL · FAMÍLIAS, CONFUNDÍVEIS E SENTIDOS INDEPENDENTES</span>
+              <h1 className="page-title">Explorador Lexical</h1>
+              <p className="page-desc">
+                Domine cada sentido de palavras polissêmicas separadamente (ex.: <i>run</i>), multiplique vocabulário por famílias e elimine confusões entre palavras visualmente parecidas.
+              </p>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="row-between" style={{ marginBottom: 14 }}>
+              <div className="row-gap">
+                <button className={`chip ${explorerTab === 'senses' ? 'active' : ''}`} onClick={() => setExplorerTab('senses')}>
+                  Sentidos Independentes ({POLYSEMY_ENTRIES.length})
+                </button>
+                <button className={`chip ${explorerTab === 'families' ? 'active' : ''}`} onClick={() => setExplorerTab('families')}>
+                  Famílias de Palavras ({WORD_FAMILIES.length})
+                </button>
+                <button className={`chip ${explorerTab === 'confusables' ? 'active' : ''}`} onClick={() => setExplorerTab('confusables')}>
+                  Palavras Confundidas ({CONFUSABLE_CLUSTERS.length})
+                </button>
+              </div>
+              <input
+                type="search"
+                className="input"
+                style={{ width: 240 }}
+                value={explorerQuery}
+                onChange={(e) => setExplorerQuery(e.target.value)}
+                placeholder="Filtrar palavra, sentido ou família…"
+              />
+            </div>
+
+            {explorerTab === 'senses' && (
+              <div style={{ display: 'grid', gap: 14 }}>
+                {POLYSEMY_ENTRIES.filter((p) => {
+                  const q = explorerQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return `${p.word} ${p.senses.map((s) => `${s.meaningPt} ${s.exampleEn}`).join(' ')}`.toLowerCase().includes(q);
+                }).map((entry) => {
+                  const lexEntry = state.lexicon?.[entry.word];
+                  return (
+                    <div key={entry.word} className="card-soft" style={{ background: 'var(--surface)' }}>
+                      <div className="row-between" style={{ marginBottom: 10 }}>
+                        <div className="row-gap">
+                          <strong style={{ fontSize: 20, color: 'var(--brand-ink)' }}>{entry.word}</strong>
+                          <span className="badge b-text">{entry.level}</span>
+                          <span className="badge b-neutral">{entry.senses.length} sentidos independentes</span>
+                        </div>
+                        <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(entry.word, state.settings.audioRate, state.settings.audioVoiceName)}>
+                          <Volume2 size={14} /> Ouvir
+                        </button>
+                      </div>
+                      <div style={{ display: 'grid', gap: 8 }}>
+                        {entry.senses.map((s) => {
+                          const savedSense = lexEntry?.structuredSenses?.find((x) => x.id === s.id);
+                          const st: LexiconStatus = savedSense?.status || 'encountered';
+                          return (
+                            <div key={s.id} className="card-soft" style={{ padding: '10px 12px' }}>
+                              <div className="row-between" style={{ marginBottom: 4 }}>
+                                <div className="row-gap">
+                                  <span className={`badge ${LEX_STATUS_LABELS[st].cls}`}>{LEX_STATUS_LABELS[st].label}</span>
+                                  <span className="badge b-neutral">{s.pos} · {s.contextTag}</span>
+                                  <strong style={{ fontSize: 14 }}>{s.meaningPt}</strong>
+                                </div>
+                                <div className="row-gap">
+                                  {onUpsertLexiconSense && (
+                                    <select
+                                      className="select"
+                                      style={{ width: 'auto', padding: '3px 7px', fontSize: 12 }}
+                                      value={st}
+                                      onChange={(e) =>
+                                        onUpsertLexiconSense(entry.word, {
+                                          id: s.id,
+                                          meaning: s.meaningPt,
+                                          partOfSpeech: s.pos,
+                                          context: s.exampleEn,
+                                          status: e.target.value as LexiconStatus
+                                        })
+                                      }
+                                      aria-label={`Status do sentido ${s.meaningPt} de ${entry.word}`}
+                                    >
+                                      <option value="encountered">Encontrada</option>
+                                      <option value="learning">Em aprendizado</option>
+                                      <option value="familiar">Familiar</option>
+                                      <option value="consolidated">Consolidada</option>
+                                    </select>
+                                  )}
+                                  <button
+                                    className="btn btn-soft btn-sm"
+                                    onClick={() =>
+                                      onAddCard({
+                                        deck: 'Multi-Sentidos & Phrasal Verbs',
+                                        term: `${entry.word} (${s.contextTag})`,
+                                        context: s.exampleEn,
+                                        meaning: s.meaningPt,
+                                        source: 'Texto'
+                                      })
+                                    }
+                                  >
+                                    <Plus size={12} /> Anki
+                                  </button>
+                                </div>
+                              </div>
+                              <div style={{ fontSize: 13.5, fontStyle: 'italic' }}>“{s.exampleEn}”</div>
+                              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>{s.examplePt}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {explorerTab === 'families' && (
+              <div style={{ display: 'grid', gap: 14 }}>
+                {WORD_FAMILIES.filter((f) => {
+                  const q = explorerQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return `${f.baseWord} ${f.coreMeaningPt} ${f.members.map((m) => m.word).join(' ')}`.toLowerCase().includes(q);
+                }).map((fam) => (
+                  <div key={fam.id} className="card-soft" style={{ background: 'var(--surface)' }}>
+                    <div className="row-between" style={{ marginBottom: 8 }}>
+                      <div>
+                        <span className="badge b-text" style={{ marginRight: 6 }}>{fam.level}</span>
+                        <strong style={{ fontSize: 18, color: 'var(--brand-ink)' }}>{fam.baseWord}</strong>
+                        <span style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginLeft: 8 }}>— {fam.coreMeaningPt}</span>
+                      </div>
+                      <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{fam.members.length} derivados</span>
+                    </div>
+                    <div className="grid-even" style={{ marginBottom: 8 }}>
+                      {fam.members.map((m) => (
+                        <div key={m.word} className="card-soft" style={{ padding: '8px 10px' }}>
+                          <div className="row-between">
+                            <strong>{m.word} <small style={{ fontWeight: 400, color: 'var(--ink-muted)' }}>({m.pos})</small></strong>
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              style={{ padding: '2px 6px' }}
+                              onClick={() =>
+                                onAddCard({
+                                  deck: 'Alta Frequência B1→C1',
+                                  term: m.word,
+                                  context: m.exampleEn,
+                                  meaning: m.pt,
+                                  source: 'Texto'
+                                })
+                              }
+                            >
+                              <Plus size={12} /> Anki
+                            </button>
+                          </div>
+                          <div style={{ fontSize: 13, color: 'var(--brand-ink)' }}>{m.pt}</div>
+                          <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontStyle: 'italic' }}>“{m.exampleEn}”</div>
+                        </div>
+                      ))}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                      <b>Colocações comuns:</b> {fam.collocations.join(' · ')}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {explorerTab === 'confusables' && (
+              <div style={{ display: 'grid', gap: 14 }}>
+                {CONFUSABLE_CLUSTERS.filter((cl) => {
+                  const q = explorerQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return `${cl.title} ${cl.tipPt} ${cl.items.map((i) => `${i.word} ${i.pt}`).join(' ')}`.toLowerCase().includes(q);
+                }).map((cl) => (
+                  <div key={cl.id} className="card-soft" style={{ background: 'var(--surface)' }}>
+                    <div className="row-between" style={{ marginBottom: 6 }}>
+                      <strong style={{ fontSize: 17 }}>{cl.title}</strong>
+                      <span className="badge b-exam">{cl.level}</span>
+                    </div>
+                    <p style={{ fontSize: 13, color: 'var(--gold)', marginBottom: 10 }}>{cl.tipPt}</p>
+                    <div className="grid-even">
+                      {cl.items.map((it) => (
+                        <div key={it.word} className="card-soft" style={{ padding: '8px 10px' }}>
+                          <div className="row-between">
+                            <strong style={{ color: 'var(--brand-ink)' }}>{it.word} <small style={{ fontWeight: 400, color: 'var(--ink-muted)' }}>({it.pos})</small></strong>
+                            <button className="btn btn-ghost btn-sm" style={{ padding: '2px 5px' }} onClick={() => speakEnglish(it.word, state.settings.audioRate, state.settings.audioVoiceName)}>
+                              <Volume2 size={12} />
+                            </button>
+                          </div>
+                          <div style={{ fontSize: 13 }}>{it.pt}</div>
+                          <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontStyle: 'italic' }}>“{it.exampleEn}”</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>

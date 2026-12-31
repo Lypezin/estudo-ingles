@@ -16,7 +16,8 @@ import {
   Clock,
   X,
   AlertTriangle,
-  Calendar
+  Calendar,
+  PlusCircle
 } from 'lucide-react';
 import type { CefrLevel, NavTab } from './types';
 import { SESSIONS, SESSION_BY_ID, WEEKS } from './data/curriculum';
@@ -44,12 +45,16 @@ const GlobalSearchModal = lazy(() =>
   import('./components/GlobalSearchModal').then((m) => ({ default: m.GlobalSearchModal }))
 );
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })));
+const QuickCaptureModal = lazy(() =>
+  import('./components/QuickCaptureModal').then((m) => ({ default: m.QuickCaptureModal }))
+);
 
 interface DeepLinkState {
   tick: number;
   learnSub: LearnSubView;
   learnWeek?: number;
   learnSkillId?: string;
+  learnDecoderSentence?: string;
   practiceSub: PracticeSubView;
   practiceSkill?: string;
   practiceWeek?: number;
@@ -112,6 +117,7 @@ export function App() {
   const [selectedMonth, setSelectedMonth] = useState<number>(sched.recommendedSession.m);
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
 
   const [deepLink, setDeepLink] = useState<DeepLinkState>({
     tick: 0,
@@ -130,12 +136,15 @@ export function App() {
     }
   }, [sched.recommendedSession.id, sched.recommendedSession.m, selectedSessionId]);
 
-  // Atalho global Ctrl+K / Cmd+K para Busca Global
+  // Atalhos globais: Ctrl+K (Busca) e Ctrl+Shift+C (Captura Rápida)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        setCaptureOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -180,15 +189,15 @@ export function App() {
     }
   }, [state.activeTimer, state.settings.notificationsEnabled, store, timerNow]);
 
-  // Trava scroll da página enquanto modais de busca/configurações estão abertos
+  // Trava scroll da página enquanto modais estão abertos
   useEffect(() => {
-    if (!searchOpen && !settingsOpen) return;
+    if (!searchOpen && !settingsOpen && !captureOpen) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prev;
     };
-  }, [searchOpen, settingsOpen]);
+  }, [searchOpen, settingsOpen, captureOpen]);
 
   const currentSession = SESSION_BY_ID[selectedSessionId] || SESSIONS[0];
   const currentLevel: CefrLevel = WEEKS[currentSession.week]?.tier || 'A1';
@@ -337,6 +346,22 @@ export function App() {
     goTop();
   };
 
+  const openInDecoder = (sentence: string) => {
+    setDeepLink((d) => ({
+      ...d,
+      tick: d.tick + 1,
+      learnSub: 'decoder',
+      learnDecoderSentence: sentence
+    }));
+    setTab('learn');
+    goTop();
+  };
+
+  const pendingInboxCount = useMemo(
+    () => (state.quickInbox || []).filter((i) => !i.processed).length,
+    [state.quickInbox]
+  );
+
   const handleGlobalJump = (target: SearchJumpTarget) => {
     switch (target.kind) {
       case 'lesson':
@@ -461,6 +486,17 @@ export function App() {
                 )}
               </div>
             )}
+
+            <button
+              className="cmd-search-btn"
+              onClick={() => setCaptureOpen(true)}
+              title="Captura rápida de vocabulário ou OCR local (Ctrl+Shift+C)"
+              aria-label="Capturar vocabulário ou trecho"
+            >
+              <PlusCircle size={14} />
+              <span className="cmd-label">Capturar</span>
+              {pendingInboxCount > 0 && <span className="nav-dot-count hot">{pendingInboxCount}</span>}
+            </button>
 
             <button
               className="cmd-search-btn"
@@ -621,11 +657,14 @@ export function App() {
               initialSubView={deepLink.learnSub}
               initialWeek={deepLink.learnWeek ?? currentSession.week}
               initialSkillId={deepLink.learnSkillId}
+              initialDecoderSentence={deepLink.learnDecoderSentence}
               onSelectMonth={setSelectedMonth}
               onOpenSession={openSession}
               onToggleDone={(id) => store.toggleSessionDone(id)}
               onPracticeSkill={openSkillPractice}
               onPracticeWeek={openWeekPractice}
+              onAddPausePeriod={store.addPausePeriod}
+              onDeletePausePeriod={store.deletePausePeriod}
               onRecordAttempt={store.recordExerciseAttempt}
               onAddCard={store.addCard}
               onNotify={store.notify}
@@ -672,6 +711,7 @@ export function App() {
               onBatchUpdateCards={store.batchUpdateCards}
               onToggleAutoSpeak={store.toggleAutoSpeak}
               onUpsertLexicon={store.upsertLexiconWord}
+              onUpsertLexiconSense={store.upsertLexiconSense}
               onDeleteLexicon={store.deleteLexiconWord}
               onNotify={store.notify}
             />
@@ -688,8 +728,10 @@ export function App() {
               initialSceneId={deepLink.immersionSceneId}
               onAddCard={store.addCard}
               onRecordReading={store.recordReadingSession}
+              onSaveReadingPosition={store.saveReadingPosition}
               onToggleReadingFavorite={store.toggleReadingFavorite}
               onRecordSubtitle={store.recordSubtitleSession}
+              onRecordStoryChapter={store.recordStoryChapter}
               onUpsertLexicon={store.upsertLexiconWord}
               onToggleKnownWord={store.toggleKnownWord}
               onMarkWordsBatchStatus={store.markWordsBatchStatus}
@@ -709,9 +751,29 @@ export function App() {
               onUpdateActivityEvent={store.updateActivityEvent}
               onDeleteActivityEvent={store.deleteActivityEvent}
               onAddManualStudyEvent={store.addManualStudyEvent}
+              onRecordAutonomyChallenge={store.recordAutonomyChallenge}
               onOpenDiagnostic={openDiagnostic}
               onOpenMonthlyAssessment={openMonthlyAssessment}
               onOpenSkillPractice={openSkillPractice}
+              onNotify={store.notify}
+            />
+          )}
+
+          {captureOpen && (
+            <QuickCaptureModal
+              open={captureOpen}
+              state={state}
+              onClose={() => setCaptureOpen(false)}
+              onAddInbox={store.addQuickInboxItem}
+              onToggleInboxProcessed={store.toggleQuickInboxProcessed}
+              onDeleteInbox={store.deleteQuickInboxItem}
+              onAddCard={store.addCard}
+              onUpsertLexicon={store.upsertLexiconWord}
+              onOpenInDecoder={openInDecoder}
+              onTurnIntoReading={(title, content) => {
+                const newId = store.saveCustomText(title, currentLevel, content);
+                openReaderText(newId);
+              }}
               onNotify={store.notify}
             />
           )}

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AUTONOMY_CHALLENGES } from '../data/autonomyChallenges';
 import { WEEKS } from '../data/curriculum';
 import {
   buildStructuredAssessment,
@@ -11,10 +12,14 @@ import { GAME_LAB_SCENARIOS } from '../data/gameLab';
 import { GRAMMAR_COMPARISONS } from '../data/grammarComparisons';
 import { MEDIA_CATALOG, PLACEMENT_QUESTIONS } from '../data/immersionGuide';
 import { getDeepLessonForWeek, HAND_AUTHORED_WEEK_NUMBERS } from '../data/lessons';
+import { CONFUSABLE_CLUSTERS, POLYSEMY_ENTRIES, WORD_FAMILIES } from '../data/lexicalExplorer';
 import { SUBTITLE_SCENES } from '../data/readerLibrary';
 import { GRADED_READINGS } from '../data/readings';
+import { CURATED_DECODED_SENTENCES, GAME_RADAR_DRILLS } from '../data/sentenceDecoder';
 import { SKILL_BY_ID, SKILL_TREE } from '../data/skills';
 import { buildStarterCards } from '../data/starterDecks';
+import { STORY_CAMPAIGN } from '../data/storyCampaign';
+import { TECH_DATA_TRACK } from '../data/techDataTrack';
 import { EXPANDED_VOCAB_PACKS } from '../data/vocab/expandedPacks';
 
 const VALID_LEVELS = new Set(['A1', 'A2', 'B1', 'B2', 'C1']);
@@ -40,6 +45,14 @@ describe('Validador de Integridade dos Conteúdos Educacionais (Seção 33)', ()
     checkUnique(SUBTITLE_SCENES.map((s) => s.id), 'SUBTITLE_SCENES');
     checkUnique(GAME_LAB_SCENARIOS.map((g) => g.id), 'GAME_LAB_SCENARIOS');
     checkUnique(GRAMMAR_COMPARISONS.map((c) => c.id), 'GRAMMAR_COMPARISONS');
+    checkUnique(CURATED_DECODED_SENTENCES.map((s) => s.id), 'CURATED_DECODED_SENTENCES');
+    checkUnique(GAME_RADAR_DRILLS.map((r) => r.id), 'GAME_RADAR_DRILLS');
+    checkUnique(TECH_DATA_TRACK.map((t) => t.id), 'TECH_DATA_TRACK');
+    checkUnique(STORY_CAMPAIGN.map((c) => c.id), 'STORY_CAMPAIGN');
+    checkUnique(AUTONOMY_CHALLENGES.map((a) => a.id), 'AUTONOMY_CHALLENGES');
+    checkUnique(WORD_FAMILIES.map((f) => f.id), 'WORD_FAMILIES');
+    checkUnique(CONFUSABLE_CLUSTERS.map((c) => c.id), 'CONFUSABLE_CLUSTERS');
+    checkUnique(POLYSEMY_ENTRIES.map((p) => p.word), 'POLYSEMY_ENTRIES');
 
     const allCards = [
       ...buildStarterCards(),
@@ -65,6 +78,18 @@ describe('Validador de Integridade dos Conteúdos Educacionais (Seção 33)', ()
     for (const c of GRAMMAR_COMPARISONS) {
       expect(SKILL_BY_ID[c.skillId], `skillId quebrado "${c.skillId}" em comparação "${c.id}"`).toBeDefined();
     }
+    for (const d of CURATED_DECODED_SENTENCES) {
+      expect(SKILL_BY_ID[d.skillId], `skillId quebrado "${d.skillId}" em decodificador "${d.id}"`).toBeDefined();
+    }
+    for (const r of GAME_RADAR_DRILLS) {
+      expect(SKILL_BY_ID[r.skillId], `skillId quebrado "${r.skillId}" em radar "${r.id}"`).toBeDefined();
+    }
+    for (const t of TECH_DATA_TRACK) {
+      expect(SKILL_BY_ID[t.skillId], `skillId quebrado "${t.skillId}" em tech "${t.id}"`).toBeDefined();
+    }
+    expect(STORY_CAMPAIGN.length).toBe(12);
+    expect(AUTONOMY_CHALLENGES.length).toBe(12);
+    expect(POLYSEMY_ENTRIES.find((p) => p.word === 'run')?.senses.length).toBeGreaterThanOrEqual(5);
   });
 
   it('valida todas as questões: gabarito válido, explicação preenchida e zero alternativas duplicadas', () => {

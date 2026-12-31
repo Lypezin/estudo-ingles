@@ -535,7 +535,7 @@ export interface AppState {
   recommendationFeedback: Record<string, { rating: RecFeedbackRating; at: string }>;
   quickInbox?: QuickInboxItem[];
   autonomyChallenges?: AutonomyChallengeRecord[];
-  storyProgress?: Record<string, { completed: boolean; choiceId?: string; completedAt: string }>;
+  storyProgress?: Record<string, { completed: boolean; choiceId?: string; paragraphIndex?: number; completedAt: string }>;
   pausePeriods?: { id: string; startDate: string; endDate: string; label: string }[];
   activeTimer: GlobalTimerState | null;
   settings: UserSettings;

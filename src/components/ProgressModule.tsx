@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react';
-import { Award, ArrowRight, CheckCircle2, TrendingUp, Activity, ShieldCheck, FileText, Clock, Trash2, Plus, Edit3 } from 'lucide-react';
-import type { AppState, CefrLevel, MonthEval, SkillProgress, SkillStatus } from '../types';
+import { Award, ArrowRight, CheckCircle2, TrendingUp, Activity, ShieldCheck, FileText, Clock, Trash2, Plus, Edit3, Compass, CalendarCheck2 } from 'lucide-react';
+import type { AppState, AutonomyChallengeRecord, CefrLevel, MonthEval, SkillProgress, SkillStatus } from '../types';
+import { AUTONOMY_CHALLENGES } from '../data/autonomyChallenges';
 import { MONTHS, SESSIONS } from '../data/curriculum';
 import { SKILL_TREE } from '../data/skills';
 import { computeLexicalMetrics } from '../lib/activityLedger';
 import { getUiCopy } from '../lib/i18n';
 import { saoPauloTodayISO } from '../lib/timezone';
-import { brDate, computeStudyStreak, pad } from '../lib/utils';
+import { brDate, computeStudyStreak, pad, shuffleOptionsWithAnswer } from '../lib/utils';
 import { AnnualReportModal } from './AnnualReportModal';
 
 interface Props {
@@ -16,6 +17,7 @@ interface Props {
   onUpdateActivityEvent?: (eventId: string, patch: { durationMin?: number; label?: string }) => void;
   onDeleteActivityEvent?: (eventId: string) => void;
   onAddManualStudyEvent?: (payload: { date?: string; durationMin: number; label: string; kind: 'manual_session' | 'immersion' }) => void;
+  onRecordAutonomyChallenge?: (rec: Omit<AutonomyChallengeRecord, 'id' | 'at'>) => void;
   onOpenDiagnostic: () => void;
   onOpenMonthlyAssessment: (monthNum: number) => void;
   onOpenSkillPractice: (skillId: string) => void;
@@ -65,6 +67,7 @@ export function ProgressModule({
   onUpdateActivityEvent,
   onDeleteActivityEvent,
   onAddManualStudyEvent,
+  onRecordAutonomyChallenge,
   onOpenDiagnostic,
   onOpenMonthlyAssessment,
   onOpenSkillPractice,
@@ -72,6 +75,11 @@ export function ProgressModule({
 }: Props) {
   const [period, setPeriod] = useState<PeriodWindow>('month');
   const [reportOpen, setReportOpen] = useState(false);
+  const [activeChallengeId, setActiveChallengeId] = useState<string>(AUTONOMY_CHALLENGES[0].id);
+  const [challengePick, setChallengePick] = useState<number | null>(null);
+  const [challengeSelfRating, setChallengeSelfRating] = useState<1 | 2 | 3 | 4 | 5>(4);
+  const [challengeLookups, setChallengeLookups] = useState<string>('2');
+  const [challengeMinutes, setChallengeMinutes] = useState<string>('20');
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [editMinStr, setEditMinStr] = useState('');
   const [editLabelStr, setEditLabelStr] = useState('');
@@ -266,6 +274,35 @@ export function ProgressModule({
       latestPlacement?.recommendedNextLevel ||
       levelOrder[Math.min(levelOrder.length - 1, estIdx + 1)];
 
+    // Grupo 4: Autonomia real + Retrospectiva Semanal Automática (Seções 32, 35, 36)
+    const autonomyRecords = state.autonomyChallenges || [];
+    const passedAutonomy = autonomyRecords.filter((c) => c.passed).length;
+    const autonomousReads = testedReads.filter((r) => (r.comprehensionPct || 0) >= 75 && r.lookupsCount <= 2).length;
+    const autonomousSubs = testedSubs.filter((s) => (s.comprehensionPct || 0) >= 75 && s.passNumber === 3).length;
+
+    const cutoff7d = new Date(todayDate.getTime() - 7 * 86400000);
+    const cutoff14d = new Date(todayDate.getTime() - 14 * 86400000);
+    let weekStudyMin = 0;
+    let prevWeekStudyMin = 0;
+    let weekImmersionMin = 0;
+    let weekReviews = 0;
+    let weekWordsRead = 0;
+    Object.entries(state.activity || {}).forEach(([day, a]) => {
+      const dt = new Date(`${day}T12:00:00-03:00`);
+      if (dt >= cutoff7d && dt <= todayDate) {
+        weekStudyMin += a?.studyMin || 0;
+        weekImmersionMin += a?.immersionMin || 0;
+        weekReviews += a?.reviews || 0;
+        weekWordsRead += a?.wordsRead || 0;
+      } else if (dt >= cutoff14d && dt < cutoff7d) {
+        prevWeekStudyMin += a?.studyMin || 0;
+      }
+    });
+    const weekAttempts = attempts.filter((a) => new Date(a.at) >= cutoff7d);
+    const weekAccPct = weekAttempts.length
+      ? Math.round((weekAttempts.filter((a) => a.correct && !a.revealedBeforeAnswer).length / weekAttempts.length) * 100)
+      : null;
+
     return {
       totalStudyMin,
       totalTimedMin,
@@ -304,7 +341,20 @@ export function ProgressModule({
       latestAssessment,
       latestPlacement,
       initialPlacement,
-      achievements
+      achievements,
+      autonomyRecords,
+      passedAutonomy,
+      autonomousReads,
+      autonomousSubs,
+      weeklyRetro: {
+        weekStudyMin,
+        prevWeekStudyMin,
+        weekImmersionMin,
+        weekReviews,
+        weekWordsRead,
+        weekAttemptsCount: weekAttempts.length,
+        weekAccPct
+      }
     };
   }, [state, skillProgress, period, todayIso]);
 
@@ -358,9 +408,9 @@ export function ProgressModule({
 
   const deltaStudy = metrics.periodStudyMin - metrics.prevPeriodStudyMin;
 
-  return (
-    <div>
-      <div className="page-intro">
+      return (
+        <div>
+          <div className="page-intro">
         <div>
           <span className="page-kicker">EVOLUÇÃO REAL · ESFORÇO, DESEMPENHO E DOMÍNIO</span>
           <h1 className="page-title">{uiCopy.progressTitle}</h1>
@@ -577,6 +627,204 @@ export function ProgressModule({
               </div>
             );
           })}
+        </div>
+      </div>
+
+      {/* ==================== GRUPO 4: AUTONOMIA & DESAFIOS MENSAIS (SEÇÕES 32 & 35) ==================== */}
+      <div className="card">
+        <div className="row-between" style={{ marginBottom: 12 }}>
+          <div className="row-gap">
+            <Compass size={17} color="var(--brand)" />
+            <h3 style={{ fontSize: 19 }}>4. Autonomia &amp; Transferência Real</h3>
+          </div>
+          <span className="badge b-ok">
+            {metrics.passedAutonomy}/{AUTONOMY_CHALLENGES.length} desafios validados
+          </span>
+        </div>
+
+        <div className="topbar-metrics" style={{ marginBottom: 14 }}>
+          <div className="card-soft">
+            <div className="kpi-label">Desafios de Autonomia</div>
+            <div className="kpi-val">{metrics.passedAutonomy}/{AUTONOMY_CHALLENGES.length}</div>
+            <div className="kpi-sub">Validação objetiva + autoavaliação separada</div>
+          </div>
+          <div className="card-soft">
+            <div className="kpi-label">Leituras Autônomas</div>
+            <div className="kpi-val">{metrics.autonomousReads}</div>
+            <div className="kpi-sub">Compreensão ≥75% com ≤2 consultas</div>
+          </div>
+          <div className="card-soft">
+            <div className="kpi-label">Legendas Sem Tradução</div>
+            <div className="kpi-val">{metrics.autonomousSubs}</div>
+            <div className="kpi-sub">Cenas ≥75% com tradução PT oculta</div>
+          </div>
+          <div className="card-soft">
+            <div className="kpi-label">História Contínua</div>
+            <div className="kpi-val">
+              {Object.values(state.storyProgress || {}).filter((s) => s.completed).length}/12
+            </div>
+            <div className="kpi-sub">Capítulos concluídos (A1 → C1)</div>
+          </div>
+        </div>
+
+        {/* DESAFIOS MENSAIS INTERATIVOS */}
+        {(() => {
+          const activeCh = AUTONOMY_CHALLENGES.find((c) => c.id === activeChallengeId) || AUTONOMY_CHALLENGES[0];
+          const chShuffled = shuffleOptionsWithAnswer(
+            activeCh.objectiveCheckQuestion.options,
+            activeCh.objectiveCheckQuestion.correctIndex,
+            activeCh.id
+          );
+          const alreadyDone = (state.autonomyChallenges || []).find((r) => r.challengeId === activeCh.id);
+          return (
+            <div className="card-soft" style={{ background: 'var(--surface)' }}>
+              <div className="row-between" style={{ marginBottom: 10 }}>
+                <strong style={{ fontSize: 14.5 }}>Desafio Mensal de Autonomia</strong>
+                <select
+                  className="select"
+                  style={{ width: 'auto', padding: '5px 9px', fontSize: 12.5 }}
+                  value={activeChallengeId}
+                  onChange={(e) => {
+                    setActiveChallengeId(e.target.value);
+                    setChallengePick(null);
+                  }}
+                >
+                  {AUTONOMY_CHALLENGES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      Mês {c.month} ({c.level}) · {c.title.split('·')[1]?.trim() || c.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 4 }}>{activeCh.title}</div>
+              <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginBottom: 6 }}>{activeCh.taskPt}</p>
+              <div style={{ fontSize: 12.5, color: 'var(--gold)', marginBottom: 10 }}>
+                <b>Regra de autonomia:</b> {activeCh.noTranslationRule}
+              </div>
+
+              <div className="quiz-q" style={{ marginTop: 0, marginBottom: 10 }}>
+                <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 6 }}>
+                  Verificação objetiva: {activeCh.objectiveCheckQuestion.prompt}
+                </div>
+                {chShuffled.options.map((opt, oi) => {
+                  let cls = '';
+                  if (challengePick !== null) {
+                    if (oi === chShuffled.correctIndex) cls = 'correct';
+                    else if (oi === challengePick) cls = 'wrong';
+                  }
+                  return (
+                    <button
+                      key={oi}
+                      className={`quiz-opt ${cls}`}
+                      disabled={challengePick !== null}
+                      onClick={() => setChallengePick(oi)}
+                    >
+                      {opt}
+                    </button>
+                  );
+                })}
+                {challengePick !== null && (
+                  <div style={{ fontSize: 13, color: 'var(--ink-soft)', marginTop: 6 }}>
+                    <b>{challengePick === chShuffled.correctIndex ? 'Validação objetiva aprovada:' : 'Explicação:'}</b>{' '}
+                    {activeCh.objectiveCheckQuestion.explanation}
+                  </div>
+                )}
+              </div>
+
+              <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <div className="row-gap" style={{ fontSize: 12.5 }}>
+                  <label>
+                    Clareza (1–5):
+                    <select
+                      className="select"
+                      style={{ width: 'auto', marginLeft: 5, padding: '3px 7px' }}
+                      value={challengeSelfRating}
+                      onChange={(e) => setChallengeSelfRating(Number(e.target.value) as 1 | 2 | 3 | 4 | 5)}
+                    >
+                      {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}/5</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    Consultas:
+                    <input type="number" min={0} max={50} className="input" style={{ width: 64, marginLeft: 5, padding: '3px 7px' }} value={challengeLookups} onChange={(e) => setChallengeLookups(e.target.value)} />
+                  </label>
+                  <label>
+                    Min:
+                    <input type="number" min={1} max={240} className="input" style={{ width: 68, marginLeft: 5, padding: '3px 7px' }} value={challengeMinutes} onChange={(e) => setChallengeMinutes(e.target.value)} />
+                  </label>
+                </div>
+                {onRecordAutonomyChallenge && (
+                  <button
+                    className="btn btn-primary btn-sm"
+                    disabled={challengePick === null}
+                    onClick={() => {
+                      const passed = challengePick === chShuffled.correctIndex;
+                      onRecordAutonomyChallenge({
+                        challengeId: activeCh.id,
+                        month: activeCh.month,
+                        perceivedDifficulty: challengeSelfRating,
+                        objectiveScorePct: passed ? 100 : 0,
+                        selfAssessmentPct: challengeSelfRating * 20,
+                        lookupsCount: Math.max(0, Number(challengeLookups) || 0),
+                        supportUsed: Number(challengeLookups) === 0 ? 'none' : 'en_only',
+                        durationMin: Math.max(1, Number(challengeMinutes) || 15),
+                        passed
+                      });
+                    }}
+                  >
+                    {alreadyDone ? 'Atualizar registro do desafio' : 'Registrar resultado do desafio'}
+                  </button>
+                )}
+              </div>
+              {alreadyDone && (
+                <div style={{ fontSize: 12, color: 'var(--ok)', marginTop: 6 }}>
+                  Último registro: objetivo {alreadyDone.passed ? 'aprovado (100%)' : 'pendente'} · autoavaliação {alreadyDone.selfAssessmentPct}% · {alreadyDone.lookupsCount} consulta(s).
+                </div>
+              )}
+            </div>
+          );
+        })()}
+      </div>
+
+      {/* RETROSPECTIVA SEMANAL AUTOMÁTICA (SEÇÃO 36 — ZERO DADOS FICTÍCIOS) */}
+      <div className="card">
+        <div className="row-between" style={{ marginBottom: 10 }}>
+          <div>
+            <span className="kpi-label" style={{ color: 'var(--brand)' }}>FECHAMENTO REAL DOS ÚLTIMOS 7 DIAS</span>
+            <h3 style={{ fontSize: 19, marginTop: 2, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <CalendarCheck2 size={16} color="var(--brand)" /> Retrospectiva Semanal Automática
+            </h3>
+          </div>
+          <span className="badge b-neutral">
+            Vs. semana anterior: {metrics.weeklyRetro.weekStudyMin - metrics.weeklyRetro.prevWeekStudyMin >= 0 ? '+' : ''}
+            {metrics.weeklyRetro.weekStudyMin - metrics.weeklyRetro.prevWeekStudyMin} min
+          </span>
+        </div>
+        <div className="topbar-metrics" style={{ marginBottom: 0 }}>
+          <div className="card-soft">
+            <div className="kpi-label">Estudo + Imersão (7d)</div>
+            <div className="kpi-val">{metrics.weeklyRetro.weekStudyMin + metrics.weeklyRetro.weekImmersionMin}m</div>
+            <div className="kpi-sub">{metrics.weeklyRetro.weekStudyMin}m estudo · {metrics.weeklyRetro.weekImmersionMin}m imersão</div>
+          </div>
+          <div className="card-soft">
+            <div className="kpi-label">Revisões &amp; Leitura (7d)</div>
+            <div className="kpi-val">{metrics.weeklyRetro.weekReviews}</div>
+            <div className="kpi-sub">{metrics.weeklyRetro.weekWordsRead.toLocaleString('pt-BR')} palavras lidas</div>
+          </div>
+          <div className="card-soft">
+            <div className="kpi-label">Precisão na Semana</div>
+            <div className="kpi-val">{metrics.weeklyRetro.weekAccPct !== null ? `${metrics.weeklyRetro.weekAccPct}%` : '—'}</div>
+            <div className="kpi-sub">{metrics.weeklyRetro.weekAttemptsCount} questão(ões) respondida(s)</div>
+          </div>
+          <div className="card-soft">
+            <div className="kpi-label">Próximo Foco</div>
+            <div className="kpi-val" style={{ fontSize: 16 }}>
+              {metrics.openErrors > 0 ? `${metrics.openErrors} erro(s)` : metrics.needsReviewSkills > 0 ? `${metrics.needsReviewSkills} revisão(ões)` : 'Ritmo em dia'}
+            </div>
+            <div className="kpi-sub">
+              {metrics.openErrors > 0 ? 'Limpar Caderno de Erros' : 'Avançar na Trilha 2027'}
+            </div>
+          </div>
         </div>
       </div>
 

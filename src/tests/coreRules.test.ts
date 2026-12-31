@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MONTHS, SESSIONS, WEEKS } from '../data/curriculum';
 import { EXERCISE_BANK } from '../data/exercises/bank';
 import { DIAGNOSTIC_QUESTIONS, evaluateDiagnostic } from '../data/exercises/diagnostic';
+import { analyzeCustomSentence } from '../data/sentenceDecoder';
 import { SKILL_BY_ID, SKILL_TREE } from '../data/skills';
 import {
   computeDailyBreakdownFromEvents,
@@ -767,6 +768,39 @@ describe('Master Spec P0 (Seções 6.1 a 6.10): Livro-Razão, Sync Idempotente, 
     expect(ptFull.nav.vocab.label).toBe('Vocabulário');
     expect(enMostly.nav.vocab.label).toBe('Vocabulary');
     expect(enMostly.startStudying).not.toBe(ptFull.startStudying);
+  });
+
+  it('P2: Decodificador livre detecta marcadores reais de controle e Dicionário por Sentidos mantém sentidos independentes', () => {
+    const analyzed = analyzeCustomSentence(
+      "You don't have to fight the boss, unless the alarm triggers before sunset."
+    );
+    expect(analyzed.clauses.length).toBeGreaterThanOrEqual(2);
+    expect(analyzed.signals.some((s) => s.token.toLowerCase() === 'unless')).toBe(true);
+    expect(analyzed.signals.some((s) => s.token.toLowerCase() === "don't have to")).toBe(true);
+    expect(analyzed.signals.some((s) => s.token.toLowerCase() === 'before')).toBe(true);
+
+    // Dicionário baseado em sentidos: marcar 1 sentido de "run" como consolidated conta 1 sentido sem marcar os demais
+    const st = createDefaultState();
+    st.cards = [];
+    st.lexicon = {
+      run: {
+        word: 'run',
+        display: 'run',
+        status: 'learning',
+        meaning: 'executar programa',
+        exposures: 4,
+        examples: [],
+        structuredSenses: [
+          { id: 'run-execute', meaning: 'Executar um programa', status: 'consolidated', updatedAt: '2027-01-10T12:00:00Z' },
+          { id: 'run-campaign', meaning: 'Disputar eleição', status: 'learning', updatedAt: '2027-01-10T12:00:00Z' }
+        ],
+        firstSeenAt: '2027-01-01T12:00:00Z',
+        updatedAt: '2027-01-10T12:00:00Z'
+      }
+    };
+    const lm = computeLexicalMetrics(st);
+    expect(lm.uniqueConsolidatedWords).toBe(1);
+    expect(lm.knownSensesCount).toBe(1); // apenas o sentido consolidado conta!
   });
 });
 

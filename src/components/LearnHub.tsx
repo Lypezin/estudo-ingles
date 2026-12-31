@@ -11,7 +11,11 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
-  Download
+  Download,
+  Crosshair,
+  Cpu,
+  PauseCircle,
+  Trash2
 } from 'lucide-react';
 import type { AppState, CefrLevel, DeckName, ErrorCause, SRSCard, SkillProgress, SkillStatus } from '../types';
 import { MONTHS, SESSIONS, WEEKS } from '../data/curriculum';
@@ -19,11 +23,14 @@ import { SKILL_BY_ID, SKILL_TREE } from '../data/skills';
 import { GRAMMAR_COMPARISONS } from '../data/grammarComparisons';
 import { getDeepLessonForWeek } from '../data/lessons';
 import { QUICK_REF_ENTRIES, type RefCategory } from '../data/quickReference';
+import { TECH_DATA_TRACK } from '../data/techDataTrack';
 import { findWeakPrerequisites } from '../lib/adaptive';
+import { getUiCopy } from '../lib/i18n';
 import { buildScheduleIcs, getSessionStatus, saoPauloTodayISO } from '../lib/timezone';
 import { brDate, downloadTextFile, pad, plural, shuffleOptionsWithAnswer, speakEnglish } from '../lib/utils';
+import { SentenceDecoderModule } from './SentenceDecoderModule';
 
-export type LearnSubView = 'lessons' | 'tree' | 'grammar' | 'schedule' | 'reference';
+export type LearnSubView = 'lessons' | 'tree' | 'grammar' | 'decoder' | 'tech' | 'schedule' | 'reference';
 
 interface Props {
   state: AppState;
@@ -32,11 +39,14 @@ interface Props {
   initialSubView?: LearnSubView;
   initialWeek?: number;
   initialSkillId?: string;
+  initialDecoderSentence?: string;
   onSelectMonth: (m: number) => void;
   onOpenSession: (id: string) => void;
   onToggleDone: (id: string) => void;
   onPracticeSkill: (skillId: string) => void;
   onPracticeWeek: (weekNum: number) => void;
+  onAddPausePeriod?: (startDate: string, endDate: string, label: string) => void;
+  onDeletePausePeriod?: (id: string) => void;
   onRecordAttempt: (p: {
     questionId: string;
     skillId: string;
@@ -82,11 +92,14 @@ export function LearnHub({
   initialSubView = 'lessons',
   initialWeek = 0,
   initialSkillId,
+  initialDecoderSentence,
   onSelectMonth,
   onOpenSession,
   onToggleDone,
   onPracticeSkill,
   onPracticeWeek,
+  onAddPausePeriod,
+  onDeletePausePeriod,
   onRecordAttempt,
   onAddCard,
   onNotify
@@ -95,6 +108,11 @@ export function LearnHub({
   const [lessonWeek, setLessonWeek] = useState<number>(initialWeek);
   const [treeLevel, setTreeLevel] = useState<'ALL' | CefrLevel>('ALL');
   const [selectedSkillId, setSelectedSkillId] = useState<string>(initialSkillId || SKILL_TREE[0].id);
+  const [techAnswers, setTechAnswers] = useState<Record<string, number>>({});
+  const [pauseStart, setPauseStart] = useState('2027-07-05');
+  const [pauseEnd, setPauseEnd] = useState('2027-07-12');
+  const [pauseReason, setPauseReason] = useState('Férias / Viagem');
+  const uiCopy = useMemo(() => getUiCopy(state.settings.interfaceLang), [state.settings.interfaceLang]);
 
   useEffect(() => {
     setSubView(initialSubView);
@@ -210,11 +228,9 @@ export function LearnHub({
     <div>
       <div className="page-intro">
         <div>
-          <span className="page-kicker">APRENDER · AULAS APROFUNDADAS, ÁRVORE E TRILHA 2027</span>
-          <h1 className="page-title">Central de Aprendizado</h1>
-          <p className="page-desc">
-            Estude aulas estruturadas com exemplos em jogos, filmes e tecnologia, acompanhe a árvore de 48 habilidades e navegue pelo cronograma de 2027.
-          </p>
+          <span className="page-kicker">APRENDER · AULAS APROFUNDADAS, ÁRVORE, DECODIFICADOR E TRILHA TECH</span>
+          <h1 className="page-title">{uiCopy.learnTitle}</h1>
+          <p className="page-desc">{uiCopy.learnDesc}</p>
         </div>
       </div>
 
@@ -224,10 +240,16 @@ export function LearnHub({
           <BookOpen size={14} /> Aulas (53)
         </button>
         <button className={`btn btn-sm ${subView === 'tree' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('tree')}>
-          <GitBranch size={14} /> Árvore de Conhecimentos ({SKILL_TREE.length})
+          <GitBranch size={14} /> Árvore ({SKILL_TREE.length})
         </button>
         <button className={`btn btn-sm ${subView === 'grammar' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('grammar')}>
-          <Scale size={14} /> Gramática para Interpretação ({GRAMMAR_COMPARISONS.length})
+          <Scale size={14} /> Gramática ({GRAMMAR_COMPARISONS.length})
+        </button>
+        <button className={`btn btn-sm ${subView === 'decoder' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('decoder')}>
+          <Crosshair size={14} /> Decodificador &amp; Radar
+        </button>
+        <button className={`btn btn-sm ${subView === 'tech' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('tech')}>
+          <Cpu size={14} /> Tech &amp; Dados ({TECH_DATA_TRACK.length})
         </button>
         <button className={`btn btn-sm ${subView === 'schedule' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('schedule')}>
           <Calendar size={14} /> Trilha 2027 (313)
@@ -828,6 +850,167 @@ export function LearnHub({
               })}
             </>
           )}
+
+          {/* PAUSAS, FÉRIAS, MODO RETORNO & HORIZONTE 2028 (SEÇÃO 34) */}
+          <div className="card-soft" style={{ marginTop: 18 }}>
+            <div className="row-between" style={{ marginBottom: 8 }}>
+              <strong style={{ fontSize: 14.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <PauseCircle size={15} color="var(--brand)" /> Pausas Planejadas, Férias &amp; Continuidade 2028
+              </strong>
+              <span className="badge b-neutral">{(state.pausePeriods || []).length} pausa(s)</span>
+            </div>
+            <p style={{ fontSize: 13, color: 'var(--ink-soft)', marginBottom: 10 }}>
+              Registre períodos de férias ou viagens para que o cronograma não trate sua pausa como atraso. Ao concluir 31/12/2027, o plano entra em modo Manutenção Livre 2028 (Anki leve + imersão por prazer).
+            </p>
+            {onAddPausePeriod && (
+              <div className="row-gap" style={{ flexWrap: 'wrap', marginBottom: 10 }}>
+                <input type="date" className="input" style={{ width: 'auto' }} value={pauseStart} onChange={(e) => setPauseStart(e.target.value)} />
+                <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>até</span>
+                <input type="date" className="input" style={{ width: 'auto' }} value={pauseEnd} onChange={(e) => setPauseEnd(e.target.value)} />
+                <input className="input" style={{ flex: '1 1 180px' }} value={pauseReason} onChange={(e) => setPauseReason(e.target.value)} placeholder="Motivo (ex: Férias)" />
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() => onAddPausePeriod(pauseStart, pauseEnd, pauseReason.trim() || 'Pausa planejada')}
+                >
+                  Registrar pausa
+                </button>
+              </div>
+            )}
+            {(state.pausePeriods || []).length > 0 && (
+              <div style={{ display: 'grid', gap: 6 }}>
+                {(state.pausePeriods || []).map((pp) => (
+                  <div key={pp.id} className="row-between" style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 10px', fontSize: 13 }}>
+                    <span>
+                      <b>{brDate(pp.startDate)}</b> → <b>{brDate(pp.endDate)}</b> · {pp.label}
+                    </span>
+                    {onDeletePausePeriod && (
+                      <button className="btn btn-ghost btn-sm" onClick={() => onDeletePausePeriod(pp.id)} aria-label="Remover pausa">
+                        <Trash2 size={13} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== 3B. DECODIFICADOR DE FRASES & RADAR DE JOGOS ==================== */}
+      {subView === 'decoder' && (
+        <SentenceDecoderModule
+          audioRate={state.settings.audioRate}
+          audioVoiceName={state.settings.audioVoiceName}
+          initialCustomSentence={initialDecoderSentence}
+          onRecordAttempt={onRecordAttempt}
+          onAddCard={onAddCard}
+        />
+      )}
+
+      {/* ==================== 3C. TRILHA COMPLEMENTAR: INGLÊS PARA TECNOLOGIA & DADOS ==================== */}
+      {subView === 'tech' && (
+        <div>
+          <div className="card" style={{ padding: 16 }}>
+            <span className="kpi-label" style={{ color: 'var(--brand)' }}>TRILHA COMPLEMENTAR · SEÇÃO 30</span>
+            <h2 style={{ fontSize: 22, marginTop: 2 }}>Inglês para Engenharia de Software &amp; Análise de Dados</h2>
+            <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 4 }}>
+              Treine leitura real de code reviews, documentação de APIs, SQL, erros de runtime, dashboards de BI, testes A/B e relatórios de ML — focando no inglês usado no seu dia a dia técnico.
+            </p>
+          </div>
+          <div style={{ display: 'grid', gap: 14 }}>
+            {TECH_DATA_TRACK.map((mod) => {
+              const sh = shuffleOptionsWithAnswer(mod.checkQuestion.options, mod.checkQuestion.correctIndex, mod.id);
+              const picked = techAnswers[mod.id];
+              const answered = picked !== undefined;
+              return (
+                <article key={mod.id} className="card" style={{ marginBottom: 0 }}>
+                  <div className="row-between" style={{ marginBottom: 8 }}>
+                    <div>
+                      <span className="badge b-text" style={{ marginRight: 6 }}>{mod.level}</span>
+                      <span className="badge b-neutral">{mod.area}</span>
+                      <h3 style={{ fontSize: 19, marginTop: 6 }}>{mod.title}</h3>
+                    </div>
+                    <button
+                      className="btn btn-soft btn-sm"
+                      onClick={() => speakEnglish(mod.excerptEn, state.settings.audioRate, state.settings.audioVoiceName)}
+                    >
+                      <Volume2 size={14} /> Ouvir
+                    </button>
+                  </div>
+                  <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginBottom: 10 }}>{mod.goalPt}</p>
+                  <div className="card-soft" style={{ fontFamily: 'var(--font-mono)', fontSize: 13.5, background: 'var(--surface)', marginBottom: 10 }}>
+                    <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 4 }}>{mod.excerptTitle}</div>
+                    {mod.excerptEn}
+                  </div>
+                  <div className="row-gap" style={{ marginBottom: 10, flexWrap: 'wrap' }}>
+                    {mod.glossary.map((g, gi) => (
+                      <button
+                        key={gi}
+                        className="btn btn-soft btn-sm"
+                        onClick={() =>
+                          onAddCard({
+                            deck: 'Tecnologia & Programação',
+                            term: g.term,
+                            context: mod.excerptEn,
+                            meaning: g.pt,
+                            source: 'Tecnologia'
+                          })
+                        }
+                      >
+                        <Plus size={12} /> <b>{g.term}</b>: {g.pt}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--gold)', marginBottom: 10 }}>
+                    <b>Dica de leitura técnica:</b> {mod.readingTipPt}
+                  </div>
+                  <div className="quiz-q" style={{ marginTop: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 6 }}>{mod.checkQuestion.prompt}</div>
+                    {sh.options.map((opt, oi) => {
+                      let cls = '';
+                      if (answered) {
+                        if (oi === sh.correctIndex) cls = 'correct';
+                        else if (oi === picked) cls = 'wrong';
+                      }
+                      return (
+                        <button
+                          key={oi}
+                          className={`quiz-opt ${cls}`}
+                          disabled={answered}
+                          onClick={() => {
+                            setTechAnswers((prev) => ({ ...prev, [mod.id]: oi }));
+                            onRecordAttempt({
+                              questionId: `tech-${mod.id}`,
+                              skillId: mod.skillId,
+                              topic: `Tech & Dados · ${mod.area}`,
+                              level: mod.level,
+                              prompt: mod.checkQuestion.prompt,
+                              pickedIndex: sh.originalOrder[oi],
+                              pickedText: opt,
+                              correctText: sh.options[sh.correctIndex],
+                              correct: oi === sh.correctIndex,
+                              usedHint: false,
+                              usedTranslation: false,
+                              responseSec: 20,
+                              probableCause: mod.checkQuestion.errorCause,
+                              explanation: mod.checkQuestion.explanation
+                            });
+                          }}
+                        >
+                          {opt}
+                        </button>
+                      );
+                    })}
+                    {answered && (
+                      <div style={{ fontSize: 13, color: 'var(--ink-soft)', marginTop: 6 }}>
+                        <b>{picked === sh.correctIndex ? 'Correto:' : 'Explicação:'}</b> {mod.checkQuestion.explanation}
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         </div>
       )}
 
