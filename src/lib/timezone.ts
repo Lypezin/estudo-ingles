@@ -51,13 +51,14 @@ export function saoPauloTodayISO(now = new Date()): string {
 }
 
 export function isoToSaoPauloDay(iso: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return iso.slice(0, 10);
   return saoPauloTodayISO(dt);
 }
 
 export function formatSaoPauloLongDate(iso: string): string {
-  const dt = new Date(`${iso}T12:00:00-03:00`);
+  const dt = new Date(`${iso}T12:00:00Z`);
   const text = SP_LONG_FORMATTER ? SP_LONG_FORMATTER.format(dt) : iso;
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
@@ -97,8 +98,8 @@ export function analyzeScheduleForToday(
   const isPre2027 = realTodayIso < '2027-01-01';
   const isPost2027 = realTodayIso > '2027-12-31';
 
-  const todayDate = new Date(`${realTodayIso}T12:00:00-03:00`);
-  const isRestDayToday = restDays.includes(todayDate.getDay());
+  const todayUtcDate = new Date(`${realTodayIso}T12:00:00Z`);
+  const isRestDayToday = restDays.includes(todayUtcDate.getUTCDay());
   const isPausedToday = isDateInPausePeriod(realTodayIso, pausePeriods);
 
   const todaySession = sessions.find((s) => s.id === realTodayIso) || null;

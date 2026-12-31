@@ -1,6 +1,6 @@
 # Auditoria Técnica e Pedagógica — Inglês 2027
 
-**Baseline original:** commit `ae286bb` · **Auditoria forense externa:** `d2ba2d5` · **Entrega Final Validada (Master Spec Final):** Schema `v7` · **78/78 Vitest + 8/8 Playwright E2E**  
+**Baseline original:** commit `ae286bb` · **Auditoria forense externa:** `d2ba2d5` · **Entrega Final Validada (Master Spec Final):** Schema `v7` · **Revisão de bugs cross-cutting:** 120/120 Vitest + 8/8 Playwright E2E · **PWA atual:** v12
 **Repositório:** https://github.com/Lypezin/estudo-ingles · **Matriz forense detalhada:** [FORENSIC_AUDIT_FINAL.md](FORENSIC_AUDIT_FINAL.md)
 
 ---
@@ -9,7 +9,7 @@
 
 Todos os defeitos da auditoria original (`ae286bb`) e todos os 7 pontos críticos P0 da auditoria forense externa (`d2ba2d5`: classificação 0% C1→B2, Anki undo pós-sync, ressurreição de pausas/capturas/passos/notas, concorrência single-flight + `QuotaExceededError`, 5 min fixos em Legendas, Formulário B repetido e descarte silencioso de histórico) foram corrigidos e validados por testes unitários, simulação anual de 13 perfis e suíte Playwright E2E em navegador real:
 
-| Área Auditada | Baseline (`d2ba2d5`) | Estado Atual (Schema v7 · PWA v11) |
+| Área Auditada | Baseline (`d2ba2d5`) | Estado Atual (Schema v7 · PWA v12) |
 |---|---|---|
 | **7.1 Classificação por Evidência** | 0% em C1 retornava `demonstratedLevel: 'B2'` | **Completa e validada** (`CefrLevel \| null`, `evidenceStatus`, parcial <50%, perfil irregular, sem promoção artificial) |
 | **7.2 Anki Undo + Sync** | Undo ressuscitava agendamento por `rc.reps > lc.reps` | **Completa e validada** (`cardRev` monotônico + `lastLogId` contra `deletedReviewLogIds` + reconciliação de revisões diárias) |
@@ -20,7 +20,7 @@ Todos os defeitos da auditoria original (`ae286bb`) e todos os 7 pontos crítico
 | **7.7 Arquivamento Histórico** | Slices descartavam histórico antigo silenciosamente | **Completa e validada** (IndexedDB v2 `archive_records` + `historicalRollup` + Backup v7 completo) |
 | **P1 Retenção, Erros & Anki** | Sem escada de retenção de habilidades; causa de erro fixa; previsão 7d | **Completa e validada** (escada `1→3→7→14→30→60→90d` + `insufficient_evidence`, reclassificação manual de 16 causas, previsão Anki `7d/14d/30d`) |
 | **P2 Escuta, Sem Tradução, Jogos & Tech** | Sem Laboratório Auditivo/Sem Tradução; 25 jogos; 8 Tech | **Completa e validada** (32 Escuta/64q, 30 Sem Tradução, **52 Game Lab**, **20 Tech & Dados**, Captura Inteligente, filtros Hoje/Personalizado) |
-| **P3 Editorial QA, 13 Perfis & E2E** | 56 testes, 8 perfis, sem suíte Playwright versionada | **Completa e validada** (**78/78 Vitest** incl. validador editorial e 13 perfis + **8/8 Playwright E2E** em Chrome Headless isolado) |
+| **P3 Editorial QA, 13 Perfis & E2E** | 56 testes, 8 perfis, sem suíte Playwright versionada | **Completa e revisada** (**120/120 Vitest** incluindo regressões cross-cutting + **8/8 Playwright E2E** em Chrome Headless isolado) |
 
 > **Transparência sobre metas editoriais progressivas:** toda a arquitetura, confiabilidade P0, motores adaptativos/retenção e testes estão 100% completos, totalizando **850 itens avaliáveis originais únicos** (384 prática + 280 avaliações reservadas A/B + 64 auditivas + 30 sem tradução + 30 diagnóstico + 24 multi-formato + 20 Tech/Dados + 12 autonomia + 6 radar), **48 leituras internas** (36 textos graduados + 12 capítulos da História Contínua), **34 cenas de legenda**, **32 atividades auditivas**, **52 cenários de jogos**, **20 módulos Tech & Dados** e **272 cartões curados únicos**. A expansão de longo prazo do volume de textos graduados (36→104), cenas (34→104), prática (384→1.500) e cartões curados (272→1.500) segue como meta editorial progressiva ao longo de 2027 sem preenchimento artificial.
 

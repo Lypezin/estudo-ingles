@@ -6,8 +6,8 @@ import { MONTHS, SESSIONS } from '../data/curriculum';
 import { SKILL_TREE } from '../data/skills';
 import { computeLexicalMetrics } from '../lib/activityLedger';
 import { getUiCopy } from '../lib/i18n';
-import { saoPauloTodayISO } from '../lib/timezone';
-import { brDate, computeStudyStreak, pad, shuffleOptionsWithAnswer } from '../lib/utils';
+import { isoToSaoPauloDay, saoPauloTodayISO } from '../lib/timezone';
+import { brDate, computeStudyStreak, shuffleOptionsWithAnswer } from '../lib/utils';
 import { AnnualReportModal } from './AnnualReportModal';
 
 interface Props {
@@ -33,6 +33,25 @@ const WINDOW_DAYS: Record<Exclude<PeriodWindow, 'custom'>, { label: string; days
   quarter: { label: 'Trimestre (90d)', days: 90 },
   year: { label: 'Ano (365d)', days: 365 }
 };
+
+function isValidIsoDay(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function shiftIsoDay(day: string, offset: number): string {
+  const parsed = new Date(`${day}T12:00:00Z`);
+  parsed.setUTCDate(parsed.getUTCDate() + offset);
+  return parsed.toISOString().slice(0, 10);
+}
+
+function validSaoPauloDay(iso: string): string | null {
+  if (isValidIsoDay(iso)) return iso;
+  if (!Number.isFinite(Date.parse(iso))) return null;
+  const day = isoToSaoPauloDay(iso);
+  return isValidIsoDay(day) ? day : null;
+}
 
 const SKILL_CELL_COLOR: Record<SkillStatus, string> = {
   not_started: 'var(--bg-elevated)',
@@ -106,29 +125,36 @@ export function ProgressModule({
   );
 
   // ================= 1. ESFORÇO, 2. DESEMPENHO, 3. DOMÍNIO =================
-  const periodLabel = period === 'custom' ? `${brDate(customStart)}–${brDate(customEnd)}` : WINDOW_DAYS[period].label;
+  const periodLabel = period === 'custom'
+    ? (isValidIsoDay(customStart) && isValidIsoDay(customEnd)
+      ? `${brDate(customStart <= customEnd ? customStart : customEnd)}–${brDate(customStart <= customEnd ? customEnd : customStart)}`
+      : 'Selecione um intervalo válido')
+    : WINDOW_DAYS[period].label;
 
   const metrics = useMemo(() => {
-    const todayDate = new Date(`${todayIso}T12:00:00-03:00`);
-    let cutoffCurrent: Date;
-    let cutoffEnd: Date = todayDate;
-    let cutoffPrev: Date;
+    let cutoffCurrent: string | null;
+    let cutoffEnd: string | null;
+    let cutoffPrev: string | null;
+    let cutoffPrevEnd: string | null;
     if (period === 'custom') {
-      const sIso = customStart <= customEnd ? customStart : customEnd;
-      const eIso = customStart <= customEnd ? customEnd : customStart;
-      cutoffCurrent = new Date(`${sIso}T00:00:00-03:00`);
-      cutoffEnd = new Date(`${eIso}T23:59:59-03:00`);
-      const spanMs = Math.max(86400000, cutoffEnd.getTime() - cutoffCurrent.getTime());
-      cutoffPrev = new Date(cutoffCurrent.getTime() - spanMs);
-    } else if (period === 'today') {
-      cutoffCurrent = new Date(`${todayIso}T00:00:00-03:00`);
-      cutoffEnd = new Date(`${todayIso}T23:59:59-03:00`);
-      cutoffPrev = new Date(cutoffCurrent.getTime() - 86400000);
+      if (isValidIsoDay(customStart) && isValidIsoDay(customEnd)) {
+        cutoffCurrent = customStart <= customEnd ? customStart : customEnd;
+        cutoffEnd = customStart <= customEnd ? customEnd : customStart;
+        const spanDays = Math.max(1, Math.round((Date.parse(`${cutoffEnd}T00:00:00Z`) - Date.parse(`${cutoffCurrent}T00:00:00Z`)) / 86400000) + 1);
+        cutoffPrevEnd = shiftIsoDay(cutoffCurrent, -1);
+        cutoffPrev = shiftIsoDay(cutoffPrevEnd, -(spanDays - 1));
+      } else {
+        cutoffCurrent = cutoffEnd = cutoffPrev = cutoffPrevEnd = null;
+      }
     } else {
       const windowDays = WINDOW_DAYS[period].days;
-      cutoffCurrent = new Date(todayDate.getTime() - windowDays * 86400000);
-      cutoffPrev = new Date(todayDate.getTime() - windowDays * 2 * 86400000);
+      cutoffEnd = todayIso;
+      cutoffCurrent = shiftIsoDay(todayIso, -(windowDays - 1));
+      cutoffPrevEnd = shiftIsoDay(cutoffCurrent, -1);
+      cutoffPrev = shiftIsoDay(cutoffPrevEnd, -(windowDays - 1));
     }
+    const inDayRange = (day: string, start: string | null, end: string | null) =>
+      isValidIsoDay(day) && !!start && !!end && day >= start && day <= end;
 
     // Seção 2 & 7: state.activity já preserva TODOS os dias (inclusive dias com eventos arquivados via archivedDailyByDate).
     // NUNCA somar rollup.archivedStudyMin / archivedImmersionMin / archivedReviews sobre state.activity (evita dupla contagem!).
@@ -164,8 +190,7 @@ export function ProgressModule({
       const isDayActive = sMin > 0 || iMin > 0 || rev > 0 || (a?.exercisesDone || 0) > 0;
       if (isDayActive) activeDays++;
 
-      const dt = new Date(`${day}T12:00:00-03:00`);
-      if (dt >= cutoffCurrent && dt <= cutoffEnd) {
+      if (inDayRange(day, cutoffCurrent, cutoffEnd)) {
         periodStudyMin += sMin;
         periodTimedMin += tMin;
         periodManualMin += mMin;
@@ -175,7 +200,7 @@ export function ProgressModule({
         periodReviews += rev;
         periodWordsRead += wRead;
         if (isDayActive) periodActiveDays++;
-      } else if (dt >= cutoffPrev && dt < cutoffCurrent) {
+      } else if (inDayRange(day, cutoffPrev, cutoffPrevEnd)) {
         prevPeriodStudyMin += sMin;
       }
     });
@@ -184,15 +209,15 @@ export function ProgressModule({
     const doneSessions = SESSIONS.filter((s) => state.done[s.id]).length;
     const periodDoneSessions = Object.values(state.sessionRecords || {}).filter((r) => {
       if (!state.done[r.sessionId] || !r.creditedDay) return false;
-      const dt = new Date(`${r.creditedDay}T12:00:00-03:00`);
-      return dt >= cutoffCurrent && dt <= cutoffEnd;
+      return inDayRange(r.creditedDay, cutoffCurrent, cutoffEnd);
     }).length;
     const streak = computeStudyStreak(state.activity, state.settings.restDays, new Date(), state.pausePeriods || []);
 
     // Desempenho real no PERÍODO SELECIONADO (nunca exibe acumulado como se fosse do período!)
     const inPeriod = (iso: string) => {
-      const dt = new Date(iso);
-      return !Number.isNaN(dt.getTime()) && dt >= cutoffCurrent && dt <= cutoffEnd;
+      if (typeof iso !== 'string' || !cutoffCurrent || !cutoffEnd) return false;
+      const day = validSaoPauloDay(iso);
+      return !!day && inDayRange(day, cutoffCurrent, cutoffEnd);
     };
 
     const allActiveAttempts = state.exerciseAttempts || [];
@@ -346,25 +371,29 @@ export function ProgressModule({
     const autonomousReads = testedReads.filter((r) => (r.comprehensionPct || 0) >= 75 && r.lookupsCount <= 2 && !r.usedTranslationSupport).length;
     const autonomousSubs = testedSubs.filter((s) => (s.comprehensionPct || 0) >= 75 && s.passNumber === 3 && !s.usedTranslationSupport).length;
 
-    const cutoff7d = new Date(todayDate.getTime() - 7 * 86400000);
-    const cutoff14d = new Date(todayDate.getTime() - 14 * 86400000);
+    const cutoff7d = shiftIsoDay(todayIso, -6);
+    const cutoff7dPrevEnd = shiftIsoDay(cutoff7d, -1);
+    const cutoff14d = shiftIsoDay(cutoff7dPrevEnd, -6);
     let weekStudyMin = 0;
     let prevWeekStudyMin = 0;
     let weekImmersionMin = 0;
     let weekReviews = 0;
     let weekWordsRead = 0;
     Object.entries(state.activity || {}).forEach(([day, a]) => {
-      const dt = new Date(`${day}T12:00:00-03:00`);
-      if (dt >= cutoff7d && dt <= todayDate) {
+      if (inDayRange(day, cutoff7d, todayIso)) {
         weekStudyMin += a?.studyMin || 0;
         weekImmersionMin += a?.immersionMin || 0;
         weekReviews += a?.reviews || 0;
         weekWordsRead += a?.wordsRead || 0;
-      } else if (dt >= cutoff14d && dt < cutoff7d) {
+      } else if (inDayRange(day, cutoff14d, cutoff7dPrevEnd)) {
         prevWeekStudyMin += a?.studyMin || 0;
       }
     });
-    const weekAttempts = allActiveAttempts.filter((a) => new Date(a.at) >= cutoff7d);
+    const weekAttempts = allActiveAttempts.filter((a) => {
+      if (typeof a.at !== 'string') return false;
+      const day = validSaoPauloDay(a.at);
+      return !!day && inDayRange(day, cutoff7d, todayIso);
+    });
     const weekAccPct = weekAttempts.length
       ? Math.round((weekAttempts.filter((a) => a.correct && !a.revealedBeforeAnswer).length / weekAttempts.length) * 100)
       : null;

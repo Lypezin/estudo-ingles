@@ -13,7 +13,7 @@ npm ci
 # Checagem estrita de tipos TypeScript (zero erros tolerados)
 npm run typecheck
 
-# Suíte completa unitária, P0, Quality Gate, editorial e simulação anual (8 arquivos · 89 testes)
+# Suíte completa unitária, regressões da auditoria, Quality Gate, editorial e simulação anual (11 arquivos · 120 testes)
 npm test
 
 # Instalar navegador Chromium gerenciado pelo Playwright (apenas na 1ª vez ou em ambientes sem Chrome/Edge local)
@@ -29,11 +29,11 @@ npm run build
 
 ---
 
-## 2. Catálogo da Suíte Vitest (8 Arquivos · 89 Testes)
+## 2. Catálogo da Suíte Vitest (11 Arquivos · 120 Testes)
 
 | Arquivo | Testes | O que valida |
 |---|---:|---|
-| `src/tests/releaseQualityGate.test.ts` | **11** | **Final Release Quality Gate (Seções 1–7):** concorrência CAS real entre 2 coordenadores puxando o mesmo `rev` (notas distintas + eventos 20m+30m=50m + contenção extrema sem falso `synced`); 2.501+2.501=5.002 tentativas sem truncamento prévio + arquivamento somente após confirmação do IndexedDB + falha de IDB preservando 100% + idempotência + arquivamento disjunto entre dispositivos + eventos arquivados sem dupla contagem; 2 min ativos em intervalo de 10 min corridos = exatamente 2 min + deduplicação de sobreposição + virada da meia-noite `America/Sao_Paulo`; matriz completa do `ListeningLab` (`no_audio`, `partial_audio`, `audio_failed`, `assisted`, `repeat`, `independent`); motor de retenção (resposta revelada nunca promove `needs_review → consolidating`, escada 30d/60d/90d sem teto de 28d, exclusão de `usedTranslation` de domínio independente). |
+| `src/tests/releaseQualityGate.test.ts` | **18** | **Final Release Quality Gate (Seções 1–7):** concorrência CAS real + replace remoto de backup; 2.501+2.501=5.002 tentativas sem truncamento prévio + arquivamento após confirmação do IndexedDB + idempotência + deltas em lotes concorrentes depois de base compartilhada + segundos exatos e histerese; undo de revisão arquivada sem apagar outras contagens do dia; 2 min ativos em intervalo de 10 min + deduplicação de sobreposição + virada de dia `America/Sao_Paulo`; matriz completa do `ListeningLab`; retenção de habilidades com respostas erradas, evidência arquivada, FSRS inválido, quick inbox, quiz e parsers de tradução/legenda. |
 | `src/tests/coreRules.test.ts` | **32** | Calendário 2027 (313 sessões, 52 domingos livres, 12 check-ups, `.ics` determinístico); cronômetro global por timestamps; FSRS-5 (`R(t,S)`, controlador de carga, prioridade de atraso, suspensão); embaralhamento determinístico; motor adaptativo; livro-razão de tempo (5 etapas = 60m, deduplicação de sobreposição); sync multi-dispositivo idempotente; hidratação de baralho vazio; validação estrita de backup JSON v7 (+ EPUBs); diagnóstico 3 níveis; deduplicação lexical; sentidos independentes; Decodificador; 4 modos i18n; pausas planejadas; regressão de exclusão de eventos. |
 | `src/tests/p0Reliability.test.ts` | **14** | **Regressão completa da Master Spec Final (7.1–7.8 & Seção 11):** classificação estritamente baseada em evidências (0% em C1 nunca retorna B2; parcial <50%; multinível; irregular; reteste); desfazer revisão Anki consistente após sync multi-dispositivo (`cardRev` + `deletedReviewLogIds`); tombstones e LWW para pausas, caixa de entrada, textos próprios, etapas desmarcadas, notas limpas, quizzes resetados e `paragraphIndex`; `SyncCoordinator` single-flight (edições durante pull/push lentos, offline e `storage_error`); tempo real em Legendas sem fabricar 5m; compactação de histórico com `historicalRollup` + backup v7; motor de retenção espaçada de habilidades (`1→3→7→14→30→60→90d` + `insufficient_evidence`). |
 | `src/tests/annualSimulation.test.ts` | **13** | **Simulação Anual de 365 dias com 13 perfis realistas:** (1) Consistente 60m; (2) Express 25m; (3) Dificuldade gramatical (`unless`); (4) Sobrecarga Anki (42 vencidos); (5) Retorno após 10 dias de ausência; (6) Dois dispositivos PC+Celular+Offline; (7) Acelerado B1 + feedback `too_easy`; (8) Sentidos independentes + backup v7 + EPUB; (9) Irregular com pausas + reteste Forma B 100% inédito; (10) Dificuldade auditiva (independente vs. com transcrição); (11) Importador pesado e saturação de histórico via `historicalRollup`; (12) Focado em Jogos (52 cenários) + Sem Tradução (30) + transferência sustentada; (13) Focado em Leitura extensiva sem duplicação de tempo sobreposto. |
@@ -41,12 +41,15 @@ npm run build
 | `src/tests/epubAndDb.test.ts` | **4** | Parser `.epub` offline (ZIP Store/Deflate, bloqueio DRM, ordenação de capítulos, limpeza HTML e fallback de storage). |
 | `src/tests/editorialQuality.test.ts` | **3** | Validador editorial completo: 140 questões exclusivas de Formulário B (96 mensais + 32 trimestrais + 12 final) com 0% de repetição e 0% de vazamento; balanceamento de `correctIndex`; detector de quase-duplicatas (Jaccard ≥ 0,88); integridade dos novos bancos (32 Escuta / 64q, 30 Sem Tradução, 52 Game Lab, 20 Tech & Dados); inventário editorial real. |
 | `src/tests/day1Readiness.test.ts` | **3** | Prontidão exata para `01/01/2027` (Semana 0), `02/01`, `03/01` (domingo livre), `04/01` (Semana 1) e primeiras 14 sessões. |
+| `src/tests/domainAuditRegressions.test.ts` | **12** | Regressões adaptativas e de tempo: exposição após revelar resposta, datas/limites FSRS, resumos arquivados, duração inválida, segmentos ativos e rolagem diária. |
+| `src/tests/storeAuditRegressions.test.ts` | **4** | Regressões do estado local: apagar eventos arquivados, editar imersão arquivada, primeira tentativa de questão já arquivada e saneamento de dados persistidos inválidos. |
+| `src/tests/syncAuditRegressions.test.ts` | **8** | Regressões de reconciliação e arquivo: delta mais recente, lotes offline fora de ordem, edições durante compactação, IndexedDB, validação de backup e métricas históricas. |
 
 ---
 
 ## 3. Suíte E2E Comportamental Isolada em Navegador Real (`e2e/app.spec.ts` · 8 Fluxos)
 
-Executada contra servidor local isolado (`http://127.0.0.1:4179`) com `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` e `VITE_SYNC_SECRET` zerados — **nunca grava nem altera o estado pessoal em nuvem**. A configuração (`playwright.config.ts`) detecta automaticamente Chrome/Edge local quando instalado e faz fallback para o Chromium gerenciado pelo Playwright (`npx playwright install chromium` ou `PLAYWRIGHT_CHANNEL=chromium`):
+Executada contra servidor local isolado (`http://127.0.0.1:4179`) sem URL/chave pública Supabase nem segredo pessoal local — **nunca grava nem altera o estado pessoal em nuvem**. A configuração (`playwright.config.ts`) detecta automaticamente Chrome/Edge local quando instalado e faz fallback para o Chromium gerenciado pelo Playwright (`npx playwright install chromium` ou `PLAYWRIGHT_CHANNEL=chromium`):
 
 1. Primeiro acesso, zero `console.error`/`pageerror`, zero marca `"Lexis"` e navegação pelos 6 hubs.
 2. Fluxo Hoje: cronômetro global sobrevive à troca de módulos, pausa e recarregamento completo da página (`localStorage`).

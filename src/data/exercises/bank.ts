@@ -1,4 +1,4 @@
-import type { CefrLevel, ExerciseItem } from '../../types';
+import type { ExerciseItem } from '../../types';
 import { WEEKS } from '../curriculum';
 import { GRAMMAR_COMPARISONS } from '../grammarComparisons';
 import { GAME_LAB_SCENARIOS } from '../gameLab';

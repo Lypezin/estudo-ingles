@@ -75,20 +75,34 @@ export function mergeActivityEvents(
  * Agrega os minutos reais por dia a partir do livro-razão de eventos (sem dupla contagem
  * em intervalos sobrepostos e separando tempo cronometrado, manual, independente e imersão).
  */
-export function computeDailyBreakdownFromEvents(
-  events: StudyActivityEvent[] = []
-): Record<
-  string,
-  {
-    timedMin: number;
-    manualMin: number;
-    independentMin: number;
-    immersionMin: number;
-    plannedMin: number;
-    studyMin: number;
-  }
-> {
-  const active = events.filter((e) => !e.deleted && (e.durationSec > 0 || e.durationMin > 0 || (e.plannedMin || 0) > 0));
+export interface DailyEffortSeconds {
+  timedSec: number;
+  manualSec: number;
+  independentSec: number;
+  immersionSec: number;
+  plannedMin: number;
+  studySec: number;
+}
+
+function safePositive(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function eventDurationSeconds(event: StudyActivityEvent): number {
+  const durationSec = safePositive(event.durationSec);
+  if (durationSec > 0) return durationSec;
+  return safePositive(event.durationMin) * 60;
+}
+
+function eventPlannedMinutes(event: StudyActivityEvent): number {
+  return safePositive(event.plannedMin);
+}
+
+export function computeDailyEffortSeconds(events: StudyActivityEvent[] = []): Record<string, DailyEffortSeconds> {
+  const active = (Array.isArray(events) ? events : []).filter((event): event is StudyActivityEvent => {
+    if (!event || typeof event !== 'object') return false;
+    return !event.deleted && (eventDurationSeconds(event) > 0 || eventPlannedMinutes(event) > 0);
+  });
   const byDate = new Map<string, StudyActivityEvent[]>();
   for (const ev of active) {
     if (!ev.date) continue;
@@ -97,36 +111,26 @@ export function computeDailyBreakdownFromEvents(
     byDate.set(ev.date, list);
   }
 
-  const out: Record<
-    string,
-    {
-      timedMin: number;
-      manualMin: number;
-      independentMin: number;
-      immersionMin: number;
-      plannedMin: number;
-      studyMin: number;
-    }
-  > = {};
+  const out: Record<string, DailyEffortSeconds> = {};
 
   for (const [date, dayEvents] of byDate.entries()) {
     const timedIntervals: TimeInterval[] = [];
     const independentIntervals: TimeInterval[] = [];
     let timedFallbackSec = 0;
     let independentFallbackSec = 0;
-    let manualMin = 0;
-    let immersionMin = 0;
+    let manualSec = 0;
+    let immersionSec = 0;
     let plannedMin = 0;
 
     for (const ev of dayEvents) {
-      if (ev.plannedMin) plannedMin += ev.plannedMin;
+      plannedMin += eventPlannedMinutes(ev);
 
       if (ev.kind === 'immersion') {
-        immersionMin += ev.durationMin || Math.round(ev.durationSec / 60);
+        immersionSec += eventDurationSeconds(ev);
         continue;
       }
       if (ev.kind === 'manual_session') {
-        manualMin += ev.durationMin || Math.round(ev.durationSec / 60);
+        manualSec += eventDurationSeconds(ev);
         continue;
       }
 
@@ -136,11 +140,11 @@ export function computeDailyBreakdownFromEvents(
 
       if (ev.kind === 'timed_stage') {
         if (hasValidSpan) timedIntervals.push({ startMs, endMs });
-        else timedFallbackSec += ev.durationSec || ev.durationMin * 60;
+        else timedFallbackSec += eventDurationSeconds(ev);
       } else {
         // independent_reading, independent_subtitle, anki_review, exercise_block
         if (hasValidSpan) independentIntervals.push({ startMs, endMs });
-        else independentFallbackSec += ev.durationSec || ev.durationMin * 60;
+        else independentFallbackSec += eventDurationSeconds(ev);
       }
     }
 
@@ -151,21 +155,38 @@ export function computeDailyBreakdownFromEvents(
       independentFallbackSec;
     const nonOverlappingIndepSec = Math.max(0, combinedStudySec - timedSec);
 
-    const timedMin = Math.round(timedSec / 60);
-    const independentMin = Math.round(nonOverlappingIndepSec / 60);
-    const studyMin = Math.round(combinedStudySec / 60) + manualMin;
-
     out[date] = {
-      timedMin,
-      manualMin,
-      independentMin,
-      immersionMin,
+      timedSec,
+      manualSec,
+      independentSec: nonOverlappingIndepSec,
+      immersionSec,
       plannedMin,
-      studyMin
+      studySec: combinedStudySec + manualSec
     };
   }
 
   return out;
+}
+
+export function computeDailyBreakdownFromEvents(
+  events: StudyActivityEvent[] = []
+): Record<string, {
+  timedMin: number;
+  manualMin: number;
+  independentMin: number;
+  immersionMin: number;
+  plannedMin: number;
+  studyMin: number;
+}> {
+  const seconds = computeDailyEffortSeconds(events);
+  return Object.fromEntries(Object.entries(seconds).map(([day, effort]) => [day, {
+    timedMin: Math.round(effort.timedSec / 60),
+    manualMin: Math.round(effort.manualSec / 60),
+    independentMin: Math.round(effort.independentSec / 60),
+    immersionMin: Math.round(effort.immersionSec / 60),
+    plannedMin: effort.plannedMin,
+    studyMin: Math.round(effort.studySec / 60)
+  }]));
 }
 
 /**
@@ -177,9 +198,16 @@ export function syncActivityWithEvents(
   events: StudyActivityEvent[] = [],
   archivedDailyByDate?: Record<string, ArchivedDailyEffort>
 ): Record<string, DailyActivity> {
-  const fromEvents = computeDailyBreakdownFromEvents(events);
+  const safeEvents = (Array.isArray(events) ? events : []).filter(
+    (event): event is StudyActivityEvent => !!event && typeof event === 'object'
+  );
+  const fromEvents = computeDailyBreakdownFromEvents(safeEvents);
+  const activeSecondsByDay = computeDailyEffortSeconds(safeEvents);
   // Qualquer data que possua evento ativo/deletado ou agregado arquivado deve refletir o livro-razão exato
-  const daysTouchedByEvents = new Set<string>(events.map((e) => e.date).filter(Boolean));
+  const daysTouchedByEvents = new Set<string>(safeEvents.map((e) => e.date).filter(Boolean));
+  const daysWithSessionEvents = new Set<string>(
+    safeEvents.filter((event) => event.kind === 'manual_session' && eventPlannedMinutes(event) > 0).map((event) => event.date)
+  );
   const archivedDays = Object.keys(archivedDailyByDate || {});
   const allDays = new Set<string>([
     ...Object.keys(baseActivity || {}),
@@ -199,16 +227,30 @@ export function syncActivityWithEvents(
       exercisesDone: 0
     };
     const ev = fromEvents[day];
+    const evSec = activeSecondsByDay[day];
     const arch = archivedDailyByDate?.[day];
     if (ev || arch) {
+      const hasArchivedSeconds = Number.isFinite(arch?.timedSec) && Number.isFinite(arch?.studySec);
       next[day] = {
         ...prev,
-        studyMin: (ev?.studyMin || 0) + (arch?.studyMin || 0),
-        timedMin: (ev?.timedMin || 0) + (arch?.timedMin || 0),
-        manualMin: (ev?.manualMin || 0) + (arch?.manualMin || 0),
-        independentMin: (ev?.independentMin || 0) + (arch?.independentMin || 0),
-        immersionMin: (ev?.immersionMin || 0) + (arch?.immersionMin || 0),
-        plannedMin: Math.max(prev.plannedMin || 0, (ev?.plannedMin || 0) + (arch?.plannedMin || 0))
+        studyMin: hasArchivedSeconds && evSec
+          ? Math.round(((arch?.studySec || 0) + evSec.studySec) / 60)
+          : (ev?.studyMin || 0) + (arch?.studyMin || 0),
+        timedMin: hasArchivedSeconds && evSec
+          ? Math.round(((arch?.timedSec || 0) + evSec.timedSec) / 60)
+          : (ev?.timedMin || 0) + (arch?.timedMin || 0),
+        manualMin: hasArchivedSeconds && evSec
+          ? Math.round(((arch?.manualSec || 0) + evSec.manualSec) / 60)
+          : (ev?.manualMin || 0) + (arch?.manualMin || 0),
+        independentMin: hasArchivedSeconds && evSec
+          ? Math.round(((arch?.independentSec || 0) + evSec.independentSec) / 60)
+          : (ev?.independentMin || 0) + (arch?.independentMin || 0),
+        immersionMin: hasArchivedSeconds && evSec
+          ? Math.round(((arch?.immersionSec || 0) + evSec.immersionSec) / 60)
+          : (ev?.immersionMin || 0) + (arch?.immersionMin || 0),
+        plannedMin: daysWithSessionEvents.has(day)
+          ? (ev?.plannedMin || 0) + (arch?.plannedMin || 0)
+          : Math.max(prev.plannedMin || 0, (ev?.plannedMin || 0) + (arch?.plannedMin || 0))
       };
     } else if (daysTouchedByEvents.has(day)) {
       next[day] = {
@@ -217,7 +259,8 @@ export function syncActivityWithEvents(
         timedMin: 0,
         manualMin: 0,
         independentMin: 0,
-        immersionMin: 0
+        immersionMin: 0,
+        plannedMin: daysWithSessionEvents.has(day) ? 0 : (prev.plannedMin || 0)
       };
     } else {
       next[day] = prev;
@@ -231,8 +274,8 @@ export function syncActivityWithEvents(
  * Retorna os segundos cronometrados reais acumulados para uma sessão a partir dos eventos ativos.
  */
 export function getSessionTimedSeconds(events: StudyActivityEvent[] = [], sessionId: string): number {
-  const matching = events.filter(
-    (e) => !e.deleted && e.sessionId === sessionId && e.kind === 'timed_stage'
+  const matching = (Array.isArray(events) ? events : []).filter(
+    (e): e is StudyActivityEvent => !!e && typeof e === 'object' && !e.deleted && e.sessionId === sessionId && e.kind === 'timed_stage'
   );
   const intervals: TimeInterval[] = [];
   let fallbackSec = 0;
@@ -242,7 +285,7 @@ export function getSessionTimedSeconds(events: StudyActivityEvent[] = [], sessio
     if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
       intervals.push({ startMs, endMs });
     } else {
-      fallbackSec += ev.durationSec || ev.durationMin * 60;
+      fallbackSec += eventDurationSeconds(ev);
     }
   }
   return mergeOverlappingIntervalsSec(intervals) + fallbackSec;

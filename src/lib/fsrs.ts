@@ -30,8 +30,9 @@ function initDifficulty(r: Rating): number {
 }
 
 export function computeRetrievability(elapsedDays: number, stability: number): number {
-  if (stability <= 0) return 0;
-  return Math.pow(1 + FACTOR * (elapsedDays / stability), DECAY);
+  if (!Number.isFinite(stability) || stability <= 0) return 0;
+  const safeElapsedDays = Number.isFinite(elapsedDays) ? Math.max(0, elapsedDays) : 0;
+  return Math.pow(1 + FACTOR * (safeElapsedDays / stability), DECAY);
 }
 
 function nextInterval(stability: number): number {
@@ -46,6 +47,8 @@ function nextDifficulty(d: number, r: Rating): number {
 }
 
 function nextRecallStability(d: number, s: number, rVal: number, rating: Rating): number {
+  s = Number.isFinite(s) ? Math.max(0.1, s) : 0.1;
+  rVal = Number.isFinite(rVal) ? clamp(rVal, 0, 1) : 0;
   const hardPenalty = rating === 2 ? W[15] : 1;
   const easyBonus = rating === 4 ? W[16] : 1;
   const inc =
@@ -59,6 +62,8 @@ function nextRecallStability(d: number, s: number, rVal: number, rating: Rating)
 }
 
 function nextForgetStability(d: number, s: number, rVal: number): number {
+  s = Number.isFinite(s) ? Math.max(0.1, s) : 0.1;
+  rVal = Number.isFinite(rVal) ? clamp(rVal, 0, 1) : 0;
   const sNew =
     W[11] *
     Math.pow(d, -W[12]) *
@@ -92,12 +97,15 @@ export function formatIntervalLabel(minutes: number): string {
 export function scheduleCard(card: SRSCard, rating: Rating, now = new Date()): ScheduledOutcome {
   const nowMs = now.getTime();
   const lastMs = card.lastReview ? new Date(card.lastReview).getTime() : nowMs;
-  const elapsedDays = card.lastReview ? Math.max(0, Math.floor((nowMs - lastMs) / 86400000)) : 0;
+  const elapsedDays =
+    card.lastReview && Number.isFinite(lastMs) && Number.isFinite(nowMs)
+      ? Math.max(0, Math.floor((nowMs - lastMs) / 86400000))
+      : 0;
 
   let nextState: CardState = card.state;
-  let stability = card.stability;
-  let difficulty = card.difficulty;
-  let lapses = card.lapses;
+  let stability = Number.isFinite(card.stability) && card.stability > 0 ? Math.max(0.1, card.stability) : initStability(3);
+  let difficulty = Number.isFinite(card.difficulty) && card.difficulty > 0 ? clamp(card.difficulty, 1, 10) : initDifficulty(3);
+  let lapses = Number.isFinite(card.lapses) && card.lapses >= 0 ? card.lapses : 0;
   let scheduledDays = 0;
   let minutesUntilDue = 10;
 
@@ -173,7 +181,7 @@ export function scheduleCard(card: SRSCard, rating: Rating, now = new Date()): S
       difficulty: Number(difficulty.toFixed(3)),
       elapsedDays,
       scheduledDays,
-      reps: card.reps + 1,
+      reps: (Number.isFinite(card.reps) && card.reps >= 0 ? card.reps : 0) + 1,
       lapses,
       lastReview: now.toISOString(),
       updatedAt: now.toISOString()
@@ -192,7 +200,11 @@ export function previewCardRatings(card: SRSCard, now = new Date()): Record<Rati
 
 export function isCardDue(card: SRSCard, now = new Date()): boolean {
   if (card.suspended) return false;
-  return new Date(card.due).getTime() <= now.getTime();
+  const dueMs = new Date(card.due).getTime();
+  const nowMs = now.getTime();
+  // A malformed due date must surface for repair instead of hiding the card
+  // from every review queue indefinitely.
+  return !Number.isFinite(dueMs) || !Number.isFinite(nowMs) || dueMs <= nowMs;
 }
 
 export function isCardMastered(card: SRSCard): boolean {
@@ -203,28 +215,36 @@ export function computeEffectiveDailyNewLimit(
   baseLimit: number,
   overdueReviewCount: number
 ): { effectiveLimit: number; throttled: boolean; reason: string } {
-  const safeBase = Math.max(1, Math.round(baseLimit));
-  if (overdueReviewCount >= 40) {
+  const safeBase = Number.isFinite(baseLimit) ? Math.max(0, Math.round(baseLimit)) : 0;
+  const overdueCount = Number.isFinite(overdueReviewCount) ? Math.max(0, Math.round(overdueReviewCount)) : 0;
+  if (safeBase === 0) {
+    return {
+      effectiveLimit: 0,
+      throttled: false,
+      reason: 'Limite diário configurado em 0 novos cartões.'
+    };
+  }
+  if (overdueCount >= 40) {
     return {
       effectiveLimit: 0,
       throttled: true,
-      reason: `Fila atrasada alta (${overdueReviewCount} vencidos): novos cartões pausados hoje para proteger sua retenção.`
+      reason: `Fila atrasada alta (${overdueCount} vencidos): novos cartões pausados hoje para proteger sua retenção.`
     };
   }
-  if (overdueReviewCount >= 25) {
-    const reduced = Math.max(1, Math.round(safeBase * 0.3));
+  if (overdueCount >= 25) {
+    const reduced = Math.min(safeBase, Math.max(1, Math.round(safeBase * 0.3)));
     return {
       effectiveLimit: reduced,
       throttled: true,
-      reason: `Controlador de carga ativo (${overdueReviewCount} vencidos): novos reduzidos de ${safeBase} para ${reduced} hoje.`
+      reason: `Controlador de carga ativo (${overdueCount} vencidos): novos reduzidos de ${safeBase} para ${reduced} hoje.`
     };
   }
-  if (overdueReviewCount >= 15) {
-    const reduced = Math.max(2, Math.round(safeBase * 0.6));
+  if (overdueCount >= 15) {
+    const reduced = Math.min(safeBase, Math.max(1, Math.round(safeBase * 0.6)));
     return {
       effectiveLimit: reduced,
       throttled: true,
-      reason: `Controlador de carga leve (${overdueReviewCount} vencidos): novos ajustados de ${safeBase} para ${reduced} hoje.`
+      reason: `Controlador de carga leve (${overdueCount} vencidos): novos ajustados de ${safeBase} para ${reduced} hoje.`
     };
   }
   return {
@@ -238,9 +258,15 @@ export function computeEffectiveDailyNewLimit(
  * Pontuação de prioridade para revisões atrasadas (quanto menor a retenção estimada, maior a urgência).
  */
 export function getOverduePriority(card: SRSCard, now = new Date()): number {
-  const overdueMs = Math.max(0, now.getTime() - new Date(card.due).getTime());
+  const nowMs = Number.isFinite(now.getTime()) ? now.getTime() : Date.now();
+  const dueMs = new Date(card.due).getTime();
+  const overdueMs = Number.isFinite(dueMs) ? Math.max(0, nowMs - dueMs) : 0;
   const overdueDays = overdueMs / 86400000;
-  const elapsed = card.lastReview ? Math.max(0, (now.getTime() - new Date(card.lastReview).getTime()) / 86400000) : 0;
-  const r = card.stability > 0 ? computeRetrievability(elapsed, card.stability) : 0.5;
-  return overdueDays * 2 + (1 - r) * 10 + card.lapses * 0.5;
+  const lastReviewMs = card.lastReview ? new Date(card.lastReview).getTime() : nowMs;
+  const elapsed = Number.isFinite(lastReviewMs) ? Math.max(0, (nowMs - lastReviewMs) / 86400000) : 0;
+  const stability = Number.isFinite(card.stability) && card.stability > 0 ? card.stability : 0.1;
+  const r = computeRetrievability(elapsed, stability);
+  const lapses = Number.isFinite(card.lapses) && card.lapses >= 0 ? card.lapses : 0;
+  const priority = overdueDays * 2 + (1 - r) * 10 + lapses * 0.5;
+  return Number.isFinite(priority) ? priority : 0;
 }

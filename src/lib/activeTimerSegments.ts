@@ -23,11 +23,15 @@ function nextSaoPauloMidnightMs(spDayIso: string): number {
  * apenas intervalos realmente ativos sejam contabilizados (nunca inclui tempo pausado/oculto).
  */
 export function sanitizeActiveSegments(segments: ActiveTimeSegment[] = []): ActiveTimeSegment[] {
-  const valid = segments
-    .map((s) => ({
-      startMs: new Date(s.startedAt).getTime(),
-      endMs: new Date(s.endedAt).getTime()
-    }))
+  const valid = (Array.isArray(segments) ? segments : [])
+    .flatMap((segment) => {
+      if (!segment || typeof segment !== 'object' ||
+          typeof segment.startedAt !== 'string' || typeof segment.endedAt !== 'string') return [];
+      return [{
+        startMs: new Date(segment.startedAt).getTime(),
+        endMs: new Date(segment.endedAt).getTime()
+      }];
+    })
     .filter((iv) => Number.isFinite(iv.startMs) && Number.isFinite(iv.endMs) && iv.endMs > iv.startMs)
     .sort((a, b) => a.startMs - b.startMs);
 
@@ -61,12 +65,13 @@ export function splitSegmentBySaoPauloDay(seg: ActiveTimeSegment): SplitDaySegme
 
   const out: SplitDaySegment[] = [];
   let cursor = startMs;
-  let guard = 0;
 
-  while (cursor < endMs && guard < 14) {
-    guard++;
+  while (cursor < endMs) {
     const dayKey = isoToSaoPauloDay(new Date(cursor).toISOString());
-    const midnightMs = nextSaoPauloMidnightMs(dayKey);
+    const nextMidnightMs = nextSaoPauloMidnightMs(dayKey);
+    // Keep advancing even if an out-of-range timezone/date conversion fails;
+    // no elapsed time should disappear behind a fixed iteration cap.
+    const midnightMs = Number.isFinite(nextMidnightMs) && nextMidnightMs > cursor ? nextMidnightMs : endMs;
     const sliceEnd = Math.min(endMs, midnightMs);
     const durSec = Math.max(0, Math.round((sliceEnd - cursor) / 1000));
     if (durSec > 0) {
@@ -77,7 +82,18 @@ export function splitSegmentBySaoPauloDay(seg: ActiveTimeSegment): SplitDaySegme
         durationSec: durSec
       });
     }
-    if (sliceEnd <= cursor) break;
+    if (sliceEnd <= cursor) {
+      const durationSec = Math.max(0, Math.round((endMs - cursor) / 1000));
+      if (durationSec > 0) {
+        out.push({
+          date: dayKey,
+          startedAt: new Date(cursor).toISOString(),
+          endedAt: new Date(endMs).toISOString(),
+          durationSec
+        });
+      }
+      break;
+    }
     cursor = sliceEnd;
   }
 

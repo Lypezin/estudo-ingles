@@ -1,5 +1,6 @@
 import type {
   AppState,
+  ArchivedSkillSummary,
   CefrLevel,
   ExerciseAttempt,
   ExerciseItem,
@@ -32,13 +33,26 @@ export function evaluateSkillProgress(
   skill: SkillNode,
   attempts: ExerciseAttempt[],
   thresholds: UserSettings['masteryThresholds'] = DEFAULT_MASTERY_THRESHOLDS,
-  now = new Date()
+  now = new Date(),
+  archived?: ArchivedSkillSummary
 ): SkillProgress {
+  const safeNowMs = Number.isFinite(now.getTime()) ? now.getTime() : Date.now();
+  const isValidAttemptDate = (value: unknown): value is string =>
+    typeof value === 'string' && Number.isFinite(new Date(value).getTime());
+  const safeCount = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+  const archivedAttemptCount = Math.max(safeCount(archived?.attempts), safeCount(archived?.validAttempts));
+  const archivedValidAttemptCount = safeCount(archived?.validAttempts);
+  const archivedCorrectCount = safeCount(archived?.correct);
   const rel = attempts
     .filter((a) => a.skillId === skill.id)
-    .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+    .sort((a, b) => {
+      const ta = isValidAttemptDate(a.at) ? new Date(a.at).getTime() : 0;
+      const tb = isValidAttemptDate(b.at) ? new Date(b.at).getTime() : 0;
+      return ta - tb;
+    });
 
-  if (rel.length === 0) {
+  if (rel.length === 0 && archivedAttemptCount === 0) {
     return {
       skillId: skill.id,
       status: 'not_started',
@@ -61,16 +75,21 @@ export function evaluateSkillProgress(
   }
 
   // Separa explicitamente: interação qualquer vs. tentativa válida vs. acerto independente vs. evidência de retenção (Seção 5)
-  const valid = rel.filter((a) => !a.revealedBeforeAnswer);
-  const lastInteractionAt = rel[rel.length - 1].at;
-  const lastValidAttemptAt = valid.length ? valid[valid.length - 1].at : null;
+  const valid = rel.filter((a) => !a.revealedBeforeAnswer && isValidAttemptDate(a.at));
+  const validAttemptCount = archivedValidAttemptCount + valid.length;
+  const lastInteractionAt = [archived?.lastInteractionAt, rel[rel.length - 1]?.at]
+    .filter(isValidAttemptDate)
+    .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] || null;
+  const lastValidAttemptAt = [archived?.lastValidAt, valid[valid.length - 1]?.at]
+    .filter(isValidAttemptDate)
+    .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] || null;
 
   // Se só existem interações com resposta revelada, nunca renova domínio nem consolidação!
-  if (valid.length === 0) {
+  if (validAttemptCount === 0) {
     return {
       skillId: skill.id,
       status: 'needs_review',
-      attempts: rel.length,
+      attempts: archivedAttemptCount + rel.length,
       correct: 0,
       firstTryCorrect: 0,
       distinctDays: 0,
@@ -89,40 +108,65 @@ export function evaluateSkillProgress(
   }
 
   // Pondera tentativas válidas recentes (últimas 12) + penaliza uso de dica/tradução/repetição
-  const recent = valid.slice(-12);
+  const recentById = new Map<string, ExerciseAttempt>();
+  for (const attempt of [...(archived?.recentValidAttempts || []), ...valid]) {
+    if (isValidAttemptDate(attempt.at)) recentById.set(attempt.id, attempt);
+  }
+  const recent = Array.from(recentById.values())
+    .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime())
+    .slice(-12);
   let weightedHits = 0;
   let totalWeight = 0;
-  const distinctDaysSet = new Set<string>();
-  const distinctPassDaysSet = new Set<string>();
-  const unseenCorrectQIds = new Set<string>();
-  const seenQIds = new Set<string>();
-  const questionLastDay = new Map<string, string>();
-  let correctCount = 0;
-  let firstTryCorrect = 0;
-  let firstValidPassMs: number | null = null;
-  let lastValidPassMs: number | null = null;
-  let lastIndependentCorrectAt: string | null = null;
-  let lastRetentionEvidenceAt: string | null = null;
+  const distinctDaysSet = new Set<string>(archived?.distinctValidDays || []);
+  const distinctPassDaysSet = new Set<string>(archived?.distinctPassDays || []);
+  const unseenCorrectQIds = new Set<string>(archived?.unseenCorrectQuestionIds || []);
+  const legacyUnseen = Math.max(0, safeCount(archived?.unseenCorrect) - unseenCorrectQIds.size);
+  const priorQuestionDays = archived?.lastQuestionDayById || {};
+  const seenQIds = new Set<string>(Object.keys(priorQuestionDays));
+  const questionLastDay = new Map<string, string>(Object.entries(priorQuestionDays));
+  let correctCount = archivedCorrectCount;
+  let firstTryCorrect = safeCount(archived?.firstTryCorrect);
+  let firstValidPassMs = archived?.firstRetentionEvidenceAt
+    ? new Date(archived.firstRetentionEvidenceAt).getTime()
+    : null;
+  let lastValidPassMs = archived?.lastRetentionEvidenceAt
+    ? new Date(archived.lastRetentionEvidenceAt).getTime()
+    : null;
+  if (firstValidPassMs !== null && !Number.isFinite(firstValidPassMs)) firstValidPassMs = null;
+  if (lastValidPassMs !== null && !Number.isFinite(lastValidPassMs)) lastValidPassMs = null;
+  let lastIndependentCorrectAt: string | null = isValidAttemptDate(archived?.lastIndependentCorrectAt)
+    ? archived.lastIndependentCorrectAt
+    : null;
+  let lastRetentionEvidenceAt: string | null = isValidAttemptDate(archived?.lastRetentionEvidenceAt)
+    ? archived.lastRetentionEvidenceAt
+    : null;
 
+  // Every dated attempt is an exposure, including attempts answered after the
+  // answer was revealed. Reveals do not earn accuracy or mastery credit, but a
+  // later answer to that same question is not a genuinely unseen question.
   for (const a of rel) {
+    if (!isValidAttemptDate(a.at)) continue;
+    const isValid = !a.revealedBeforeAnswer;
     const isUnseen = !seenQIds.has(a.questionId);
     const prevDayForQ = questionLastDay.get(a.questionId);
     const dayKey = isoToSaoPauloDay(a.at);
-    seenQIds.add(a.questionId);
-    questionLastDay.set(a.questionId, dayKey);
+    const isLaterDayRecall = prevDayForQ !== undefined && dayKey > prevDayForQ;
 
-    if (!a.revealedBeforeAnswer) {
+    if (isValid) {
       distinctDaysSet.add(dayKey);
       if (a.correct) {
         correctCount++;
         const isIndependent = !a.usedHint && !a.usedTranslation;
-        const isLaterDayRecall = prevDayForQ !== undefined && prevDayForQ !== dayKey;
 
         if (isIndependent) {
-          lastIndependentCorrectAt = a.at;
+          if (!lastIndependentCorrectAt || new Date(a.at).getTime() > new Date(lastIndependentCorrectAt).getTime()) {
+            lastIndependentCorrectAt = a.at;
+          }
           // Evidência real de retenção/transferência: questão inédita independente OU recuperação em dia posterior
           if (isUnseen || isLaterDayRecall) {
-            lastRetentionEvidenceAt = a.at;
+            if (!lastRetentionEvidenceAt || new Date(a.at).getTime() > new Date(lastRetentionEvidenceAt).getTime()) {
+              lastRetentionEvidenceAt = a.at;
+            }
             distinctPassDaysSet.add(dayKey);
             const ts = new Date(a.at).getTime();
             if (firstValidPassMs === null || ts < firstValidPassMs) firstValidPassMs = ts;
@@ -133,6 +177,14 @@ export function evaluateSkillProgress(
         if (isUnseen && isIndependent) unseenCorrectQIds.add(a.questionId);
       }
     }
+
+    // An older active event can arrive after a device already archived a newer
+    // exposure. Keep the latest day per question and never let stale history
+    // move the evidence anchor backwards.
+    if (prevDayForQ === undefined || dayKey > prevDayForQ) {
+      questionLastDay.set(a.questionId, dayKey);
+    }
+    seenQIds.add(a.questionId);
   }
 
   for (const a of recent) {
@@ -146,14 +198,18 @@ export function evaluateSkillProgress(
     }
   }
 
-  const accuracyPct = totalWeight > 0 ? Math.round((weightedHits / totalWeight) * 100) : 0;
+  const accuracyPct = totalWeight > 0
+    ? Math.round((weightedHits / totalWeight) * 100)
+    : archivedValidAttemptCount > 0
+      ? Math.min(100, Math.max(0, Math.round((archivedCorrectCount / archivedValidAttemptCount) * 100)))
+      : 0;
   const distinctDays = distinctDaysSet.size;
   const distinctPassDays = distinctPassDaysSet.size;
-  const unseenCorrect = unseenCorrectQIds.size;
+  const unseenCorrect = legacyUnseen + unseenCorrectQIds.size;
 
   // Data de referência para decaimento: SEMPRE baseada em evidência válida (JAMAIS em resposta revelada!)
-  const evidenceAnchorAt = lastRetentionEvidenceAt || lastIndependentCorrectAt || lastValidAttemptAt!;
-  const daysSince = Math.max(0, Math.floor((now.getTime() - new Date(evidenceAnchorAt).getTime()) / 86400000));
+  const evidenceAnchorAt = lastRetentionEvidenceAt || lastIndependentCorrectAt || lastValidAttemptAt || new Date(safeNowMs).toISOString();
+  const daysSince = Math.max(0, Math.floor((safeNowMs - new Date(evidenceAnchorAt).getTime()) / 86400000));
   const passSpanDays =
     firstValidPassMs !== null && lastValidPassMs !== null
       ? Math.max(0, Math.floor((lastValidPassMs - firstValidPassMs) / 86400000))
@@ -205,20 +261,20 @@ export function evaluateSkillProgress(
   const overdueLimitDays = retentionIntervalDays + decayGraceDays;
 
   let status: SkillStatus;
-  if (valid.length === 1 && accuracyPct >= thresholds.reviewBelow) {
+  if (validAttemptCount === 1 && accuracyPct >= thresholds.reviewBelow) {
     status = 'introduced';
   } else if (accuracyPct < thresholds.reviewBelow) {
     status = 'needs_review';
-  } else if (unseenCorrect === 0 && valid.length >= 2) {
+  } else if (unseenCorrect === 0 && validAttemptCount >= 2) {
     // Acertou apenas repetindo questão já vista ou com dica/tradução: evidência independente insuficiente!
     status = 'insufficient_evidence';
   } else if (
     accuracyPct >= thresholds.masteryFrom &&
-    distinctDays >= thresholds.minDistinctDays &&
+    distinctPassDays >= thresholds.minDistinctDays &&
     unseenCorrect >= thresholds.minUnseenAttempts
   ) {
     status = daysSince >= overdueLimitDays ? 'needs_review' : 'mastered';
-  } else if (accuracyPct >= 75 && valid.length >= 3 && unseenCorrect >= 2) {
+  } else if (accuracyPct >= 75 && validAttemptCount >= 3 && unseenCorrect >= 2) {
     status = daysSince >= Math.max(18, overdueLimitDays) ? 'needs_review' : 'consolidating';
   } else {
     status = daysSince >= 14 ? 'needs_review' : 'learning';
@@ -229,13 +285,14 @@ export function evaluateSkillProgress(
     (retentionIntervalDays > 0 && daysSince >= retentionIntervalDays);
 
   const nextRecommendedAt = new Date(
-    new Date(evidenceAnchorAt).getTime() + (status === 'needs_review' ? 0 : retentionIntervalDays) * 86400000
+    (Number.isFinite(new Date(evidenceAnchorAt).getTime()) ? new Date(evidenceAnchorAt).getTime() : safeNowMs) +
+      (status === 'needs_review' ? 0 : retentionIntervalDays) * 86400000
   ).toISOString();
 
   return {
     skillId: skill.id,
     status,
-    attempts: rel.length,
+    attempts: archivedAttemptCount + rel.length,
     correct: correctCount,
     firstTryCorrect,
     distinctDays,
@@ -257,7 +314,8 @@ export function evaluateAllSkills(
   skills: SkillNode[],
   attempts: ExerciseAttempt[],
   thresholds: UserSettings['masteryThresholds'] = DEFAULT_MASTERY_THRESHOLDS,
-  now = new Date()
+  now = new Date(),
+  archivedBySkill: Record<string, ArchivedSkillSummary> = {}
 ): Record<string, SkillProgress> {
   const bySkill = new Map<string, ExerciseAttempt[]>();
   for (const a of attempts) {
@@ -270,7 +328,7 @@ export function evaluateAllSkills(
   }
   const out: Record<string, SkillProgress> = {};
   for (const sk of skills) {
-    out[sk.id] = evaluateSkillProgress(sk, bySkill.get(sk.id) || [], thresholds, now);
+    out[sk.id] = evaluateSkillProgress(sk, bySkill.get(sk.id) || [], thresholds, now, archivedBySkill[sk.id]);
   }
   return out;
 }

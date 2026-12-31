@@ -1,6 +1,6 @@
-# Arquitetura Técnica — Inglês 2027 (Schema v6)
+# Arquitetura Técnica — Inglês 2027 (Schema v7)
 
-Documentação fiel da arquitetura da plataforma pessoal de compreensão receptiva em inglês (`01/01/2027` a `31/12/2027`), construída com **React 18 + TypeScript + Vite 8 + Supabase + PWA + Vercel**.
+Documentação fiel da arquitetura da plataforma pessoal de compreensão receptiva em inglês (`01/01/2027` a `31/12/2027`), construída com **React 19 + TypeScript + Vite 8 + Supabase + PWA + Vercel**.
 
 ---
 
@@ -10,7 +10,7 @@ Documentação fiel da arquitetura da plataforma pessoal de compreensão recepti
 src/
   App.tsx                         Shell principal, navegação (6 áreas), cronômetro global, virada de dia SP,
                                   alerta de estado corrompido, Busca Global (Ctrl+K) e Captura Rápida (Ctrl+Shift+C)
-  types.ts                        Contrato tipado do AppState v6, StudyActivityEvent, LexiconSense, Assessments, etc.
+  types.ts                        Contrato tipado do AppState v7, StudyActivityEvent, LexiconSense, Assessments, etc.
   store/
     useLexisStore.ts              Store central (localStorage + fila offline + Supabase RPC lexis_pull/lexis_push +
                                   reconciliação otimista + pre-restore safety backup)
@@ -19,7 +19,7 @@ src/
     adaptive.ts                   Motor adaptativo determinístico (domínio, pré-requisitos, fila 50/30/20, recomendações)
     fsrs.ts                       Motor FSRS (Free Spaced Repetition Scheduler), curva R(t,S) e controlador de carga diária
     i18n.ts                       Progressão opcional de idioma da interface (pt_full → pt_reduced → en_prompts → en_mostly)
-    syncMerge.ts                  Reconciliação multi-dispositivo (mergeAppStates), tombstones, validador estrito de backup v6
+    syncMerge.ts                  Reconciliação multi-dispositivo (mergeAppStates), tombstones, validador estrito de backup v7
     timezone.ts                   Calendário oficial America/Sao_Paulo, detecção de atrasos sem acúmulo e gerador .ics
     localDb.ts                    Persistência offline IndexedDB (livros .epub) + métricas de armazenamento + limpeza de cache
     epubParser.ts                 Parser .epub 100% local/offline (ZIP/OPF/HTML sem dependências externas, bloqueio de DRM)
@@ -64,7 +64,7 @@ src/
     AnnualReportModal.tsx         Relatório Comparativo 2027 exportável em Markdown (.md)
     QuickCaptureModal.tsx         Captura Rápida (Ctrl+Shift+C), Caixa de Entrada e OCR Local sob demanda
     GlobalSearchModal.tsx         Busca global (Ctrl+K) com deep-link direto para o item exato
-    SettingsModal.tsx             Preferências efetivas, Backups v6 (+ EPUBs), Recuperação de backup anterior e Saúde Offline
+    SettingsModal.tsx             Preferências efetivas, Backups v7 (+ EPUBs), Recuperação de backup anterior e Saúde Offline
 ```
 
 ---
@@ -95,9 +95,9 @@ src/
 
 ---
 
-## 4. Armazenamento Local, Backups v6 e PWA
+## 4. Armazenamento Local, Backups v7 e PWA
 
 - **localStorage:** estado principal (`lexis2027_cloud_state_v1`), fila de sync pendente, cache de traduções/dicionário e snapshot automático de segurança salvo antes de qualquer restauração (`ingles2027_pre_restore_safety_v1`).
-- **IndexedDB (`ingles2027_idb_v1`):** livros `.epub` importados offline, com exportação e restauração integradas no formato de backup `ingles27_v6`.
-- **Service Worker (`public/sw.js`, cache `ingles-2027-v7`):** estratégia *network-first* para HTML de navegação e *cache-first* para assets versionados por hash do Vite (`/assets/*`), evitando conflito entre versões antigas e novas após deploy na Vercel.
-- **Code Splitting:** todos os hubs secundários e modais (`LearnHub`, `PracticeHub`, `VocabHub`, `ImmersionHub`, `ProgressModule`, `GlobalSearchModal`, `SettingsModal`, `QuickCaptureModal`) carregam sob demanda via `React.lazy`, mantendo o chunk inicial enxuto (~41,8 kB gzip).
+- **IndexedDB (`ingles2027_idb_v1`):** livros `.epub` importados offline, com exportação e restauração integradas no formato de backup `ingles27_v7`.
+- **Service Worker (`public/sw.js`, cache `ingles-2027-v12`):** estratégia *network-first* para HTML de navegação e *cache-first* para assets versionados por hash do Vite (`/assets/*`), evitando conflito entre versões antigas e novas após deploy na Vercel.
+- **Code Splitting:** todos os hubs secundários e modais (`LearnHub`, `PracticeHub`, `VocabHub`, `ImmersionHub`, `ProgressModule`, `GlobalSearchModal`, `SettingsModal`, `QuickCaptureModal`) carregam sob demanda via `React.lazy`; o chunk de entrada atual tem cerca de 53,8 kB gzip.

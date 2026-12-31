@@ -50,3 +50,15 @@ Aplicação: `https://estudo-ingles-five.vercel.app/`
 | **QG-6** | Ocultar apoio PT em `NoTranslationModule` revertia tentativa assistida para independente (e auditado em Leitor/Legendas/Prática) | `showPtSupport` acumulava papel visual e de histórico; `ReaderModule` e `SubtitleTrainer` não congelavam uso de tradução ao trocar de modo; `PracticeHub` exibia banner de avaliação dentro de `exercises` | Separação de `showPtSupport` vs `everUsedPtSupport` em `NoTranslationModule`; refs sticky em `ReaderModule`, `SubtitleTrainer` e `ListeningLabModule`; remoção de banner duplicado em `PracticeHub` | `src/components/NoTranslationModule.tsx`, `src/components/ReaderModule.tsx`, `src/components/SubtitleTrainer.tsx`, `src/components/PracticeHub.tsx` | E2E Teste 4 + auditoria estática |
 | **QG-7** | Filtros de período em `ProgressModule` misturavam totais acumulados com período selecionado | Grupo 1 e Grupo 2 exibiam alguns números globais sob o filtro selecionado | Escopo estrito por período em Esforço e Desempenho, rótulo explícito `(acumulado)` em Domínio Comprovado, separação de Escuta independente vs. sem áudio e Sem Tradução | `src/components/ProgressModule.tsx`, `src/components/AnnualReportModal.tsx` | E2E Teste 7 + revisão manual |
 | **QG-8** | Playwright dependia de `channel: 'chrome'` fixo e testes E2E eram superficiais | Falta de fallback para Chromium gerenciado e poucos asserts de mutação/persistência | Auto-detecção `PLAYWRIGHT_CHANNEL` → Chrome → Edge → Chromium gerenciado; 8 testes E2E comportamentais com persistência pós-reload, WAV real e validação de `localStorage` | `playwright.config.ts`, `e2e/app.spec.ts`, `docs/TESTING.md` | `npm ci`, `typecheck`, `test` (89/89), `build`, `test:e2e` (8/8) |
+
+## 4. Revisão de bugs cross-cutting após PWA v12
+
+Uma rodada posterior confirmou e corrigiu problemas em replace de backups sincronizados, concorrência entre atualização local e sync, merge de históricos arquivados, evidência adaptativa, FSRS, atividade por dia, léxico, quizzes, caixa de entrada, validação de backup, timezones, tombstones e recursos de áudio/tradução. Os deltas compactos de arquivo agora são mesclados por registro, e segundos de atividade são arredondados depois da agregação diária.
+
+| Comando | Resultado desta revisão |
+| --- | --- |
+| `npm run typecheck` | **Passou** |
+| `npm test` | **11 arquivos · 120/120** |
+| `npm run build` | **Passou** |
+| `npm run test:e2e` | **8/8 passaram** |
+| `npm audit` | **0 vulnerabilidades** |

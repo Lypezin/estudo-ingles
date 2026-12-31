@@ -62,8 +62,7 @@ export default defineConfig({
     env: {
       ...process.env,
       VITE_SUPABASE_URL: ' ',
-      VITE_SUPABASE_ANON_KEY: ' ',
-      VITE_SYNC_SECRET: ' '
+      VITE_SUPABASE_ANON_KEY: ' '
     }
   }
 });

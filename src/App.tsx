@@ -71,7 +71,7 @@ interface DeepLinkState {
 
 export function App() {
   const store = useLexisStore();
-  const { state } = store;
+  const { state, syncFromCloud } = store;
 
   // Observa mudança real de dia em America/Sao_Paulo (virada da meia-noite, retorno à aba ou reconexão)
   const [liveTodayIso, setLiveTodayIso] = useState<string>(() => saoPauloTodayISO());
@@ -92,7 +92,7 @@ export function App() {
     const onVis = () => {
       if (document.visibilityState === 'visible') {
         checkDayRollover();
-        void store.syncFromCloud(true);
+        void syncFromCloud(true);
       }
     };
     const onFocus = () => checkDayRollover();
@@ -106,7 +106,7 @@ export function App() {
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onOnline);
     };
-  }, [liveTodayIso, store]);
+  }, [liveTodayIso, syncFromCloud]);
 
   const sched = useMemo(
     () =>
@@ -211,8 +211,14 @@ export function App() {
   const currentLevel: CefrLevel = WEEKS[currentSession.week]?.tier || 'A1';
 
   const skillProgress = useMemo(
-    () => evaluateAllSkills(SKILL_TREE, state.exerciseAttempts || [], state.settings.masteryThresholds),
-    [state.exerciseAttempts, state.settings.masteryThresholds]
+    () => evaluateAllSkills(
+      SKILL_TREE,
+      state.exerciseAttempts || [],
+      state.settings.masteryThresholds,
+      new Date(),
+      state.historicalRollup?.archivedBySkill
+    ),
+    [state.exerciseAttempts, state.settings.masteryThresholds, state.historicalRollup?.archivedBySkill]
   );
 
   const dueCards = useMemo(

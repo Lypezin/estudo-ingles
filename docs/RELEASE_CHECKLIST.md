@@ -7,9 +7,9 @@ Checklist objetivo de verificação final antes do início oficial dos estudos e
 ## 1. Integridade Técnica, Build e E2E
 
 - [x] `npm run typecheck` passa com **0 erros TypeScript**.
-- [x] `npm test` passa com **89/89 testes verdes** em 8 arquivos (incluindo Final Release Quality Gate, regressão P0 completa, validador editorial e simulação anual de 365 dias com 13 perfis).
+- [x] `npm test` passa com **120/120 testes verdes** em 11 arquivos (incluindo Final Release Quality Gate, regressão P0 completa, auditoria de domínio/estado/sync, validador editorial e simulação anual de 365 dias com 13 perfis).
 - [x] `npm run test:e2e` passa com **8/8 fluxos comportamentais verdes** em navegador headless isolado (zero `console.error`, zero `pageerror`, zero overflow horizontal em Mobile `390×844`, zero acesso ao Supabase de produção).
-- [x] `npm run build` gera produção limpa em `< 1s` com **0 avisos de chunk >500 kB** (`index.js` ~`49.7 kB` gzip; `data-assessments` `62.48 kB` gzip; `data-listening` `27.15 kB` gzip).
+- [x] `npm run build` concluiu sem avisos de arquivos acima de 500 kB. O pacote principal compactado com gzip ficou em 57,51 kB.
 - [x] `package.json` e `package-lock.json` sincronizados (`npm ci` limpo, `0` vulnerabilidades).
 - [x] Service Worker atualizado para `ingles-2027-v12` (`public/sw.js`) invalidando caches antigos automaticamente.
 - [x] Zero credenciais, chaves privadas ou strings de conexão expostas no repositório (`git grep --cached` limpo).
@@ -45,5 +45,6 @@ Checklist objetivo de verificação final antes do início oficial dos estudos e
 ## 4. Deploy & Operação na Vercel
 
 - [x] Push realizado em `https://github.com/Lypezin/estudo-ingles` (`main`).
-- [x] Variáveis de ambiente da Vercel preservadas (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_SYNC_SECRET`) — **nenhuma alteração em autenticação, segurança ou schema SQL do Supabase**.
+- [x] Variáveis públicas da Vercel (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`); `VITE_SYNC_SECRET` não é mais lido nem deve ser publicado. O segredo pessoal fica no armazenamento local do navegador.
+- [x] Settings oferece campos para URL, anon key e segredo pessoal via `saveSupabaseConfig`; o segredo pessoal fica no armazenamento local de cada navegador.
 - [x] Compatibilidade retroativa garantida: backups e estados `v1`–`v6` migram automaticamente para `v7` preservando 100% do progresso existente.

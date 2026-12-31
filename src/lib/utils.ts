@@ -165,6 +165,9 @@ export function playGentleChime(): void {
       osc.start(ctx.currentTime + idx * 0.16);
       osc.stop(ctx.currentTime + idx * 0.16 + 0.44);
     });
+    window.setTimeout(() => {
+      if (ctx.state !== 'closed') void ctx.close().catch(() => undefined);
+    }, 700);
   } catch {
     // ignore
   }
@@ -213,7 +216,7 @@ function decodeHtmlEntities(s: string): string {
 }
 
 export function parseSrtContent(raw: string): string[] {
-  const normalized = raw.replace(/\r\n/g, '\n').replace(/^WEBVTT[^\n]*\n+/i, '').trim();
+  const normalized = raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/^WEBVTT[^\n]*\n+/i, '').trim();
   const blocks = normalized.split(/\n{2,}/);
   const lines: string[] = [];
 
@@ -299,10 +302,18 @@ function readCache<T>(key: string): Record<string, T> {
   try {
     if (typeof localStorage === 'undefined') return {};
     const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as Record<string, T>) : {};
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, T>)
+      : {};
   } catch {
     return {};
   }
+}
+
+function isMyMemoryWarning(value: unknown): boolean {
+  return typeof value === 'string' && /MYMEMORY WARNING/i.test(value);
 }
 
 function writeCache<T>(key: string, data: Record<string, T>, maxEntries = 600): void {
@@ -332,8 +343,16 @@ export async function lookupEnglishWord(
 
   // 1. Checa cache persistente offline primeiro
   const cache = readCache<WordLookupResult>(LOOKUP_CACHE_KEY);
-  if (cache[word]) {
-    return { ...cache[word], fromCache: true };
+  const cachedLookup = cache[word];
+  if (cachedLookup && typeof cachedLookup === 'object' && !Array.isArray(cachedLookup)) {
+    if (!isMyMemoryWarning(cachedLookup.translationPt)) {
+      return { ...cachedLookup, fromCache: true };
+    }
+    delete cache[word];
+    writeCache(LOOKUP_CACHE_KEY, cache);
+  } else if (cachedLookup !== undefined) {
+    delete cache[word];
+    writeCache(LOOKUP_CACHE_KEY, cache);
   }
 
   // 2. Fallback em glossário local embutido se offline
@@ -363,8 +382,9 @@ export async function lookupEnglishWord(
     }
   }
 
-  if (transRes.status === 'fulfilled' && transRes.value?.responseData?.translatedText) {
-    result.translationPt = String(transRes.value.responseData.translatedText);
+  if (transRes.status === 'fulfilled' && transRes.value?.responseStatus === 200 && transRes.value?.responseData?.translatedText) {
+    const translated = String(transRes.value.responseData.translatedText);
+    if (!/MYMEMORY WARNING/i.test(translated)) result.translationPt = translated;
   }
 
   if (!result.translationPt && fallbackGlossary?.[word]) {
@@ -385,7 +405,12 @@ export async function translateEnglishText(text: string, signal?: AbortSignal): 
   const key = clean.slice(0, 480);
 
   const cache = readCache<string>(TRANSLATE_CACHE_KEY);
-  if (cache[key]) return cache[key];
+  const cachedTranslation = cache[key];
+  if (typeof cachedTranslation === 'string' && !isMyMemoryWarning(cachedTranslation)) return cachedTranslation;
+  if (cachedTranslation !== undefined) {
+    delete cache[key];
+    writeCache(TRANSLATE_CACHE_KEY, cache);
+  }
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
 
@@ -394,7 +419,7 @@ export async function translateEnglishText(text: string, signal?: AbortSignal): 
     if (signal?.aborted || !res.ok) return null;
     const json = await res.json();
     const pt = json?.responseData?.translatedText;
-    if (pt) {
+    if (json?.responseStatus === 200 && pt && !isMyMemoryWarning(String(pt))) {
       const str = String(pt);
       cache[key] = str;
       writeCache(TRANSLATE_CACHE_KEY, cache);

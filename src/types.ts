@@ -349,14 +349,34 @@ export interface ArchivedDailyEffort {
   immersionMin: number;
   plannedMin: number;
   studyMin: number;
+  timedSec?: number;
+  manualSec?: number;
+  independentSec?: number;
+  immersionSec?: number;
+  studySec?: number;
 }
 
 export interface ArchivedSkillSummary {
   attempts: number;
   validAttempts: number;
   correct: number;
+  firstTryCorrect?: number;
   unseenCorrect: number;
   lastValidAt?: string;
+  lastInteractionAt?: string;
+  lastIndependentCorrectAt?: string;
+  firstRetentionEvidenceAt?: string;
+  lastRetentionEvidenceAt?: string;
+  distinctValidDays?: string[];
+  distinctPassDays?: string[];
+  unseenCorrectQuestionIds?: string[];
+  lastQuestionDayById?: Record<string, string>;
+  recentValidAttempts?: ExerciseAttempt[];
+}
+
+export interface ArchivedRecordDelta {
+  bucket: 'activityEvents' | 'exerciseAttempts' | 'reviewLogs' | 'readingHistory' | 'subtitleHistory' | 'listeningHistory' | 'quickInbox' | 'savedTexts';
+  record: Record<string, unknown>;
 }
 
 export interface HistoricalRollup {
@@ -372,6 +392,7 @@ export interface HistoricalRollup {
   archivedSubtitles: number;
   archivedListening: number;
   archivedRecordIds?: Record<string, true>; // `${bucket}::${recordId}` confirmados no IndexedDB (idempotência e merge!)
+  archivedRecordDeltas?: Record<string, ArchivedRecordDelta>; // dados compactos para mesclar arquivos concorrentes sem perder deltas
   archivedDailyByDate?: Record<string, ArchivedDailyEffort>; // totais preservados por data sem dupla contagem
   archivedBySkill?: Record<string, ArchivedSkillSummary>; // totais preservados por competência
   lastArchivedAt?: string;
@@ -581,6 +602,7 @@ export interface QuickInboxItem {
   source?: string;
   category?: 'Palavra' | 'Expressão' | 'Fala' | 'Jogo' | 'Documentação' | 'Parágrafo';
   createdAt: string;
+  updatedAt?: string;
   processed?: boolean;
 }
 
@@ -622,6 +644,7 @@ export interface AppState {
   notes: Record<string, string>;
   notesUpdatedAt?: Record<string, string>;
   quiz: Record<string, number>;
+  quizUpdatedAt?: Record<string, string>;
   quizTombstones?: Record<string, string>;
   evals: Record<number, MonthEval>;
   cards: SRSCard[];

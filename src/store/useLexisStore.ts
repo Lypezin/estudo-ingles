@@ -19,11 +19,13 @@ import type {
   Rating,
   RecFeedbackRating,
   ReadingHistoryEntry,
+  ReviewRecord,
   SRSCard,
   SessionStageId,
   StructuredAssessmentResult,
   StudyActivityEvent,
   SubtitleHistoryEntry,
+  PausePeriod,
   SyncStatus,
   UserSettings
 } from '../types';
@@ -31,17 +33,17 @@ import type { ParsedEpubBook } from '../lib/epubParser';
 import { buildStarterCards } from '../data/starterDecks';
 import { scheduleCard } from '../lib/fsrs';
 import { DEFAULT_MASTERY_THRESHOLDS } from '../lib/adaptive';
-import { getSessionTimedSeconds, syncActivityWithEvents } from '../lib/activityLedger';
+import { computeDailyEffortSeconds, getSessionTimedSeconds, syncActivityWithEvents } from '../lib/activityLedger';
 import { splitActiveSegmentsBySaoPauloDay, splitSegmentBySaoPauloDay, sumActiveSegmentsSec } from '../lib/activeTimerSegments';
-import { applyConfirmedArchival, planHistoryArchival, runConfirmedArchival } from '../lib/archival';
-import { archiveRecordsBatch, restoreArchivedRows, saveEpubBook, type ArchivedRecordRow } from '../lib/localDb';
+import { applyConfirmedArchival, planHistoryArchival, rebaseBatchToLatestState, runConfirmedArchival } from '../lib/archival';
+import { archiveRecordsBatch, patchArchivedRecords, restoreArchivedRows, saveEpubBook, type ArchivedRecordRow } from '../lib/localDb';
 import { SyncCoordinator } from '../lib/syncController';
 import {
   loadPreRestoreSafetyBackup,
   mergeAppStates,
   savePreRestoreSafetyBackup
 } from '../lib/syncMerge';
-import { getSupabaseClient, pullPersonalCloud, pushPersonalCloud } from '../lib/supabase';
+import { getSavedSupabaseConfig, getSupabaseClient, pullPersonalCloud, pushPersonalCloud } from '../lib/supabase';
 import { isoToSaoPauloDay, saoPauloTodayISO } from '../lib/timezone';
 import { downloadTextFile, normalizeWord, plural } from '../lib/utils';
 
@@ -104,6 +106,154 @@ function reconcileStarterCards(existing: SRSCard[]): SRSCard[] {
   });
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function recordOrEmpty<T>(value: unknown): Record<string, T> {
+  return isPlainRecord(value) ? (value as Record<string, T>) : {};
+}
+
+function objectArrayOrEmpty<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value.filter(isPlainRecord) as T[]) : [];
+}
+
+function objectRecordOrEmpty<T>(value: unknown): Record<string, T> {
+  return Object.fromEntries(
+    Object.entries(recordOrEmpty<unknown>(value)).filter(([, item]) => isPlainRecord(item))
+  ) as Record<string, T>;
+}
+
+function stringRecordOrEmpty(value: unknown): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(recordOrEmpty<unknown>(value)).filter(([, item]) => typeof item === 'string')
+  ) as Record<string, string>;
+}
+
+function booleanRecordOrEmpty(value: unknown): Record<string, boolean> {
+  return Object.fromEntries(
+    Object.entries(recordOrEmpty<unknown>(value)).filter(([, item]) => typeof item === 'boolean')
+  ) as Record<string, boolean>;
+}
+
+function finiteNumberRecordOrEmpty(value: unknown): Record<string, number> {
+  return Object.fromEntries(
+    Object.entries(recordOrEmpty<unknown>(value)).filter(
+      ([, item]) => typeof item === 'number' && Number.isFinite(item) && item >= 0
+    )
+  ) as Record<string, number>;
+}
+
+interface ArchivedEventPatch {
+  recordId: string;
+  payload: Record<string, unknown>;
+  at?: string;
+}
+
+export function softDeleteArchivedActivityEvents(
+  state: AppState,
+  shouldDelete: (event: StudyActivityEvent) => boolean,
+  nowIso = new Date().toISOString()
+): { historicalRollup: AppState['historicalRollup']; patches: ArchivedEventPatch[]; deletedCount: number } {
+  const rollup = state.historicalRollup;
+  const currentDeltas = rollup?.archivedRecordDeltas;
+  if (!rollup || !currentDeltas) return { historicalRollup: rollup, patches: [], deletedCount: 0 };
+
+  const archivedEvents = Object.values(currentDeltas)
+    .filter((delta) => delta.bucket === 'activityEvents' && isPlainRecord(delta.record) && typeof delta.record.id === 'string')
+    .map((delta) => delta.record as unknown as StudyActivityEvent);
+  const beforeByDay = computeDailyEffortSeconds(archivedEvents);
+  const archivedRecordDeltas = { ...currentDeltas };
+  const patches: ArchivedEventPatch[] = [];
+  let deletedCount = 0;
+
+  for (const [key, delta] of Object.entries(currentDeltas)) {
+    if (delta.bucket !== 'activityEvents' || !isPlainRecord(delta.record) || typeof delta.record.id !== 'string') continue;
+    const event = delta.record as unknown as StudyActivityEvent;
+    if (event.deleted || !shouldDelete(event)) continue;
+    const deletedEvent: Record<string, unknown> = {
+      ...delta.record,
+      deleted: true,
+      version: (Number(delta.record.version) || 1) + 1,
+      updatedAt: nowIso
+    };
+    archivedRecordDeltas[key] = { ...delta, record: deletedEvent };
+    patches.push({
+      recordId: String(deletedEvent.id),
+      payload: deletedEvent,
+      at: typeof deletedEvent.endedAt === 'string' ? deletedEvent.endedAt : String(deletedEvent.date || '')
+    });
+    deletedCount++;
+  }
+
+  if (!deletedCount) return { historicalRollup: rollup, patches, deletedCount };
+  const updatedEvents = Object.values(archivedRecordDeltas)
+    .filter((delta) => delta.bucket === 'activityEvents' && isPlainRecord(delta.record) && typeof delta.record.id === 'string')
+    .map((delta) => delta.record as unknown as StudyActivityEvent);
+  const afterByDay = computeDailyEffortSeconds(updatedEvents);
+  const archivedDailyByDate = { ...(rollup.archivedDailyByDate || {}) };
+  const touchedDays = new Set([...Object.keys(beforeByDay), ...Object.keys(afterByDay)]);
+  let archivedStudyMin = rollup.archivedStudyMin;
+  let archivedImmersionMin = rollup.archivedImmersionMin;
+  for (const day of touchedDays) {
+    const before = beforeByDay[day];
+    const after = afterByDay[day];
+    archivedStudyMin += Math.round((after?.studySec || 0) / 60) - Math.round((before?.studySec || 0) / 60);
+    archivedImmersionMin += Math.round((after?.immersionSec || 0) / 60) - Math.round((before?.immersionSec || 0) / 60);
+    const current = archivedDailyByDate[day];
+    if (!current) continue;
+    const nextSeconds = (key: 'timedSec' | 'manualSec' | 'independentSec' | 'immersionSec' | 'studySec', minKey: 'timedMin' | 'manualMin' | 'independentMin' | 'immersionMin' | 'studyMin') => {
+      const baseSec = current[key] ?? (current[minKey] || 0) * 60;
+      return Math.max(0, baseSec - (before?.[key] || 0) + (after?.[key] || 0));
+    };
+    const timedSec = nextSeconds('timedSec', 'timedMin');
+    const manualSec = nextSeconds('manualSec', 'manualMin');
+    const independentSec = nextSeconds('independentSec', 'independentMin');
+    const immersionSec = nextSeconds('immersionSec', 'immersionMin');
+    const studySec = nextSeconds('studySec', 'studyMin');
+    archivedDailyByDate[day] = {
+      timedSec,
+      manualSec,
+      independentSec,
+      immersionSec,
+      studySec,
+      timedMin: Math.round(timedSec / 60),
+      manualMin: Math.round(manualSec / 60),
+      independentMin: Math.round(independentSec / 60),
+      immersionMin: Math.round(immersionSec / 60),
+      studyMin: Math.round(studySec / 60),
+      plannedMin: Math.max(0, current.plannedMin - (before?.plannedMin || 0) + (after?.plannedMin || 0))
+    };
+  }
+
+  const nextRollup = {
+    ...rollup,
+    archivedRecordDeltas,
+    archivedDailyByDate,
+    archivedEvents: Math.max(0, rollup.archivedEvents - deletedCount),
+    archivedStudyMin: Math.max(0, archivedStudyMin),
+    archivedImmersionMin: Math.max(0, archivedImmersionMin),
+    lastArchivedAt: nowIso
+  };
+  return { historicalRollup: nextRollup, patches, deletedCount };
+}
+
+export function hasSeenExerciseQuestion(state: AppState, questionId: string): boolean {
+  return (
+    state.exerciseAttempts.some((attempt) => attempt.questionId === questionId) ||
+    Object.values(state.historicalRollup?.archivedBySkill || {}).some(
+      (summary) => summary.lastQuestionDayById?.[questionId] !== undefined
+    ) ||
+    Object.values(state.historicalRollup?.archivedRecordDeltas || {}).some(
+      (delta) => delta.bucket === 'exerciseAttempts' && delta.record.questionId === questionId
+    )
+  );
+}
+
+function isValidTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(new Date(value).getTime());
+}
+
 export function createDefaultState(): AppState {
   return {
     version: 7,
@@ -119,6 +269,7 @@ export function createDefaultState(): AppState {
     stepDone: {},
     notes: {},
     quiz: {},
+    quizUpdatedAt: {},
     evals: {},
     cards: buildStarterCards(),
     deletedCardIds: [],
@@ -162,28 +313,55 @@ export function createDefaultState(): AppState {
   };
 }
 
-export function hydrateState(parsed: Partial<AppState>): AppState {
+export function hydrateState(input: Partial<AppState>): AppState {
+  const parsed = (isPlainRecord(input) ? input : {}) as Partial<AppState>;
   const base = createDefaultState();
+  const parsedCards = objectArrayOrEmpty<SRSCard>(parsed.cards).filter(
+    (card) => typeof card.id === 'string' && typeof card.term === 'string'
+  );
   const hasCardsArray = Array.isArray(parsed.cards);
   const cardsInitialized =
     parsed.cardsInitialized === true ||
     (hasCardsArray &&
-      ((parsed.cards?.length || 0) > 0 || (parsed.deletedCardIds?.length || 0) > 0));
+      (parsedCards.length > 0 || (Array.isArray(parsed.deletedCardIds) && parsed.deletedCardIds.length > 0)));
 
   // Diferencia estado inexistente/legado de um baralho esvaziado intencionalmente pelo usuário!
   const cards = hasCardsArray
-    ? parsed.cards!.length > 0
-      ? reconcileStarterCards(parsed.cards!)
+    ? parsedCards.length > 0
+      ? reconcileStarterCards(parsedCards)
       : cardsInitialized
         ? []
         : base.cards
     : base.cards;
-  const knownWords = Array.isArray(parsed.knownWords) ? parsed.knownWords : [];
+  const knownWords = Array.isArray(parsed.knownWords)
+    ? parsed.knownWords.filter((word): word is string => typeof word === 'string')
+    : [];
+  const nowIso = new Date().toISOString();
 
   // Migração transparente: garante que knownWords antigos entrem no dicionário pessoal unificado
-  const lexicon: Record<string, LexiconEntry> = { ...(parsed.lexicon || {}) };
-  const deletedLexSet = new Set(parsed.deletedLexiconWords || []);
-  const nowIso = new Date().toISOString();
+  const lexicon: Record<string, LexiconEntry> = {};
+  for (const [key, value] of Object.entries(recordOrEmpty<LexiconEntry>(parsed.lexicon))) {
+    if (!isPlainRecord(value) || typeof value.word !== 'string') continue;
+    const validStatuses = new Set(['learning', 'familiar', 'consolidated', 'needs_review', 'ignored']);
+    lexicon[key] = {
+      ...(value as unknown as LexiconEntry),
+      word: value.word,
+      display: typeof value.display === 'string' ? value.display : value.word,
+      status: validStatuses.has(String(value.status)) ? value.status as LexiconEntry['status'] : 'learning',
+      meaning: typeof value.meaning === 'string' ? value.meaning : '',
+      exposures: Number.isFinite(value.exposures) && Number(value.exposures) >= 0 ? Number(value.exposures) : 0,
+      examples: objectArrayOrEmpty<LexiconEntry['examples'][number]>(value.examples),
+      senses: Array.isArray(value.senses) ? value.senses.filter((sense): sense is string => typeof sense === 'string') : undefined,
+      structuredSenses: objectArrayOrEmpty<NonNullable<LexiconEntry['structuredSenses']>[number]>(value.structuredSenses)
+        .filter((sense) => typeof sense.id === 'string' && typeof sense.meaning === 'string'),
+      family: Array.isArray(value.family) ? value.family.filter((member): member is string => typeof member === 'string') : undefined,
+      firstSeenAt: typeof value.firstSeenAt === 'string' ? value.firstSeenAt : nowIso,
+      updatedAt: typeof value.updatedAt === 'string' ? value.updatedAt : nowIso
+    };
+  }
+  const deletedLexSet = new Set(
+    Array.isArray(parsed.deletedLexiconWords) ? parsed.deletedLexiconWords.filter((word) => typeof word === 'string') : []
+  );
   for (const raw of knownWords) {
     const w = normalizeWord(raw);
     if (w.length >= 2 && !lexicon[w] && !deletedLexSet.has(w)) {
@@ -201,24 +379,180 @@ export function hydrateState(parsed: Partial<AppState>): AppState {
   }
 
   // Migração transparente: preserva placement único dentro de placementHistory
-  const placementHistory = Array.isArray(parsed.placementHistory) ? [...parsed.placementHistory] : [];
-  if (parsed.placement && !placementHistory.some((p) => p.at === parsed.placement?.at)) {
-    placementHistory.unshift(parsed.placement);
+  const placementHistory = objectArrayOrEmpty<PlacementResult>(parsed.placementHistory).filter((entry) => typeof entry.at === 'string');
+  const placement = isPlainRecord(parsed.placement) && typeof parsed.placement.at === 'string'
+    ? parsed.placement as unknown as PlacementResult
+    : undefined;
+  if (placement && !placementHistory.some((entry) => entry.at === placement.at)) {
+    placementHistory.unshift(placement);
   }
 
+  const parsedSettings = recordOrEmpty<unknown>(parsed.settings);
   const settings: UserSettings = {
     ...base.settings,
-    ...(parsed.settings || {}),
-    standardDurations: { ...base.settings.standardDurations, ...(parsed.settings?.standardDurations || {}) },
-    expressDurations: { ...base.settings.expressDurations, ...(parsed.settings?.expressDurations || {}) },
-    masteryThresholds: { ...base.settings.masteryThresholds, ...(parsed.settings?.masteryThresholds || {}) }
+    ...parsedSettings,
+    restDays: Array.isArray(parsedSettings.restDays)
+      ? [...new Set(parsedSettings.restDays.filter((day) => Number.isInteger(day) && day >= 0 && day <= 6))]
+      : base.settings.restDays,
+    dailyNewCardLimit: typeof parsedSettings.dailyNewCardLimit === 'number' && Number.isFinite(parsedSettings.dailyNewCardLimit)
+      ? Math.min(200, Math.max(0, Math.round(parsedSettings.dailyNewCardLimit)))
+      : base.settings.dailyNewCardLimit,
+    standardDurations: { ...base.settings.standardDurations, ...finiteNumberRecordOrEmpty(parsedSettings.standardDurations) },
+    expressDurations: { ...base.settings.expressDurations, ...finiteNumberRecordOrEmpty(parsedSettings.expressDurations) },
+    masteryThresholds: { ...base.settings.masteryThresholds, ...finiteNumberRecordOrEmpty(parsedSettings.masteryThresholds) }
   };
 
-  const activityEvents = Array.isArray(parsed.activityEvents) ? parsed.activityEvents : [];
+  const activityEvents = objectArrayOrEmpty<StudyActivityEvent>(parsed.activityEvents).filter(
+    (event) =>
+      typeof event.id === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(String(event.date || '')) &&
+      ['timed_stage', 'manual_session', 'immersion', 'independent_reading', 'independent_subtitle', 'independent_listening', 'anki_review', 'exercise_block'].includes(event.kind)
+  ).map((event) => ({
+    ...event,
+    durationMin: typeof event.durationMin === 'number' && Number.isFinite(event.durationMin) && event.durationMin >= 0
+      ? event.durationMin
+      : 0,
+    durationSec: typeof event.durationSec === 'number' && Number.isFinite(event.durationSec) && event.durationSec >= 0
+      ? event.durationSec
+      : (typeof event.durationMin === 'number' && Number.isFinite(event.durationMin) && event.durationMin >= 0
+          ? event.durationMin * 60
+          : 0),
+    plannedMin: typeof event.plannedMin === 'number' && Number.isFinite(event.plannedMin) && event.plannedMin >= 0
+      ? event.plannedMin
+      : undefined,
+    startedAt: typeof event.startedAt === 'string' ? event.startedAt : '',
+    endedAt: typeof event.endedAt === 'string' ? event.endedAt : '',
+    updatedAt: typeof event.updatedAt === 'string' ? event.updatedAt : nowIso,
+    deleted: event.deleted === true,
+    version: typeof event.version === 'number' && Number.isFinite(event.version) && event.version > 0
+      ? event.version
+      : 1
+  }));
+  const activityBase: Record<string, AppState['activity'][string]> = {};
+  for (const [day, value] of Object.entries(recordOrEmpty<AppState['activity'][string]>(parsed.activity))) {
+    if (!isPlainRecord(value)) continue;
+    const safeCount = (raw: unknown) => typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : 0;
+    activityBase[day] = {
+      studyMin: safeCount(value.studyMin),
+      timedMin: safeCount(value.timedMin),
+      manualMin: safeCount(value.manualMin),
+      independentMin: safeCount(value.independentMin),
+      plannedMin: safeCount(value.plannedMin),
+      immersionMin: safeCount(value.immersionMin),
+      reviews: safeCount(value.reviews),
+      wordsRead: safeCount(value.wordsRead),
+      exercisesDone: safeCount(value.exercisesDone)
+    };
+  }
+  const rawRollup = recordOrEmpty<Record<string, unknown>>(parsed.historicalRollup);
+  const rawDeltas = recordOrEmpty<Record<string, unknown>>(rawRollup.archivedRecordDeltas);
+  const validArchiveBuckets = new Set(['activityEvents', 'exerciseAttempts', 'reviewLogs', 'readingHistory', 'subtitleHistory', 'listeningHistory', 'quickInbox', 'savedTexts']);
+  const archivedRecordDeltas = Object.fromEntries(
+    Object.entries(rawDeltas).flatMap(([key, value]) => {
+      if (!isPlainRecord(value) || typeof value.bucket !== 'string' || !validArchiveBuckets.has(value.bucket) ||
+          !isPlainRecord(value.record) || typeof value.record.id !== 'string') return [];
+      const record = value.record;
+      if (value.bucket === 'activityEvents') {
+        if (typeof record.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(record.date)) return [];
+        if (record.durationSec !== undefined && (typeof record.durationSec !== 'number' || !Number.isFinite(record.durationSec) || record.durationSec < 0)) return [];
+        if (record.durationMin !== undefined && (typeof record.durationMin !== 'number' || !Number.isFinite(record.durationMin) || record.durationMin < 0)) return [];
+        const durationMin = typeof record.durationMin === 'number' ? record.durationMin : 0;
+        const safeEvent = {
+          ...record,
+          kind: typeof record.kind === 'string' ? record.kind : 'manual_session',
+          durationMin,
+          durationSec: typeof record.durationSec === 'number' ? record.durationSec : durationMin * 60,
+          plannedMin: typeof record.plannedMin === 'number' && Number.isFinite(record.plannedMin) && record.plannedMin >= 0
+            ? record.plannedMin
+            : undefined,
+          startedAt: typeof record.startedAt === 'string' ? record.startedAt : '',
+          endedAt: typeof record.endedAt === 'string' ? record.endedAt : '',
+          source: typeof record.source === 'string' ? record.source : 'manual',
+          deleted: record.deleted === true,
+          version: typeof record.version === 'number' && Number.isFinite(record.version) && record.version > 0 ? record.version : 1,
+          updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : nowIso
+        };
+        return [[key, { bucket: value.bucket, record: safeEvent }]];
+      }
+      if (value.bucket === 'exerciseAttempts') {
+        return typeof record.skillId === 'string' && typeof record.questionId === 'string' && isValidTimestamp(record.at)
+          ? [[key, value]]
+          : [];
+      }
+      if (value.bucket === 'reviewLogs') {
+        return typeof record.cardId === 'string' && isValidTimestamp(record.at) ? [[key, value]] : [];
+      }
+      return [[key, value]];
+    })
+  ) as unknown as NonNullable<AppState['historicalRollup']>['archivedRecordDeltas'];
+  const safeArchiveNumber = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
+  const rawDaily = recordOrEmpty<unknown>(rawRollup.archivedDailyByDate);
+  const archivedDailyByDate = Object.fromEntries(
+    Object.entries(rawDaily).flatMap(([day, rawValue]) => {
+      if (!isPlainRecord(rawValue)) return [];
+      const value = rawValue as Record<string, unknown>;
+      return [[day, {
+        timedMin: safeArchiveNumber(value.timedMin),
+        manualMin: safeArchiveNumber(value.manualMin),
+        independentMin: safeArchiveNumber(value.independentMin),
+        immersionMin: safeArchiveNumber(value.immersionMin),
+        plannedMin: safeArchiveNumber(value.plannedMin),
+        studyMin: safeArchiveNumber(value.studyMin),
+        timedSec: typeof value.timedSec === 'number' ? safeArchiveNumber(value.timedSec) : undefined,
+        manualSec: typeof value.manualSec === 'number' ? safeArchiveNumber(value.manualSec) : undefined,
+        independentSec: typeof value.independentSec === 'number' ? safeArchiveNumber(value.independentSec) : undefined,
+        immersionSec: typeof value.immersionSec === 'number' ? safeArchiveNumber(value.immersionSec) : undefined,
+        studySec: typeof value.studySec === 'number' ? safeArchiveNumber(value.studySec) : undefined
+      }] as const];
+    })
+  ) as NonNullable<AppState['historicalRollup']>['archivedDailyByDate'];
+  const rawSkills = recordOrEmpty<unknown>(rawRollup.archivedBySkill);
+  const archivedBySkill = Object.fromEntries(
+    Object.entries(rawSkills).flatMap(([skillId, rawValue]) => {
+      if (!isPlainRecord(rawValue)) return [];
+      const value = rawValue as Record<string, unknown>;
+      return [[skillId, {
+        ...value,
+        attempts: safeArchiveNumber(value.attempts),
+        validAttempts: safeArchiveNumber(value.validAttempts),
+        correct: safeArchiveNumber(value.correct),
+        firstTryCorrect: safeArchiveNumber(value.firstTryCorrect),
+        unseenCorrect: safeArchiveNumber(value.unseenCorrect),
+        distinctValidDays: Array.isArray(value.distinctValidDays) ? value.distinctValidDays.filter((day): day is string => typeof day === 'string') : [],
+        distinctPassDays: Array.isArray(value.distinctPassDays) ? value.distinctPassDays.filter((day): day is string => typeof day === 'string') : [],
+        unseenCorrectQuestionIds: Array.isArray(value.unseenCorrectQuestionIds) ? value.unseenCorrectQuestionIds.filter((id): id is string => typeof id === 'string') : [],
+        lastQuestionDayById: recordOrEmpty<string>(value.lastQuestionDayById),
+        recentValidAttempts: objectArrayOrEmpty<ExerciseAttempt>(value.recentValidAttempts).filter((attempt) => typeof attempt.at === 'string' && typeof attempt.id === 'string')
+      }] as const];
+    })
+  ) as NonNullable<AppState['historicalRollup']>['archivedBySkill'];
+  const parsedRollup = isPlainRecord(parsed.historicalRollup)
+    ? {
+        ...rawRollup,
+        archivedEvents: safeArchiveNumber(rawRollup.archivedEvents),
+        archivedStudyMin: safeArchiveNumber(rawRollup.archivedStudyMin),
+        archivedImmersionMin: safeArchiveNumber(rawRollup.archivedImmersionMin),
+        archivedAttempts: safeArchiveNumber(rawRollup.archivedAttempts),
+        archivedAttemptsCorrect: safeArchiveNumber(rawRollup.archivedAttemptsCorrect),
+        archivedReviews: safeArchiveNumber(rawRollup.archivedReviews),
+        archivedReviewsPass: safeArchiveNumber(rawRollup.archivedReviewsPass),
+        archivedReadings: safeArchiveNumber(rawRollup.archivedReadings),
+        archivedWordsRead: safeArchiveNumber(rawRollup.archivedWordsRead),
+        archivedSubtitles: safeArchiveNumber(rawRollup.archivedSubtitles),
+        archivedListening: safeArchiveNumber(rawRollup.archivedListening),
+        archivedRecordIds: Object.fromEntries(
+          Object.entries(recordOrEmpty<boolean>(rawRollup.archivedRecordIds)).filter(([, value]) => value === true)
+        ),
+        archivedRecordDeltas,
+        archivedDailyByDate,
+        archivedBySkill
+      } as NonNullable<AppState['historicalRollup']>
+    : undefined;
   const activity = syncActivityWithEvents(
-    parsed.activity || {},
+    activityBase,
     activityEvents,
-    parsed.historicalRollup?.archivedDailyByDate
+    parsedRollup?.archivedDailyByDate
   );
 
   return {
@@ -227,47 +561,73 @@ export function hydrateState(parsed: Partial<AppState>): AppState {
     version: Math.max(base.version, parsed.version || 0),
     rev: parsed.rev || 1,
     cardsInitialized: true,
+    done: booleanRecordOrEmpty(parsed.done),
+    stepDone: booleanRecordOrEmpty(parsed.stepDone),
+    notes: stringRecordOrEmpty(parsed.notes),
+    quiz: finiteNumberRecordOrEmpty(parsed.quiz),
+    evals: objectRecordOrEmpty<MonthEval>(parsed.evals),
     cards,
-    deletedCardIds: Array.isArray(parsed.deletedCardIds) ? parsed.deletedCardIds : [],
-    deletedLexiconWords: Array.isArray(parsed.deletedLexiconWords) ? parsed.deletedLexiconWords : [],
-    deletedImmersionIds: Array.isArray(parsed.deletedImmersionIds) ? parsed.deletedImmersionIds : [],
-    deletedReviewLogIds: Array.isArray(parsed.deletedReviewLogIds) ? parsed.deletedReviewLogIds : [],
-    deletedPauseIds: Array.isArray(parsed.deletedPauseIds) ? parsed.deletedPauseIds : [],
-    deletedQuickInboxIds: Array.isArray(parsed.deletedQuickInboxIds) ? parsed.deletedQuickInboxIds : [],
-    deletedSavedTextIds: Array.isArray(parsed.deletedSavedTextIds) ? parsed.deletedSavedTextIds : [],
-    stepDoneUpdatedAt: parsed.stepDoneUpdatedAt || {},
-    notesUpdatedAt: parsed.notesUpdatedAt || {},
-    quizTombstones: parsed.quizTombstones || {},
-    sessionDoneTombstones: parsed.sessionDoneTombstones || {},
-    sessionTrackedSec: parsed.sessionTrackedSec || {},
+    deletedCardIds: Array.isArray(parsed.deletedCardIds) ? parsed.deletedCardIds.filter((id): id is string => typeof id === 'string') : [],
+    deletedLexiconWords: Array.isArray(parsed.deletedLexiconWords) ? parsed.deletedLexiconWords.filter((id): id is string => typeof id === 'string') : [],
+    deletedImmersionIds: Array.isArray(parsed.deletedImmersionIds) ? parsed.deletedImmersionIds.filter((id): id is string => typeof id === 'string') : [],
+    deletedReviewLogIds: Array.isArray(parsed.deletedReviewLogIds) ? parsed.deletedReviewLogIds.filter((id): id is string => typeof id === 'string') : [],
+    deletedPauseIds: Array.isArray(parsed.deletedPauseIds) ? parsed.deletedPauseIds.filter((id): id is string => typeof id === 'string') : [],
+    deletedQuickInboxIds: Array.isArray(parsed.deletedQuickInboxIds) ? parsed.deletedQuickInboxIds.filter((id): id is string => typeof id === 'string') : [],
+    deletedSavedTextIds: Array.isArray(parsed.deletedSavedTextIds) ? parsed.deletedSavedTextIds.filter((id): id is string => typeof id === 'string') : [],
+    stepDoneUpdatedAt: stringRecordOrEmpty(parsed.stepDoneUpdatedAt),
+    notesUpdatedAt: stringRecordOrEmpty(parsed.notesUpdatedAt),
+    quizUpdatedAt: stringRecordOrEmpty(parsed.quizUpdatedAt),
+    quizTombstones: stringRecordOrEmpty(parsed.quizTombstones),
+    sessionDoneTombstones: stringRecordOrEmpty(parsed.sessionDoneTombstones),
+    sessionTrackedSec: finiteNumberRecordOrEmpty(parsed.sessionTrackedSec),
     activityEvents,
     activity,
     knownWords,
     lexicon,
-    sessionRecords: parsed.sessionRecords || {},
+    sessionRecords: objectRecordOrEmpty<NonNullable<AppState['sessionRecords']>[string]>(parsed.sessionRecords),
     placementHistory,
-    assessments: Array.isArray(parsed.assessments) ? parsed.assessments : [],
-    exerciseAttempts: Array.isArray(parsed.exerciseAttempts) ? parsed.exerciseAttempts : [],
-    errorNotebook: parsed.errorNotebook || {},
-    readingHistory: Array.isArray(parsed.readingHistory) ? parsed.readingHistory : [],
-    subtitleHistory: Array.isArray(parsed.subtitleHistory) ? parsed.subtitleHistory : [],
-    listeningHistory: Array.isArray(parsed.listeningHistory) ? parsed.listeningHistory : [],
-    historicalRollup: parsed.historicalRollup,
-    readingBookmarks: parsed.readingBookmarks || {},
-    immersionLog: Array.isArray(parsed.immersionLog) ? parsed.immersionLog : [],
-    mediaPositions: parsed.mediaPositions || {},
-    recommendationFeedback: parsed.recommendationFeedback || {},
-    quickInbox: Array.isArray(parsed.quickInbox) ? parsed.quickInbox : [],
-    autonomyChallenges: Array.isArray(parsed.autonomyChallenges) ? parsed.autonomyChallenges : [],
-    storyProgress: parsed.storyProgress || {},
-    pausePeriods: Array.isArray(parsed.pausePeriods) ? parsed.pausePeriods : [],
-    activeTimer: parsed.activeTimer || null,
+    placement,
+    assessments: objectArrayOrEmpty<StructuredAssessmentResult>(parsed.assessments),
+    exerciseAttempts: objectArrayOrEmpty<ExerciseAttempt>(parsed.exerciseAttempts).filter((attempt) =>
+      typeof attempt.id === 'string' && typeof attempt.questionId === 'string' && typeof attempt.skillId === 'string' &&
+      isValidTimestamp(attempt.at) && typeof attempt.correct === 'boolean'
+    ),
+    errorNotebook: objectRecordOrEmpty<ErrorNotebookEntry>(parsed.errorNotebook),
+    readingHistory: objectArrayOrEmpty<ReadingHistoryEntry>(parsed.readingHistory).filter((entry) => typeof entry.id === 'string' && isValidTimestamp(entry.at)),
+    subtitleHistory: objectArrayOrEmpty<SubtitleHistoryEntry>(parsed.subtitleHistory).filter((entry) => typeof entry.id === 'string' && isValidTimestamp(entry.at)),
+    listeningHistory: objectArrayOrEmpty<ListeningHistoryEntry>(parsed.listeningHistory).filter((entry) => typeof entry.id === 'string' && isValidTimestamp(entry.at)),
+    reviewLogs: objectArrayOrEmpty<ReviewRecord>(parsed.reviewLogs).filter((log) =>
+      typeof log.cardId === 'string' && isValidTimestamp(log.at) && Number.isFinite(log.rating)
+    ),
+    historicalRollup: parsedRollup,
+    readingBookmarks: objectRecordOrEmpty<NonNullable<AppState['readingBookmarks']>[string]>(parsed.readingBookmarks),
+    immersionLog: objectArrayOrEmpty<ImmersionRecord>(parsed.immersionLog)
+      .filter((record) => typeof record.id === 'string' && typeof record.title === 'string')
+      .map((record) => ({
+        ...record,
+        minutesLogged: typeof record.minutesLogged === 'number' && Number.isFinite(record.minutesLogged) && record.minutesLogged >= 0
+          ? record.minutesLogged
+          : 0
+      })),
+    mediaPositions: objectRecordOrEmpty<NonNullable<AppState['mediaPositions']>[string]>(parsed.mediaPositions),
+    recommendationFeedback: objectRecordOrEmpty<NonNullable<AppState['recommendationFeedback']>[string]>(parsed.recommendationFeedback),
+    quickInbox: objectArrayOrEmpty<QuickInboxItem>(parsed.quickInbox).filter(
+      (item) => typeof item.id === 'string' && typeof item.text === 'string'
+    ),
+    autonomyChallenges: objectArrayOrEmpty<AutonomyChallengeRecord>(parsed.autonomyChallenges)
+      .filter((challenge) => typeof challenge.id === 'string' && typeof challenge.challengeId === 'string'),
+    storyProgress: objectRecordOrEmpty<NonNullable<AppState['storyProgress']>[string]>(parsed.storyProgress),
+    pausePeriods: objectArrayOrEmpty<PausePeriod>(parsed.pausePeriods)
+      .filter((period) => typeof period.id === 'string' && typeof period.startDate === 'string' && typeof period.endDate === 'string'),
+    activeTimer: isPlainRecord(parsed.activeTimer) ? parsed.activeTimer as unknown as GlobalTimerState : null,
     settings,
-    savedTexts: Array.isArray(parsed.savedTexts) ? parsed.savedTexts : []
+    savedTexts: objectArrayOrEmpty<AppState['savedTexts'][number]>(parsed.savedTexts).filter(
+      (item) => typeof item.id === 'string' && typeof item.title === 'string' && typeof item.content === 'string'
+    )
   };
 }
 
-function loadLocalStateWithRecovery(): { state: AppState; corruptedRaw: string | null } {
+function loadLocalStateWithRecovery(): { state: AppState; corruptedRaw: string | null; replaceUrl?: string } {
   try {
     const raw = localStorage.getItem(LOCAL_KEY);
     if (!raw) return { state: createDefaultState(), corruptedRaw: null };
@@ -275,7 +635,9 @@ function loadLocalStateWithRecovery(): { state: AppState; corruptedRaw: string |
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error('Estrutura local inválida');
     }
-    return { state: hydrateState(parsed as Partial<AppState>), corruptedRaw: null };
+    const { _localReplaceUrl, ...snapshot } = parsed;
+    const replaceUrl = _localReplaceUrl === getSavedSupabaseConfig()?.url ? _localReplaceUrl : undefined;
+    return { state: hydrateState(snapshot), corruptedRaw: null, replaceUrl };
   } catch {
     try {
       const raw = localStorage.getItem(LOCAL_KEY);
@@ -382,7 +744,7 @@ interface ReviewUndoSnapshot {
 }
 
 export function useLexisStore() {
-  const initialBootRef = useRef<{ state: AppState; corruptedRaw: string | null } | null>(null);
+  const initialBootRef = useRef<ReturnType<typeof loadLocalStateWithRecovery> | null>(null);
   if (!initialBootRef.current) initialBootRef.current = loadLocalStateWithRecovery();
 
   const [state, setState] = useState<AppState>(() => initialBootRef.current!.state);
@@ -404,11 +766,14 @@ export function useLexisStore() {
 
   const pushTimer = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
-  const skipNextPush = useRef(true);
+  const skipPushForStateRef = useRef<AppState | null>(state);
   const readyForPush = useRef(false);
   const storageErrorRef = useRef<string | null>(null);
   const stateRef = useRef(state);
-  stateRef.current = state;
+  const replaceUrl = useRef(initialBootRef.current.replaceUrl);
+  const persistLocal = useCallback((snapshot: AppState) => {
+    localStorage.setItem(LOCAL_KEY, JSON.stringify({ ...snapshot, _localReplaceUrl: replaceUrl.current }));
+  }, []);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -426,6 +791,14 @@ export function useLexisStore() {
   const syncCoordRef = useRef<SyncCoordinator | null>(null);
   if (!syncCoordRef.current) {
     syncCoordRef.current = new SyncCoordinator({
+      resumeReplacement: Boolean(replaceUrl.current),
+      onReplacementConfirmed: () => {
+        replaceUrl.current = undefined;
+        try { persistLocal(stateRef.current); } catch {
+          storageErrorRef.current = 'Não foi possível salvar a confirmação da restauração. Exporte um backup.';
+          setStorageError(storageErrorRef.current);
+        }
+      },
       adapter: {
         pull: pullPersonalCloud,
         push: pushPersonalCloud
@@ -433,7 +806,7 @@ export function useLexisStore() {
       hydrate: hydrateState,
       getLocalState: () => stateRef.current,
       commitMergedState: (merged) => {
-        skipNextPush.current = true;
+        skipPushForStateRef.current = merged;
         stateRef.current = merged;
         setState(merged);
       },
@@ -490,7 +863,9 @@ export function useLexisStore() {
       if (!silent) notify('Armazenamento local cheio — libere espaço ou exporte backup antes de sincronizar.');
     } else {
       setSyncStatus('error');
-      if (!silent) notify('Não foi possível sincronizar agora. Suas alterações continuam salvas localmente.');
+      if (!silent) {
+        notify(outcome.errorMessage || 'Não foi possível sincronizar agora. Suas alterações continuam salvas localmente.');
+      }
     }
   }, [notify]);
 
@@ -502,7 +877,7 @@ export function useLexisStore() {
       } else if (stateRef.current.activeTimer?.startedAt) {
         // Garante gravação imediata do timestamp local ao trocar de aba
         try {
-          localStorage.setItem(LOCAL_KEY, JSON.stringify(stateRef.current));
+          persistLocal(stateRef.current);
         } catch {
           // ignore
         }
@@ -528,8 +903,12 @@ export function useLexisStore() {
           },
           updatedAt: now.toISOString()
         };
+        stateRef.current = snapshot;
+        syncCoordRef.current?.markLocalMutation();
+        setState(snapshot);
         try {
-          localStorage.setItem(LOCAL_KEY, JSON.stringify(snapshot));
+          persistLocal(snapshot);
+          if (getSupabaseClient()) localStorage.setItem(PENDING_SYNC_KEY, '1');
         } catch {
           // ignore
         }
@@ -563,7 +942,8 @@ export function useLexisStore() {
   useEffect(() => {
     let writeFailed = false;
     try {
-      localStorage.setItem(LOCAL_KEY, JSON.stringify(state));
+      if (state !== stateRef.current) return;
+      persistLocal(state);
       if (storageErrorRef.current) {
         storageErrorRef.current = null;
         setStorageError(null);
@@ -579,10 +959,13 @@ export function useLexisStore() {
       setSyncStatus('error');
     }
 
-    if (writeFailed) return;
+    if (writeFailed) {
+      if (skipPushForStateRef.current === state) skipPushForStateRef.current = null;
+      return;
+    }
 
-    if (skipNextPush.current) {
-      skipNextPush.current = false;
+    if (skipPushForStateRef.current === state) {
+      skipPushForStateRef.current = null;
       return;
     }
     if (!readyForPush.current || !getSupabaseClient()) return;
@@ -613,57 +996,93 @@ export function useLexisStore() {
   }, [state]);
 
   const archivalInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+  const [archivalRetryTick, setArchivalRetryTick] = useState(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Arquivamento assíncrono controlado (Seção 2): persiste no IndexedDB e confirma escrita ANTES de compactar o estado ativo!
   useEffect(() => {
     if (archivalInFlightRef.current) return;
     const plan = planHistoryArchival(state);
     if (!plan.length) return;
-    let cancelled = false;
     archivalInFlightRef.current = true;
-    void runConfirmedArchival(state, archiveRecordsBatch)
+    let hadConfirmedBatches = false;
+    void runConfirmedArchival(state, archiveRecordsBatch, undefined, () => stateRef.current)
       .then(({ confirmedBatches }) => {
-        if (cancelled || !confirmedBatches.length) return;
-        setState((latest) => {
-          const { state: compacted, archivedCount } = applyConfirmedArchival(latest, confirmedBatches);
-          if (!archivedCount) return latest;
-          const next: AppState = {
-            ...compacted,
-            rev: (latest.rev || 0) + 1,
-            updatedAt: new Date().toISOString()
-          };
-          stateRef.current = next;
-          return next;
+        if (!mountedRef.current || !confirmedBatches.length) return;
+        const latest = stateRef.current;
+        // Another bucket may have been writing while an earlier one was edited.
+        const stable = confirmedBatches.filter((batch) => {
+          const current = rebaseBatchToLatestState(batch, latest);
+          return JSON.stringify(current.records) === JSON.stringify(batch.records);
         });
+        hadConfirmedBatches = stable.length !== confirmedBatches.length;
+        const { state: compacted, archivedCount } = applyConfirmedArchival(latest, stable);
+        if (!archivedCount) return;
+        const next: AppState = {
+          ...compacted,
+          rev: (latest.rev || 0) + 1,
+          updatedAt: new Date().toISOString()
+        };
+        hadConfirmedBatches = true;
+        syncCoordRef.current?.markLocalMutation();
+        stateRef.current = next;
+        setState(next);
       })
       .finally(() => {
         archivalInFlightRef.current = false;
+        if (mountedRef.current && hadConfirmedBatches && planHistoryArchival(stateRef.current).length > 0) {
+          setArchivalRetryTick((tick) => tick + 1);
+        }
       });
-    return () => {
-      cancelled = true;
-    };
   }, [
+    archivalRetryTick,
     state.activityEvents?.length,
     state.exerciseAttempts.length,
     state.reviewLogs.length,
     state.readingHistory.length,
     state.subtitleHistory.length,
     state.listeningHistory?.length,
-    state.quickInbox?.length
+    state.quickInbox
   ]);
 
   const mutate = useCallback((updater: (prev: AppState) => AppState) => {
+    const prev = stateRef.current;
+    const updated = updater(prev);
+    if (updated === prev) return;
+    const next: AppState = {
+      ...updated,
+      rev: (prev.rev || 0) + 1,
+      updatedAt: new Date().toISOString()
+    };
+    stateRef.current = next;
     syncCoordRef.current?.markLocalMutation();
-    setState((prev) => {
-      const updated = updater(prev);
-      const next: AppState = {
-        ...updated,
-        rev: (prev.rev || 0) + 1,
-        updatedAt: new Date().toISOString()
-      };
-      stateRef.current = next;
-      return next;
-    });
+    setState(next);
+  }, []);
+
+  const replaceCloudSnapshot = useCallback(async () => {
+    if (!getSupabaseClient()) return;
+    replaceUrl.current = getSavedSupabaseConfig()?.url;
+    if (pushTimer.current) window.clearTimeout(pushTimer.current);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setSyncStatus('offline');
+      await syncCoordRef.current!.replaceSnapshot();
+      return;
+    }
+    setSyncStatus('syncing');
+    const outcome = await syncCoordRef.current!.replaceSnapshot();
+    if (outcome.status === 'synced') {
+      setSyncStatus('synced');
+      setLastSyncAt(new Date().toISOString());
+    } else {
+      setSyncStatus(outcome.status === 'offline' ? 'offline' : 'error');
+    }
   }, []);
 
   // ================= CRONÔMETRO GLOBAL PERSISTENTE + EVENTOS DE TEMPO =================
@@ -751,6 +1170,7 @@ export function useLexisStore() {
   // ================= SESSÕES (HONESTIDADE TOTAL: PLANEJADO != REAL + TOMBSTONE) =================
   const toggleSessionDone = useCallback(
     (sessionId: string, actualMinOverride?: number) => {
+      let archivedPatches: ArchivedEventPatch[] = [];
       mutate((s) => {
         const now = new Date();
         const nowIso = now.toISOString();
@@ -762,6 +1182,13 @@ export function useLexisStore() {
         const plannedMin = Object.values(durations).reduce((a, b) => a + b, 0);
 
         if (wasDone) {
+          const archivedMutation = softDeleteArchivedActivityEvents(
+            s,
+            (event) => event.kind === 'manual_session' && event.sessionId === sessionId,
+            nowIso
+          );
+          archivedPatches = archivedMutation.patches;
+          const previousRecord = nextRecords[sessionId];
           delete nextDone[sessionId];
           nextTombstones[sessionId] = nowIso;
           delete nextRecords[sessionId];
@@ -771,13 +1198,24 @@ export function useLexisStore() {
               ? { ...ev, deleted: true, version: (ev.version || 1) + 1, updatedAt: nowIso }
               : ev
           );
+          const nextActivity = { ...s.activity };
+          if (previousRecord?.creditedDay && previousRecord.plannedMin > 0) {
+            const dayActivity = nextActivity[previousRecord.creditedDay];
+            if (dayActivity) {
+              nextActivity[previousRecord.creditedDay] = {
+                ...dayActivity,
+                plannedMin: Math.max(0, (dayActivity.plannedMin || 0) - previousRecord.plannedMin)
+              };
+            }
+          }
           return {
             ...s,
             done: nextDone,
             sessionDoneTombstones: nextTombstones,
             sessionRecords: nextRecords,
             activityEvents: nextEvents,
-            activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
+            historicalRollup: archivedMutation.historicalRollup,
+            activity: syncActivityWithEvents(nextActivity, nextEvents, archivedMutation.historicalRollup?.archivedDailyByDate)
           };
         }
 
@@ -858,6 +1296,7 @@ export function useLexisStore() {
           activity: syncedActivity
         };
       });
+      if (archivedPatches.length) void patchArchivedRecords('activityEvents', archivedPatches);
     },
     [mutate]
   );
@@ -871,14 +1310,13 @@ export function useLexisStore() {
         const nextEvents = (s.activityEvents || []).map((ev) => {
           if (ev.id !== eventId) return ev;
           affectedSessionId = ev.sessionId;
-          const nextMin =
-            patch.durationMin !== undefined && Number.isFinite(patch.durationMin)
-              ? Math.max(0, Math.round(patch.durationMin))
-              : ev.durationMin;
-          const nextSec = nextMin * 60;
+          const hasDurationPatch = patch.durationMin !== undefined && Number.isFinite(patch.durationMin);
+          const nextMin = hasDurationPatch ? Math.max(0, Math.round(patch.durationMin!)) : ev.durationMin;
+          const nextSec = hasDurationPatch ? nextMin * 60 : ev.durationSec;
           const endMs = new Date(ev.endedAt).getTime();
+          const isSpanBased = ev.kind !== 'manual_session' && ev.kind !== 'immersion';
           const newStartedAt =
-            ev.kind === 'timed_stage' && Number.isFinite(endMs)
+            hasDurationPatch && isSpanBased && Number.isFinite(endMs)
               ? new Date(endMs - nextSec * 1000).toISOString()
               : ev.startedAt;
           return {
@@ -1041,10 +1479,16 @@ export function useLexisStore() {
   }, [mutate, notify]);
 
   const answerQuiz = useCallback((key: string, picked: number) => {
+    const nowIso = new Date().toISOString();
     mutate((s) => {
       const nextTombs = { ...(s.quizTombstones || {}) };
       delete nextTombs[key];
-      return { ...s, quiz: { ...s.quiz, [key]: picked }, quizTombstones: nextTombs };
+      return {
+        ...s,
+        quiz: { ...s.quiz, [key]: picked },
+        quizUpdatedAt: { ...(s.quizUpdatedAt || {}), [key]: nowIso },
+        quizTombstones: nextTombs
+      };
     });
   }, [mutate]);
 
@@ -1052,12 +1496,14 @@ export function useLexisStore() {
     const nowIso = new Date().toISOString();
     mutate((s) => {
       const nextQuiz = { ...s.quiz };
+      const nextUpdatedAt = { ...(s.quizUpdatedAt || {}) };
       const nextTombs = { ...(s.quizTombstones || {}) };
       for (const k of keys) {
         delete nextQuiz[k];
+        delete nextUpdatedAt[k];
         nextTombs[k] = nowIso;
       }
-      return { ...s, quiz: nextQuiz, quizTombstones: nextTombs };
+      return { ...s, quiz: nextQuiz, quizUpdatedAt: nextUpdatedAt, quizTombstones: nextTombs };
     });
   }, [mutate]);
 
@@ -1090,7 +1536,7 @@ export function useLexisStore() {
     }) => {
       const nowIso = new Date().toISOString();
       mutate((s) => {
-        const alreadyTried = s.exerciseAttempts.some((a) => a.questionId === payload.questionId);
+        const alreadyTried = hasSeenExerciseQuestion(s, payload.questionId);
         const attempt: ExerciseAttempt = {
           id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           questionId: payload.questionId,
@@ -1246,7 +1692,7 @@ export function useLexisStore() {
         ...s,
         cards: s.cards.map((c) => (c.id === snap.card.id ? restoredCard : c)),
         reviewLogs: s.reviewLogs.filter((l) => l.id !== snap.logId),
-        deletedReviewLogIds: Array.from(new Set([...(s.deletedReviewLogIds || []), snap.logId])).slice(-1000),
+        deletedReviewLogIds: Array.from(new Set([...(s.deletedReviewLogIds || []), snap.logId])),
         activity: bumpActivity(s.activity, { reviews: -1 }, snap.day)
       };
     });
@@ -1321,7 +1767,7 @@ export function useLexisStore() {
     mutate((s) => ({
       ...s,
       cards: s.cards.filter((c) => c.id !== cardId),
-      deletedCardIds: Array.from(new Set([...(s.deletedCardIds || []), cardId])).slice(-500)
+      deletedCardIds: Array.from(new Set([...(s.deletedCardIds || []), cardId]))
     }));
     notify('Cartão removido.');
   }, [mutate, notify]);
@@ -1373,7 +1819,7 @@ export function useLexisStore() {
           return {
             ...s,
             cards: s.cards.filter((c) => !idSet.has(c.id)),
-            deletedCardIds: Array.from(new Set([...(s.deletedCardIds || []), ...cardIds])).slice(-500)
+            deletedCardIds: Array.from(new Set([...(s.deletedCardIds || []), ...cardIds]))
           };
         }
         return {
@@ -1388,7 +1834,8 @@ export function useLexisStore() {
               deck: action.deck ?? c.deck,
               suspended: action.suspended ?? c.suspended,
               tags,
-              updatedAt: nowIso
+              updatedAt: nowIso,
+              userEdited: action.deck !== undefined ? true : c.userEdited
             };
           })
         };
@@ -1425,6 +1872,7 @@ export function useLexisStore() {
           examples.unshift(payload.example);
         }
         const entry: LexiconEntry = {
+          ...(prev || {}),
           word: norm,
           display: prev?.display || payload.word.trim(),
           status: nextStatus,
@@ -1476,7 +1924,7 @@ export function useLexisStore() {
           ...s,
           lexicon: nextLex,
           knownWords: (s.knownWords || []).filter((x) => normalizeWord(x) !== w),
-          deletedLexiconWords: Array.from(new Set([...(s.deletedLexiconWords || []), w])).slice(-1000)
+          deletedLexiconWords: Array.from(new Set([...(s.deletedLexiconWords || []), w]))
         };
       });
       notify(`"${w}" removida do dicionário pessoal.`);
@@ -1509,6 +1957,7 @@ export function useLexisStore() {
         for (const w of normalized) {
           const prev = nextLex[w];
           nextLex[w] = {
+            ...(prev || {}),
             word: w,
             display: prev?.display || w,
             status,
@@ -1517,6 +1966,7 @@ export function useLexisStore() {
             phonetic: prev?.phonetic,
             exposures: (prev?.exposures || 0) + 1,
             examples: prev?.examples || [],
+            family: prev?.family || [],
             firstSeenAt: prev?.firstSeenAt || nowIso,
             updatedAt: nowIso
           };
@@ -1816,7 +2266,7 @@ export function useLexisStore() {
     mutate((s) => ({
       ...s,
       savedTexts: s.savedTexts.filter((t) => t.id !== id),
-      deletedSavedTextIds: Array.from(new Set([...(s.deletedSavedTextIds || []), id])).slice(-500)
+      deletedSavedTextIds: Array.from(new Set([...(s.deletedSavedTextIds || []), id]))
     }));
     notify('Texto removido da biblioteca.');
   }, [mutate, notify]);
@@ -1825,24 +2275,112 @@ export function useLexisStore() {
     (rec: Omit<ImmersionRecord, 'id' | 'updatedAt'> & { id?: string }) => {
       const nowIso = new Date().toISOString();
       const id = rec.id || `imm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-      const full: ImmersionRecord = { ...rec, id, updatedAt: nowIso };
+      const full: ImmersionRecord = {
+        ...rec,
+        minutesLogged: Number.isFinite(rec.minutesLogged) ? Math.max(0, rec.minutesLogged) : 0,
+        id,
+        updatedAt: nowIso
+      };
+      let archivedPatches: ArchivedEventPatch[] = [];
       mutate((s) => {
         const exists = s.immersionLog.some((x) => x.id === id);
-        const prevMin = s.immersionLog.find((x) => x.id === id)?.minutesLogged || 0;
-        const deltaMin = Math.max(0, full.minutesLogged - prevMin);
         const nextLog = exists
           ? s.immersionLog.map((x) => (x.id === id ? full : x))
           : [full, ...s.immersionLog];
         const nextEvents = [...(s.activityEvents || [])];
-        if (deltaMin > 0) {
+        let nextRollup = s.historicalRollup;
+        const historicalEntries = Object.entries(s.historicalRollup?.archivedRecordDeltas || {})
+          .filter(([, delta]) => delta.bucket === 'activityEvents' && delta.record.kind === 'immersion' && delta.record.contentId === id && !delta.record.deleted)
+          .sort(([, a], [, b]) => String(b.record.endedAt || '').localeCompare(String(a.record.endedAt || '')));
+        const historicalSec = historicalEntries.reduce((sum, [, delta]) =>
+          sum + (Number(delta.record.durationSec) || Number(delta.record.durationMin || 0) * 60), 0);
+        let historicalToRemoveSec = Math.max(0, historicalSec - full.minutesLogged * 60);
+        if (historicalToRemoveSec > 0 && nextRollup) {
+          const archivedRecordDeltas = { ...(nextRollup.archivedRecordDeltas || {}) };
+          const archivedDailyByDate = { ...(nextRollup.archivedDailyByDate || {}) };
+          let deletedHistoricalEvents = 0;
+          for (const [key, delta] of historicalEntries) {
+            if (historicalToRemoveSec <= 0) break;
+            const eventSec = Number(delta.record.durationSec) || Number(delta.record.durationMin || 0) * 60;
+            const removedSec = Math.min(eventSec, historicalToRemoveSec);
+            const remainingSec = eventSec - removedSec;
+            historicalToRemoveSec -= removedSec;
+            const deleted = remainingSec === 0;
+            if (deleted) deletedHistoricalEvents++;
+            const updatedRecord: Record<string, unknown> = {
+              ...delta.record,
+              durationSec: remainingSec,
+              durationMin: Math.round(remainingSec / 60),
+              deleted,
+              version: (Number(delta.record.version) || 1) + 1,
+              updatedAt: nowIso
+            };
+            archivedRecordDeltas[key] = {
+              ...delta,
+              record: updatedRecord
+            };
+            archivedPatches.push({
+              recordId: String(updatedRecord.id),
+              payload: updatedRecord,
+              at: typeof updatedRecord.endedAt === 'string' ? updatedRecord.endedAt : String(updatedRecord.date || '')
+            });
+            const day = typeof delta.record.date === 'string' ? delta.record.date : '';
+            if (day && archivedDailyByDate[day]) {
+              const daily = archivedDailyByDate[day];
+              const beforeSec = daily.immersionSec ?? daily.immersionMin * 60;
+              const afterSec = Math.max(0, beforeSec - removedSec);
+              archivedDailyByDate[day] = {
+                ...daily,
+                immersionSec: afterSec,
+                immersionMin: Math.round(afterSec / 60)
+              };
+            }
+          }
+          nextRollup = {
+            ...nextRollup,
+            archivedRecordDeltas,
+            archivedDailyByDate,
+            archivedEvents: Math.max(0, nextRollup.archivedEvents - deletedHistoricalEvents),
+            archivedImmersionMin: Object.values(archivedDailyByDate).reduce((sum, day) => sum + day.immersionMin, 0),
+            lastArchivedAt: nowIso
+          };
+        }
+        const adjustedHistoricalSec = Math.min(historicalSec, full.minutesLogged * 60);
+        const targetActiveSec = Math.max(0, full.minutesLogged * 60 - adjustedHistoricalSec);
+        const activeEvents = nextEvents
+          .filter((event) => event.kind === 'immersion' && event.contentId === id && !event.deleted)
+          .sort((a, b) => (a.endedAt || '').localeCompare(b.endedAt || ''));
+        let activeTotalSec = activeEvents.reduce((sum, event) => sum + (event.durationSec || event.durationMin * 60), 0);
+        if (activeTotalSec > targetActiveSec) {
+          let remainingToRemove = activeTotalSec - targetActiveSec;
+          for (const event of [...activeEvents].reverse()) {
+            if (remainingToRemove <= 0) break;
+            const eventSec = event.durationSec || event.durationMin * 60;
+            const removedSec = Math.min(eventSec, remainingToRemove);
+            const remainingSec = eventSec - removedSec;
+            remainingToRemove -= removedSec;
+            const index = nextEvents.findIndex((candidate) => candidate.id === event.id);
+            if (index >= 0) {
+              nextEvents[index] = {
+                ...event,
+                durationSec: remainingSec,
+                durationMin: Math.round(remainingSec / 60),
+                deleted: remainingSec === 0,
+                version: (event.version || 1) + 1,
+                updatedAt: nowIso
+              };
+            }
+          }
+        } else if (targetActiveSec > activeTotalSec) {
+          const deltaSec = targetActiveSec - activeTotalSec;
           nextEvents.unshift({
             id: `ev-myimm-${id}-${Date.now()}`,
             kind: 'immersion',
             date: saoPauloTodayISO(),
             startedAt: nowIso,
             endedAt: nowIso,
-            durationSec: deltaMin * 60,
-            durationMin: deltaMin,
+            durationSec: deltaSec,
+            durationMin: Math.round(deltaSec / 60),
             contentId: id,
             label: `${full.category}: ${full.title}`,
             source: 'immersion',
@@ -1854,9 +2392,11 @@ export function useLexisStore() {
           ...s,
           immersionLog: nextLog,
           activityEvents: nextEvents,
-          activity: deltaMin > 0 ? syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate) : s.activity
+          historicalRollup: nextRollup,
+          activity: syncActivityWithEvents(s.activity, nextEvents, nextRollup?.archivedDailyByDate)
         };
       });
+      if (archivedPatches.length) void patchArchivedRecords('activityEvents', archivedPatches);
       notify(`"${full.title}" salvo em Minha Imersão.`);
     },
     [mutate, notify]
@@ -1864,7 +2404,14 @@ export function useLexisStore() {
 
   const deleteImmersionRecord = useCallback((id: string) => {
     const nowIso = new Date().toISOString();
+    let archivedPatches: ArchivedEventPatch[] = [];
     mutate((s) => {
+      const archivedMutation = softDeleteArchivedActivityEvents(
+        s,
+        (event) => event.kind === 'immersion' && event.contentId === id,
+        nowIso
+      );
+      archivedPatches = archivedMutation.patches;
       const nextEvents = (s.activityEvents || []).map((ev) =>
         ev.contentId === id && ev.kind === 'immersion' && !ev.deleted
           ? { ...ev, deleted: true, version: (ev.version || 1) + 1, updatedAt: nowIso }
@@ -1873,11 +2420,13 @@ export function useLexisStore() {
       return {
         ...s,
         immersionLog: s.immersionLog.filter((x) => x.id !== id),
-        deletedImmersionIds: Array.from(new Set([...(s.deletedImmersionIds || []), id])).slice(-500),
+        deletedImmersionIds: Array.from(new Set([...(s.deletedImmersionIds || []), id])),
         activityEvents: nextEvents,
-        activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
+        historicalRollup: archivedMutation.historicalRollup,
+        activity: syncActivityWithEvents(s.activity, nextEvents, archivedMutation.historicalRollup?.archivedDailyByDate)
       };
     });
+    if (archivedPatches.length) void patchArchivedRecords('activityEvents', archivedPatches);
     notify('Registro removido.');
   }, [mutate, notify]);
 
@@ -1909,9 +2458,10 @@ export function useLexisStore() {
           : [...prevSenses, { ...sense, updatedAt: nowIso }];
         const anyKnown = nextSenses.some((x) => x.status === 'familiar' || x.status === 'consolidated');
         const entry: LexiconEntry = {
+          ...(prev || {}),
           word: norm,
           display: prev?.display || rawWord.trim(),
-          status: anyKnown ? 'familiar' : prev?.status || 'learning',
+          status: anyKnown ? (prev?.status === 'consolidated' ? 'consolidated' : 'familiar') : 'learning',
           meaning: prev?.meaning || nextSenses.map((x) => x.meaning).join(' / '),
           structuredSenses: nextSenses,
           exposures: (prev?.exposures || 0) + 1,
@@ -1940,6 +2490,7 @@ export function useLexisStore() {
         id: `qcap-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         text: payload.text.trim(),
         createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
         processed: false
       };
       if (!item.text) return;
@@ -1953,9 +2504,12 @@ export function useLexisStore() {
   );
 
   const toggleQuickInboxProcessed = useCallback((id: string) => {
+    const nowIso = new Date().toISOString();
     mutate((s) => ({
       ...s,
-      quickInbox: (s.quickInbox || []).map((x) => (x.id === id ? { ...x, processed: !x.processed } : x))
+      quickInbox: (s.quickInbox || []).map((x) =>
+        x.id === id ? { ...x, processed: !x.processed, updatedAt: nowIso } : x
+      )
     }));
   }, [mutate]);
 
@@ -1963,7 +2517,7 @@ export function useLexisStore() {
     mutate((s) => ({
       ...s,
       quickInbox: (s.quickInbox || []).filter((x) => x.id !== id),
-      deletedQuickInboxIds: Array.from(new Set([...(s.deletedQuickInboxIds || []), id])).slice(-1000)
+      deletedQuickInboxIds: Array.from(new Set([...(s.deletedQuickInboxIds || []), id]))
     }));
   }, [mutate]);
 
@@ -2025,7 +2579,7 @@ export function useLexisStore() {
     mutate((s) => ({
       ...s,
       pausePeriods: (s.pausePeriods || []).filter((p) => p.id !== id),
-      deletedPauseIds: Array.from(new Set([...(s.deletedPauseIds || []), id])).slice(-500)
+      deletedPauseIds: Array.from(new Set([...(s.deletedPauseIds || []), id]))
     }));
   }, [mutate]);
 
@@ -2097,10 +2651,15 @@ export function useLexisStore() {
       archivedRecords?: ArchivedRecordRow[]
     ) => {
       // Salva cópia automática de segurança antes de qualquer restauração
-      savePreRestoreSafetyBackup(stateRef.current);
+      if (!savePreRestoreSafetyBackup(stateRef.current)) {
+        notify('Importação cancelada. Libere espaço para salvar a cópia de segurança e tente novamente.');
+        return;
+      }
+      setLastReviewUndo(null);
       setHasSafetyBackup(true);
       const hydrated = hydrateState(parsedState);
       mutate((current) => (mode === 'replace' ? hydrated : mergeAppStates(current, hydrated)));
+      if (mode === 'replace') void replaceCloudSnapshot();
       if (epubBooks && epubBooks.length > 0) {
         void Promise.all(epubBooks.map((b) => saveEpubBook(b)));
       }
@@ -2113,7 +2672,7 @@ export function useLexisStore() {
           : `Backup mesclado preservando dados locais${epubBooks?.length ? ` (+${epubBooks.length} EPUBs)` : ''}${archivedRecords?.length ? ` (+${archivedRecords.length} arquivados)` : ''}.`
       );
     },
-    [mutate, notify]
+    [mutate, notify, replaceCloudSnapshot]
   );
 
   const restorePreviousBackup = useCallback(() => {
@@ -2123,9 +2682,11 @@ export function useLexisStore() {
       return;
     }
     const hydrated = hydrateState(prev.state);
+    setLastReviewUndo(null);
     mutate(() => hydrated);
+    void replaceCloudSnapshot();
     notify('Estado anterior à última importação restaurado com sucesso.');
-  }, [mutate, notify]);
+  }, [mutate, notify, replaceCloudSnapshot]);
 
   const downloadCorruptedBackup = useCallback(() => {
     try {

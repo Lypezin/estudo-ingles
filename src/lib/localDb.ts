@@ -27,6 +27,12 @@ export interface ArchivedRecordRow {
   payload: unknown;
 }
 
+export interface ArchivedRecordPatch {
+  recordId: string;
+  payload: Record<string, unknown>;
+  at?: string;
+}
+
 export interface OfflineStorageStats {
   localStorageKb: number;
   cacheEntries: number;
@@ -243,6 +249,84 @@ export async function archiveRecordsBatch<
         db.close();
         resolve(0);
       };
+    } catch {
+      try {
+        db.close();
+      } catch {
+        // ignore
+      }
+      resolve(0);
+    }
+  });
+}
+
+/**
+ * Applies partial updates to existing archived payloads without replacing fields
+ * that were stored by the original archive write.
+ */
+export async function patchArchivedRecords(
+  bucket: ArchiveBucket,
+  patches: ArchivedRecordPatch[]
+): Promise<number> {
+  if (!patches.length) return 0;
+  const mergedPatches = new Map<string, ArchivedRecordPatch>();
+  for (const patch of patches) {
+    if (!patch || typeof patch.recordId !== 'string' || !patch.recordId.trim()) continue;
+    const previous = mergedPatches.get(patch.recordId);
+    mergedPatches.set(patch.recordId, {
+      recordId: patch.recordId,
+      payload: { ...(previous?.payload || {}), ...(patch.payload || {}) },
+      at: patch.at || previous?.at
+    });
+  }
+  if (!mergedPatches.size) return 0;
+
+  const db = await openLocalDb();
+  if (!db) return 0;
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_ARCHIVE, 'readwrite');
+      const store = tx.objectStore(STORE_ARCHIVE);
+      let patched = 0;
+      let settled = false;
+      tx.oncomplete = () => {
+        if (settled) return;
+        settled = true;
+        db.close();
+        resolve(patched);
+      };
+      tx.onerror = () => {
+        if (settled) return;
+        settled = true;
+        db.close();
+        resolve(0);
+      };
+      tx.onabort = () => {
+        if (settled) return;
+        settled = true;
+        db.close();
+        resolve(0);
+      };
+
+      for (const patch of mergedPatches.values()) {
+        const id = archiveRecordKey(bucket, patch.recordId);
+        const request = store.get(id);
+        request.onsuccess = () => {
+          const row = request.result as ArchivedRecordRow | undefined;
+          if (!row || row.id !== id || row.bucket !== bucket) return;
+          const previousPayload =
+            row.payload && typeof row.payload === 'object' && !Array.isArray(row.payload)
+              ? row.payload as Record<string, unknown>
+              : {};
+          store.put({
+            ...row,
+            at: patch.at || row.at,
+            payload: { ...previousPayload, ...patch.payload }
+          } satisfies ArchivedRecordRow);
+          patched++;
+        };
+      }
     } catch {
       try {
         db.close();

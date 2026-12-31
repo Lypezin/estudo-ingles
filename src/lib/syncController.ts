@@ -35,6 +35,8 @@ export interface SyncCoordinatorHooks {
   setPendingOfflineFlag: (pending: boolean) => void;
   isOnline: () => boolean;
   hasLocalStorageError?: () => boolean;
+  resumeReplacement?: boolean;
+  onReplacementConfirmed?: () => void;
 }
 
 export interface SyncRunOutcome {
@@ -44,6 +46,7 @@ export interface SyncRunOutcome {
   mergedLocalEditsDuringFlight: boolean;
   conflictRetries: number;
   remoteRev: number;
+  errorMessage?: string;
 }
 
 const MAX_CAS_RETRIES = 8;
@@ -64,6 +67,21 @@ function statesEqualIgnoringRev(a: AppState, b: AppState): boolean {
   return canonicalJson(restA) === canonicalJson(restB);
 }
 
+function safeErrorMessage(error: unknown): string {
+  const rawMessage =
+    error instanceof Error
+      ? error.message
+      : error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string'
+        ? (error as { message: string }).message
+        : '';
+  const message = rawMessage
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/(p_secret|secret|api[_-]?key|token|password|authorization)\s*[:=]\s*[^\s,;]+/gi, '$1=[redigido]')
+    .trim()
+    .slice(0, 240);
+  return message || 'Falha ao sincronizar com a nuvem.';
+}
+
 /**
  * Coordenador serializado (single-flight) com controle atômico de concorrência CAS (Seção 1):
  * - Serializa operações dentro do dispositivo (evita chamadas paralelas e respostas fora de ordem).
@@ -76,12 +94,14 @@ export class SyncCoordinator {
   private inFlight: Promise<SyncRunOutcome> | null = null;
   private pendingPush = false;
   private pendingPull = false;
+  private pendingReplaceSnapshot = false;
   private lastRemoteUpdatedAt: string | null = null;
   private lastRemoteRev = 0;
   private localMutationEpoch = 0;
 
   constructor(hooks: SyncCoordinatorHooks) {
     this.hooks = hooks;
+    if (hooks.resumeReplacement) this.pendingReplaceSnapshot = this.pendingPush = true;
   }
 
   markLocalMutation(): void {
@@ -107,6 +127,16 @@ export class SyncCoordinator {
     return this.drain();
   }
 
+  /**
+   * Replaces the cloud snapshot with the current local state. The pull is used only
+   * to obtain the CAS revision; cloud data is never merged into this replacement.
+   */
+  async replaceSnapshot(): Promise<SyncRunOutcome> {
+    this.pendingReplaceSnapshot = true;
+    this.pendingPush = true;
+    return this.drain();
+  }
+
   private drain(): Promise<SyncRunOutcome> {
     if (this.inFlight) return this.inFlight;
     this.inFlight = this.runLoop().finally(() => {
@@ -126,27 +156,36 @@ export class SyncCoordinator {
     };
 
     let guard = 0;
-    while ((this.pendingPull || this.pendingPush) && guard < 10) {
+    drainQueue: while ((this.pendingPull || this.pendingPush) && guard < 10) {
       guard++;
-      const doPull = this.pendingPull;
       const doPush = this.pendingPush;
+      const doReplaceSnapshot = this.pendingReplaceSnapshot;
       this.pendingPull = false;
       this.pendingPush = false;
+      this.pendingReplaceSnapshot = false;
 
       if (!this.hooks.isOnline()) {
         if (doPush) this.hooks.setPendingOfflineFlag(true);
+        if (doReplaceSnapshot) {
+          this.pendingReplaceSnapshot = true;
+          this.pendingPush = true;
+        }
         return { ...lastOutcome, status: 'offline' };
       }
 
       if (this.hooks.hasLocalStorageError?.()) {
         if (doPush) this.hooks.setPendingOfflineFlag(true);
+        if (doReplaceSnapshot) {
+          this.pendingReplaceSnapshot = true;
+          this.pendingPush = true;
+        }
         return { ...lastOutcome, status: 'storage_error' };
       }
 
       try {
         const epochBeforePull = this.localMutationEpoch;
         const pulled = await this.hooks.adapter.pull();
-        lastOutcome.pulled = lastOutcome.pulled || doPull || true;
+        lastOutcome.pulled = true;
 
         let remotePayload = pulled.payload;
         let remoteUpdatedAt = pulled.updatedAt;
@@ -161,6 +200,8 @@ export class SyncCoordinator {
         let committed = false;
 
         while (casAttempt < MAX_CAS_RETRIES) {
+          // A restore supersedes any pull or conflict response already in flight.
+          if (this.pendingReplaceSnapshot) continue drainQueue;
           casAttempt++;
           const latestLocal = this.hooks.getLocalState();
           const hadOfflinePending = this.hooks.hasPendingOfflineFlag();
@@ -168,7 +209,14 @@ export class SyncCoordinator {
           let candidateToPush: AppState;
           let needsPush = false;
 
-          if (remotePayload) {
+          if (doReplaceSnapshot) {
+            candidateToPush = {
+              ...latestLocal,
+              rev: expectedRev + 1,
+              updatedAt: latestLocal.updatedAt || new Date().toISOString()
+            };
+            needsPush = true;
+          } else if (remotePayload) {
             const hydratedRemote = this.hooks.hydrate(remotePayload);
             const merged = mergeAppStates(latestLocal, hydratedRemote);
             const differsFromRemote =
@@ -232,6 +280,7 @@ export class SyncCoordinator {
             (pushRes && pushRes.ok === true && pushRes.updatedAt) || candidateToPush.updatedAt;
           lastOutcome.remoteRev = confirmedRev;
           lastOutcome.pushed = true;
+          if (doReplaceSnapshot && !this.pendingReplaceSnapshot) this.hooks.onReplacementConfirmed?.();
 
           // Atualiza o rev local confirmado sem sobrescrever mutações feitas durante o voo
           if (this.localMutationEpoch === epochBeforePush) {
@@ -251,18 +300,40 @@ export class SyncCoordinator {
 
         if (!committed) {
           // Excedeu MAX_CAS_RETRIES por contenção extrema
+          if (doReplaceSnapshot) {
+            this.pendingReplaceSnapshot = true;
+            this.pendingPush = true;
+          }
           this.hooks.setPendingOfflineFlag(true);
-          return { ...lastOutcome, status: 'error' };
+          return {
+            ...lastOutcome,
+            status: 'error',
+            errorMessage: 'Muitas alterações simultâneas impediram concluir a sincronização. Tente novamente.'
+          };
         }
 
         lastOutcome.status = this.hooks.hasLocalStorageError?.() ? 'storage_error' : 'synced';
-      } catch {
+      } catch (error) {
+        if (doReplaceSnapshot) {
+          this.pendingReplaceSnapshot = true;
+          this.pendingPush = true;
+        }
         this.hooks.setPendingOfflineFlag(true);
         return {
           ...lastOutcome,
-          status: !this.hooks.isOnline() ? 'offline' : 'error'
+          status: !this.hooks.isOnline() ? 'offline' : 'error',
+          errorMessage: safeErrorMessage(error)
         };
       }
+    }
+
+    if (this.pendingPull || this.pendingPush || this.pendingReplaceSnapshot) {
+      this.hooks.setPendingOfflineFlag(true);
+      return {
+        ...lastOutcome,
+        status: 'error',
+        errorMessage: 'A sincronização continua pendente. Tente novamente.'
+      };
     }
 
     return lastOutcome;
