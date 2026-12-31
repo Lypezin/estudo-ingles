@@ -133,38 +133,46 @@ export function VocabHub({
 
   return (
     <div>
-      {/* SUB-NAVEGAÇÃO + BARRA RÁPIDA DE DESFAZER / GESTÃO ANKI PRO */}
-      <div className="row-between" style={{ marginBottom: 16 }}>
-        <div className="row-gap">
-          <button className={`btn btn-sm ${subView === 'anki' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('anki')}>
-            <Layers size={14} /> Anki FSRS ({state.cards.length})
-          </button>
-          <button className={`btn btn-sm ${subView === 'dictionary' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('dictionary')}>
-            <BookA size={14} /> Dicionário Pessoal ({Object.keys(state.lexicon || {}).length})
-          </button>
-          <button className={`btn btn-sm ${subView === 'explorer' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('explorer')}>
-            <Network size={14} /> Explorador &amp; Sentidos
-          </button>
-          <button className={`btn btn-sm ${subView === 'packs' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('packs')}>
-            <PackagePlus size={14} /> Coleções Progressivas ({EXPANDED_VOCAB_PACKS.length})
-          </button>
+      {/* CABEÇALHO UNIFICADO DE VOCABULÁRIO */}
+      <div className="page-intro">
+        <div>
+          <span className="page-kicker">Vocabulário</span>
+          <h1 className="page-title">Anki, Léxico e Sentidos</h1>
+          <p className="page-desc">
+            Revisão espaçada FSRS com recuperação ativa, dicionário pessoal unificado, sentidos múltiplos, famílias de palavras e pacotes progressivos.
+          </p>
         </div>
-
         {subView === 'anki' && (
           <div className="row-gap">
             {canUndoReview && (
               <button className="btn btn-accent btn-sm" onClick={onUndoReview}>
-                <Undo2 size={14} /> Desfazer última revisão
+                <Undo2 size={14} /> Desfazer revisão
               </button>
             )}
             <button
               className={`btn btn-sm ${showManageTools ? 'btn-primary' : 'btn-soft'}`}
               onClick={() => setShowManageTools((v) => !v)}
             >
-              <CopyCheck size={14} /> Gestão em lote ({suspendedCount} susp. · {duplicateGroups.length} dupl.)
+              <CopyCheck size={14} /> Gestão em lote
             </button>
           </div>
         )}
+      </div>
+
+      {/* SUB-NAVEGAÇÃO EDITORIAL */}
+      <div className="subnav-bar" role="tablist" aria-label="Subseções de Vocabulário">
+        <button className={`subnav-tab ${subView === 'anki' ? 'active' : ''}`} onClick={() => setSubView('anki')}>
+          <Layers size={14} /> Anki FSRS <span className="subnav-count">{state.cards.length}</span>
+        </button>
+        <button className={`subnav-tab ${subView === 'dictionary' ? 'active' : ''}`} onClick={() => setSubView('dictionary')}>
+          <BookA size={14} /> Dicionário <span className="subnav-count">{Object.keys(state.lexicon || {}).length}</span>
+        </button>
+        <button className={`subnav-tab ${subView === 'explorer' ? 'active' : ''}`} onClick={() => setSubView('explorer')}>
+          <Network size={14} /> Explorador &amp; Sentidos
+        </button>
+        <button className={`subnav-tab ${subView === 'packs' ? 'active' : ''}`} onClick={() => setSubView('packs')}>
+          <PackagePlus size={14} /> Coleções <span className="subnav-count">{EXPANDED_VOCAB_PACKS.length}</span>
+        </button>
       </div>
 
       {/* PAINEL DE GESTÃO AVANÇADA ANKI PRO (SUSPENDER, DUPLICATAS, LOTE) */}
@@ -301,16 +309,6 @@ export function VocabHub({
       {/* ==================== 2. DICIONÁRIO PESSOAL UNIFICADO ==================== */}
       {subView === 'dictionary' && (
         <div>
-          <div className="page-intro">
-            <div>
-              <span className="page-kicker">DICIONÁRIO PESSOAL · 7 ESTÁGIOS DE DOMÍNIO</span>
-              <h1 className="page-title">Seu Léxico Unificado</h1>
-              <p className="page-desc">
-                Todas as palavras e expressões consultadas em textos, legendas e jogos ficam registradas aqui com exemplos, frequência de exposição e controle de status.
-              </p>
-            </div>
-          </div>
-
           <div className="card">
             <form onSubmit={handleAddLexiconSubmit} className="row-gap" style={{ marginBottom: 14 }}>
               <input className="input" style={{ flex: '1 1 160px' }} value={newWord} onChange={(e) => setNewWord(e.target.value)} placeholder="Nova palavra/expressão EN…" />
@@ -409,21 +407,11 @@ export function VocabHub({
         </div>
       )}
 
-      {/* ==================== 2B. EXPLORADOR LEXICAL & DICIONÁRIO POR SENTIDOS (SEÇÕES 19 & 20) ==================== */}
+      {/* ==================== 2B. EXPLORADOR LEXICAL & DICIONÁRIO POR SENTIDOS ==================== */}
       {subView === 'explorer' && (
         <div>
-          <div className="page-intro">
-            <div>
-              <span className="page-kicker">EXPLORADOR LEXICAL · FAMÍLIAS, CONFUNDÍVEIS E SENTIDOS INDEPENDENTES</span>
-              <h1 className="page-title">Explorador Lexical</h1>
-              <p className="page-desc">
-                Domine cada sentido de palavras polissêmicas separadamente (ex.: <i>run</i>), multiplique vocabulário por famílias e elimine confusões entre palavras visualmente parecidas.
-              </p>
-            </div>
-          </div>
-
           <div className="card">
-            <div className="row-between" style={{ marginBottom: 14 }}>
+            <div className="row-between" style={{ marginBottom: 16 }}>
               <div className="row-gap">
                 <button className={`chip ${explorerTab === 'senses' ? 'active' : ''}`} onClick={() => setExplorerTab('senses')}>
                   Sentidos Independentes ({POLYSEMY_ENTRIES.length})
@@ -446,7 +434,7 @@ export function VocabHub({
             </div>
 
             {explorerTab === 'senses' && (
-              <div style={{ display: 'grid', gap: 14 }}>
+              <div className="flat-list">
                 {POLYSEMY_ENTRIES.filter((p) => {
                   const q = explorerQuery.trim().toLowerCase();
                   if (!q) return true;
@@ -454,34 +442,42 @@ export function VocabHub({
                 }).map((entry) => {
                   const lexEntry = state.lexicon?.[entry.word];
                   return (
-                    <div key={entry.word} className="card-soft" style={{ background: 'var(--surface)' }}>
+                    <div key={entry.word} className="flat-list-row" style={{ padding: '18px 0' }}>
                       <div className="row-between" style={{ marginBottom: 10 }}>
                         <div className="row-gap">
-                          <strong style={{ fontSize: 20, color: 'var(--brand-ink)' }}>{entry.word}</strong>
-                          <span className="badge b-text">{entry.level}</span>
-                          <span className="badge b-neutral">{entry.senses.length} sentidos independentes</span>
+                          <strong style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 600 }}>{entry.word}</strong>
+                          <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                            Nível {entry.level} · {entry.senses.length} sentidos
+                          </span>
                         </div>
                         <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(entry.word, state.settings.audioRate, state.settings.audioVoiceName)}>
                           <Volume2 size={14} /> Ouvir
                         </button>
                       </div>
-                      <div style={{ display: 'grid', gap: 8 }}>
+                      <div className="flat-list" style={{ paddingLeft: 12, borderLeft: '2px solid var(--rule)' }}>
                         {entry.senses.map((s) => {
                           const savedSense = lexEntry?.structuredSenses?.find((x) => x.id === s.id);
                           const st: LexiconStatus = savedSense?.status || 'encountered';
+                          const dotColor =
+                            st === 'consolidated' ? 'var(--ok)' :
+                            st === 'familiar' ? 'var(--blue)' :
+                            st === 'learning' ? 'var(--gold)' :
+                            'var(--border-strong)';
                           return (
-                            <div key={s.id} className="card-soft" style={{ padding: '10px 12px' }}>
-                              <div className="row-between" style={{ marginBottom: 4 }}>
-                                <div className="row-gap">
-                                  <span className={`badge ${LEX_STATUS_LABELS[st].cls}`}>{LEX_STATUS_LABELS[st].label}</span>
-                                  <span className="badge b-neutral">{s.pos} · {s.contextTag}</span>
-                                  <strong style={{ fontSize: 14 }}>{s.meaningPt}</strong>
+                            <div key={s.id} className="flat-list-row" style={{ padding: '9px 0' }}>
+                              <div className="row-between" style={{ marginBottom: 3 }}>
+                                <div className="row-gap" style={{ gap: 8 }}>
+                                  <span className="status-dot" style={{ background: dotColor }} title={LEX_STATUS_LABELS[st].label} />
+                                  <strong style={{ fontSize: 14.5 }}>{s.meaningPt}</strong>
+                                  <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                                    {s.pos} · {s.contextTag}
+                                  </span>
                                 </div>
-                                <div className="row-gap">
+                                <div className="row-gap" style={{ gap: 6 }}>
                                   {onUpsertLexiconSense && (
                                     <select
                                       className="select"
-                                      style={{ width: 'auto', padding: '3px 7px', fontSize: 12 }}
+                                      style={{ width: 'auto', padding: '3px 8px', fontSize: 12 }}
                                       value={st}
                                       onChange={(e) =>
                                         onUpsertLexiconSense(entry.word, {
@@ -501,7 +497,8 @@ export function VocabHub({
                                     </select>
                                   )}
                                   <button
-                                    className="btn btn-soft btn-sm"
+                                    className="btn btn-ghost btn-sm"
+                                    style={{ border: '1px solid var(--border)' }}
                                     onClick={() =>
                                       onAddCard({
                                         deck: 'Multi-Sentidos & Phrasal Verbs',
@@ -516,8 +513,8 @@ export function VocabHub({
                                   </button>
                                 </div>
                               </div>
-                              <div style={{ fontSize: 13.5, fontStyle: 'italic' }}>“{s.exampleEn}”</div>
-                              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>{s.examplePt}</div>
+                              <div style={{ fontSize: 13.5, fontStyle: 'italic', paddingLeft: 15 }}>“{s.exampleEn}”</div>
+                              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', paddingLeft: 15 }}>{s.examplePt}</div>
                             </div>
                           );
                         })}
@@ -616,15 +613,9 @@ export function VocabHub({
       {/* ==================== 3. COLEÇÕES PROGRESSIVAS (DESBLOQUEIO CONTROLADO) ==================== */}
       {subView === 'packs' && (
         <div>
-          <div className="page-intro">
-            <div>
-              <span className="page-kicker">EXPANSÃO CONTROLADA · SEM SOBRECARREGAR SUA FILA</span>
-              <h1 className="page-title">Coleções Progressivas de Vocabulário</h1>
-              <p className="page-desc">
-                Desbloqueie pacotes temáticos conforme seu nível avança — incluindo palavras multi-sentidos e inglês técnico de Engenharia de Software.
-              </p>
-            </div>
-          </div>
+          <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginBottom: 14 }}>
+            Desbloqueie coleções temáticas conforme avança — incluindo palavras com múltiplos sentidos e inglês técnico de Engenharia de Software.
+          </p>
 
           <div className="grid-even">
             {EXPANDED_VOCAB_PACKS.map((pack) => {

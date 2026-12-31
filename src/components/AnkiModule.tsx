@@ -563,16 +563,6 @@ export function AnkiModule({
 
   return (
     <div>
-      <div className="page-intro">
-        <div>
-          <span className="page-kicker">REPETIÇÃO ESPAÇADA · FSRS + CONTROLADOR DE CARGA + RECONHECIMENTO</span>
-          <h1 className="page-title">Anki · Revisão Espaçada</h1>
-          <p className="page-desc">
-            Recuperação ativa com FSRS ({loadControl.effectiveLimit} novos/dia efetivos · revisões atrasadas primeiro). Clozemaster e Pares Rápidos funcionam como treino de reconhecimento sem distorcer o agendamento FSRS.
-          </p>
-        </div>
-      </div>
-
       {loadControl.throttled && (
         <div className="card-soft" style={{ marginBottom: 14, borderColor: 'var(--gold)' }}>
           <div className="row-between">
@@ -702,6 +692,7 @@ export function AnkiModule({
           </button>
           {ALL_DECKS.map((d) => {
             const cnt = state.cards.filter((c) => c.deck === d).length;
+            if (cnt === 0 && selectedDeck !== d) return null;
             return (
               <button
                 key={d}
@@ -714,7 +705,7 @@ export function AnkiModule({
                   resetMatchRound(0);
                 }}
               >
-                {d} ({cnt})
+                {DECK_SHORT_LABEL[d] || d} ({cnt})
               </button>
             );
           })}

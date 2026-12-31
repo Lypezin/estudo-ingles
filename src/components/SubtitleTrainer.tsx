@@ -533,17 +533,16 @@ export function SubtitleTrainer({
 
   return (
     <div>
-      <div className="page-intro">
+      <div className="row-between" style={{ marginBottom: 14 }}>
         <div>
-          <span className="page-kicker">MÉTODO DE 3 PASSADAS · {SUBTITLE_SCENES.length} CENAS DIDÁTICAS (A1→C1)</span>
-          <h1 className="page-title">Treinador de Legendas</h1>
-          <p className="page-desc">
-            Aplique as 3 passadas (Geral → Consulta → Oculta + Teste). Teclas: <code>Espaço</code> Play/Pause · <code>T</code> Visível/Borrada/Oculta · <code>L</code> Loop · <code>←/→</code> Falas.
+          <h2 style={{ fontSize: 22 }}>Treinador de Legendas ({SUBTITLE_SCENES.length} cenas A1→C1)</h2>
+          <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
+            Método de 3 passadas (Geral → Consulta → PT Oculta + Teste). Atalhos: <code>Espaço</code> Play/Pause · <code>T</code> Tradução · <code>L</code> Loop · <code>←/→</code> Falas.
           </p>
         </div>
         <div className="row-gap">
-          <span className="badge b-ok" style={{ padding: '6px 12px' }}>
-            <Trophy size={14} /> WPM Validado: {bestWpm ? `${bestWpm} WPM` : 'Aguardando teste'}
+          <span className={`badge ${bestWpm ? 'b-ok' : 'b-neutral'}`} style={{ padding: '5px 10px' }}>
+            <Trophy size={13} /> {bestWpm ? `${bestWpm} WPM validado` : 'WPM aguardando teste'}
           </span>
           <label className="btn btn-soft btn-sm" style={{ cursor: 'pointer' }}>
             <Upload size={14} /> Importar .SRT
@@ -552,33 +551,31 @@ export function SubtitleTrainer({
         </div>
       </div>
 
-      {/* SELETOR DO MÉTODO DE 3 PASSADAS */}
-      <div className="card" style={{ padding: 14 }}>
-        <div className="row-between">
-          <div className="row-gap">
-            <button
-              className={`btn btn-sm ${passMode === 1 ? 'btn-primary' : 'btn-soft'}`}
-              onClick={() => applyPassMode(1)}
-            >
-              1ª Passada · Compreensão Geral
-            </button>
-            <button
-              className={`btn btn-sm ${passMode === 2 ? 'btn-primary' : 'btn-soft'}`}
-              onClick={() => applyPassMode(2)}
-            >
-              2ª Passada · Consulta e Glossário
-            </button>
-            <button
-              className={`btn btn-sm ${passMode === 3 ? 'btn-primary' : 'btn-soft'}`}
-              onClick={() => applyPassMode(3)}
-            >
-              3ª Passada · PT Oculta + Teste
-            </button>
-          </div>
-          <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}>
-            Consultas nesta sessão: {lookupsCount}
-          </span>
+      {/* SELETOR COMPACTO DO MÉTODO DE 3 PASSADAS */}
+      <div className="row-between" style={{ marginBottom: 14 }}>
+        <div className="row-gap">
+          <button
+            className={`chip ${passMode === 1 ? 'active' : ''}`}
+            onClick={() => applyPassMode(1)}
+          >
+            1ª Passada · Geral
+          </button>
+          <button
+            className={`chip ${passMode === 2 ? 'active' : ''}`}
+            onClick={() => applyPassMode(2)}
+          >
+            2ª Passada · Consulta
+          </button>
+          <button
+            className={`chip ${passMode === 3 ? 'active' : ''}`}
+            onClick={() => applyPassMode(3)}
+          >
+            3ª Passada · Sem PT + Teste
+          </button>
         </div>
+        <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+          Consultas nesta cena: <b>{lookupsCount}</b>
+        </span>
       </div>
 
       <div className="cinema-layout">

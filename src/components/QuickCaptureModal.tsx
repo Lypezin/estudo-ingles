@@ -215,27 +215,27 @@ export function QuickCaptureModal({
         aria-label="Captura Rápida e OCR Local"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="row-between" style={{ marginBottom: 14 }}>
+        <div className="row-between" style={{ marginBottom: 14, paddingBottom: 12, borderBottom: '1px solid var(--rule)' }}>
           <div>
-            <span className="kpi-label" style={{ color: 'var(--brand)' }}>
-              CAPTURA RÁPIDA (CTRL+SHIFT+C) · CAIXA DE ENTRADA &amp; OCR LOCAL
-            </span>
-            <h2 style={{ fontSize: 21 }}>Capturar Vocabulário ou Trecho</h2>
+            <h2 style={{ fontSize: 21 }}>Capturar vocabulário ou trecho</h2>
+            <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+              Guarde expressões de jogos, filmes ou documentação, ou cole uma captura de tela (Ctrl+V).
+            </p>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Fechar captura rápida">
             <X size={16} />
           </button>
         </div>
 
-        <div className="row-gap" style={{ marginBottom: 14 }}>
-          <button className={`btn btn-sm ${tab === 'capture' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setTab('capture')}>
-            <Plus size={14} /> Capturar Agora
+        <div className="subnav-bar" style={{ marginBottom: 14 }}>
+          <button className={`subnav-tab ${tab === 'capture' ? 'active' : ''}`} onClick={() => setTab('capture')}>
+            <Plus size={14} /> Capturar
           </button>
-          <button className={`btn btn-sm ${tab === 'ocr' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setTab('ocr')}>
-            <Camera size={14} /> Captura de Tela / OCR Local
+          <button className={`subnav-tab ${tab === 'ocr' ? 'active' : ''}`} onClick={() => setTab('ocr')}>
+            <Camera size={14} /> Imagem / OCR
           </button>
-          <button className={`btn btn-sm ${tab === 'inbox' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setTab('inbox')}>
-            <Inbox size={14} /> Caixa de Entrada ({pendingCount})
+          <button className={`subnav-tab ${tab === 'inbox' ? 'active' : ''}`} onClick={() => setTab('inbox')}>
+            <Inbox size={14} /> Caixa de Entrada <span className="subnav-count">{pendingCount}</span>
           </button>
         </div>
 
@@ -289,47 +289,51 @@ export function QuickCaptureModal({
                 </div>
               </div>
 
-              <div className="row-gap" style={{ flexWrap: 'wrap' }}>
-                <button className="btn btn-primary btn-sm" disabled={!text.trim()} onClick={handleSaveInbox}>
-                  <Inbox size={14} /> Salvar para revisar depois
-                </button>
-                <button className="btn btn-ok btn-sm" disabled={!text.trim()} onClick={handleDirectAnki}>
-                  <Layers size={14} /> Enviar direto ao Anki
-                </button>
-                <button
-                  className="btn btn-soft btn-sm"
-                  disabled={!text.trim()}
-                  onClick={() => {
-                    onUpsertLexicon({
-                      word: text.trim().split(/\s+/).slice(0, 3).join(' '),
-                      meaning: meaning.trim(),
-                      status: 'learning',
-                      example: context.trim() ? { en: context.trim(), source } : undefined
-                    });
-                  }}
-                >
-                  <BookA size={14} /> Dicionário
-                </button>
-                <button
-                  className="btn btn-soft btn-sm"
-                  disabled={!text.trim()}
-                  onClick={() => {
-                    onOpenInDecoder(context.trim() || text.trim());
-                    onClose();
-                  }}
-                >
-                  <Sparkles size={14} /> Decodificador
-                </button>
-                <button
-                  className="btn btn-soft btn-sm"
-                  disabled={text.trim().length < 20}
-                  onClick={() => {
-                    onTurnIntoReading(`Captura · ${source}`, text.trim());
-                    onClose();
-                  }}
-                >
-                  <BookOpen size={14} /> Abrir no Leitor
-                </button>
+              <div className="row-between" style={{ gap: 8, paddingTop: 10, borderTop: '1px solid var(--rule)' }}>
+                <div className="row-gap" style={{ gap: 6 }}>
+                  <button className="btn btn-primary btn-sm" disabled={!text.trim()} onClick={handleSaveInbox}>
+                    <Inbox size={14} /> Salvar na caixa
+                  </button>
+                  <button className="btn btn-ok btn-sm" disabled={!text.trim()} onClick={handleDirectAnki}>
+                    <Layers size={14} /> Enviar ao Anki
+                  </button>
+                </div>
+                <div className="row-gap" style={{ gap: 6 }}>
+                  <button
+                    className="btn btn-soft btn-sm"
+                    disabled={!text.trim()}
+                    onClick={() => {
+                      onUpsertLexicon({
+                        word: text.trim().split(/\s+/).slice(0, 3).join(' '),
+                        meaning: meaning.trim(),
+                        status: 'learning',
+                        example: context.trim() ? { en: context.trim(), source } : undefined
+                      });
+                    }}
+                  >
+                    <BookA size={13} /> Dicionário
+                  </button>
+                  <button
+                    className="btn btn-soft btn-sm"
+                    disabled={!text.trim()}
+                    onClick={() => {
+                      onOpenInDecoder(context.trim() || text.trim());
+                      onClose();
+                    }}
+                  >
+                    <Sparkles size={13} /> Decodificador
+                  </button>
+                  <button
+                    className="btn btn-soft btn-sm"
+                    disabled={text.trim().length < 20}
+                    onClick={() => {
+                      onTurnIntoReading(`Captura · ${source}`, text.trim());
+                      onClose();
+                    }}
+                  >
+                    <BookOpen size={13} /> Abrir no Leitor
+                  </button>
+                </div>
               </div>
             </div>
           )}

@@ -228,34 +228,34 @@ export function LearnHub({
     <div>
       <div className="page-intro">
         <div>
-          <span className="page-kicker">APRENDER · AULAS APROFUNDADAS, ÁRVORE, DECODIFICADOR E TRILHA TECH</span>
+          <span className="page-kicker">Aprender</span>
           <h1 className="page-title">{uiCopy.learnTitle}</h1>
           <p className="page-desc">{uiCopy.learnDesc}</p>
         </div>
       </div>
 
-      {/* SUB-NAVEGAÇÃO DE APRENDER */}
-      <div className="row-gap" style={{ marginBottom: 18 }}>
-        <button className={`btn btn-sm ${subView === 'lessons' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('lessons')}>
-          <BookOpen size={14} /> Aulas (53)
+      {/* SUB-NAVEGAÇÃO EDITORIAL DE APRENDER */}
+      <div className="subnav-bar" role="tablist" aria-label="Subseções de Aprender">
+        <button className={`subnav-tab ${subView === 'lessons' ? 'active' : ''}`} onClick={() => setSubView('lessons')}>
+          <BookOpen size={14} /> Aulas <span className="subnav-count">53</span>
         </button>
-        <button className={`btn btn-sm ${subView === 'tree' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('tree')}>
-          <GitBranch size={14} /> Árvore ({SKILL_TREE.length})
+        <button className={`subnav-tab ${subView === 'tree' ? 'active' : ''}`} onClick={() => setSubView('tree')}>
+          <GitBranch size={14} /> Árvore <span className="subnav-count">{SKILL_TREE.length}</span>
         </button>
-        <button className={`btn btn-sm ${subView === 'grammar' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('grammar')}>
-          <Scale size={14} /> Gramática ({GRAMMAR_COMPARISONS.length})
+        <button className={`subnav-tab ${subView === 'grammar' ? 'active' : ''}`} onClick={() => setSubView('grammar')}>
+          <Scale size={14} /> Gramática <span className="subnav-count">{GRAMMAR_COMPARISONS.length}</span>
         </button>
-        <button className={`btn btn-sm ${subView === 'decoder' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('decoder')}>
-          <Crosshair size={14} /> Decodificador &amp; Radar
+        <button className={`subnav-tab ${subView === 'decoder' ? 'active' : ''}`} onClick={() => setSubView('decoder')}>
+          <Crosshair size={14} /> Decodificador
         </button>
-        <button className={`btn btn-sm ${subView === 'tech' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('tech')}>
-          <Cpu size={14} /> Tech &amp; Dados ({TECH_DATA_TRACK.length})
+        <button className={`subnav-tab ${subView === 'tech' ? 'active' : ''}`} onClick={() => setSubView('tech')}>
+          <Cpu size={14} /> Tech &amp; Dados <span className="subnav-count">{TECH_DATA_TRACK.length}</span>
         </button>
-        <button className={`btn btn-sm ${subView === 'schedule' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('schedule')}>
-          <Calendar size={14} /> Trilha 2027 (313)
+        <button className={`subnav-tab ${subView === 'schedule' ? 'active' : ''}`} onClick={() => setSubView('schedule')}>
+          <Calendar size={14} /> Trilha 2027 <span className="subnav-count">313</span>
         </button>
-        <button className={`btn btn-sm ${subView === 'reference' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('reference')}>
-          <BookMarked size={14} /> Consulta Rápida
+        <button className={`subnav-tab ${subView === 'reference' ? 'active' : ''}`} onClick={() => setSubView('reference')}>
+          <BookMarked size={14} /> Consulta
         </button>
       </div>
 
@@ -288,25 +288,25 @@ export function LearnHub({
             {deepLesson.week === 0 ? 'Unidade 0' : `Semana ${pad(deepLesson.week)}`} · {deepLesson.title}
           </h2>
 
-          <div className="grid-even" style={{ marginBottom: 14 }}>
-            <div className="card-soft">
-              <div className="kpi-label" style={{ color: 'var(--brand)' }}>1. O QUE VOU APRENDER</div>
-              <p style={{ fontSize: 14, marginTop: 4 }}>{deepLesson.whatYouWillLearn}</p>
+          <div className="grid-even" style={{ marginBottom: 18, paddingBottom: 16, borderBottom: '1px solid var(--rule)' }}>
+            <div>
+              <strong style={{ fontSize: 13, color: 'var(--ink-muted)', display: 'block', marginBottom: 4 }}>O que você vai aprender</strong>
+              <p style={{ fontSize: 14.5 }}>{deepLesson.whatYouWillLearn}</p>
             </div>
-            <div className="card-soft">
-              <div className="kpi-label" style={{ color: 'var(--brand)' }}>2. POR QUE ISSO IMPORTA</div>
-              <p style={{ fontSize: 14, marginTop: 4 }}>{deepLesson.whyItMatters}</p>
+            <div>
+              <strong style={{ fontSize: 13, color: 'var(--ink-muted)', display: 'block', marginBottom: 4 }}>Por que isso importa</strong>
+              <p style={{ fontSize: 14.5 }}>{deepLesson.whyItMatters}</p>
             </div>
           </div>
 
-          <div className="card-soft" style={{ marginBottom: 14 }}>
-            <div className="kpi-label" style={{ color: 'var(--brand)' }}>3. EXPLICAÇÃO E ESTRUTURA</div>
-            <p style={{ fontSize: 14.5, marginTop: 6 }}>{deepLesson.explanationPt}</p>
-            <div style={{ marginTop: 8, padding: '8px 12px', borderRadius: 'var(--radius-sm)', background: 'var(--surface)', border: '1px solid var(--border)', fontFamily: 'var(--font-mono)', fontSize: 12.5 }}>
+          <div style={{ marginBottom: 18, paddingBottom: 16, borderBottom: '1px solid var(--rule)' }}>
+            <strong style={{ fontSize: 13, color: 'var(--ink-muted)', display: 'block', marginBottom: 6 }}>Explicação e estrutura</strong>
+            <p style={{ fontSize: 14.5 }}>{deepLesson.explanationPt}</p>
+            <div style={{ marginTop: 10, padding: '10px 13px', borderRadius: 'var(--radius-sm)', background: 'var(--surface-2)', border: '1px solid var(--border)', fontFamily: 'var(--font-mono)', fontSize: 12.5 }}>
               {deepLesson.grammarStructure}
             </div>
             {deepLesson.forms && (
-              <div className="grid-3-resp" style={{ marginTop: 10 }}>
+              <div className="grid-3-resp" style={{ marginTop: 12 }}>
                 <div style={{ fontSize: 13 }}><b>Afirmativa:</b> {deepLesson.forms.affirmative}</div>
                 <div style={{ fontSize: 13 }}><b>Negativa:</b> {deepLesson.forms.negative}</div>
                 <div style={{ fontSize: 13 }}><b>Interrogativa:</b> {deepLesson.forms.interrogative}</div>
@@ -315,9 +315,9 @@ export function LearnHub({
           </div>
 
           {/* ANÁLISE VISUAL DE FRASE DESTACADA */}
-          <div className="card-soft" style={{ marginBottom: 14, borderColor: 'var(--brand)' }}>
-            <div className="row-between" style={{ marginBottom: 6 }}>
-              <span className="kpi-label" style={{ color: 'var(--brand)' }}>RAIO-X VISUAL DA FRASE</span>
+          <div className="card-soft" style={{ marginBottom: 16 }}>
+            <div className="row-between" style={{ marginBottom: 8 }}>
+              <strong style={{ fontSize: 13, color: 'var(--accent-ink)' }}>Análise da frase</strong>
               <button className="btn btn-soft btn-sm" onClick={() => speakEnglish(deepLesson.highlightedSentence.sentence, state.settings.audioRate, state.settings.audioVoiceName)}>
                 <Volume2 size={13} /> Ouvir frase
               </button>
@@ -430,29 +430,42 @@ export function LearnHub({
               ))}
             </div>
 
-            <div style={{ display: 'grid', gap: 8 }}>
+            <div style={{ display: 'grid', gap: 6 }}>
               {visibleSkills.map((sk) => {
                 const prog = skillProgress[sk.id];
-                const meta = STATUS_META[prog?.status || 'not_started'];
+                const st = prog?.status || 'not_started';
+                const meta = STATUS_META[st];
+                const dotColor =
+                  st === 'mastered' ? 'var(--ok)' :
+                  st === 'needs_review' ? 'var(--err)' :
+                  st === 'consolidating' ? 'var(--accent)' :
+                  st === 'learning' ? 'var(--gold)' :
+                  st === 'introduced' ? 'var(--blue)' :
+                  'var(--border-strong)';
                 return (
                   <button
                     key={sk.id}
                     className={`scene-item-btn ${selectedSkillId === sk.id ? 'active' : ''}`}
                     onClick={() => setSelectedSkillId(sk.id)}
                   >
-                    <div className="row-between">
-                      <div className="row-gap">
-                        <span className="badge b-neutral">{sk.level}</span>
-                        <strong style={{ fontSize: 14.5 }}>{sk.name}</strong>
+                    <div className="row-between" style={{ flexWrap: 'nowrap' }}>
+                      <div className="row-gap" style={{ gap: 9, minWidth: 0 }}>
+                        <span className="status-dot" style={{ background: dotColor }} title={meta.label} />
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink-muted)', flexShrink: 0 }}>
+                          {sk.level}
+                        </span>
+                        <strong style={{ fontSize: 14, fontWeight: 500 }}>{sk.name}</strong>
                       </div>
-                      <div className="row-gap">
-                        {prog && prog.attempts > 0 && (
-                          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                            {prog.accuracyPct}% ({prog.correct}/{prog.attempts})
-                          </span>
-                        )}
-                        <span className={`badge ${meta.cls}`}>{meta.label}</span>
-                      </div>
+                      {st !== 'not_started' && (
+                        <div className="row-gap" style={{ flexShrink: 0 }}>
+                          {prog && prog.attempts > 0 && (
+                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                              {prog.accuracyPct}%
+                            </span>
+                          )}
+                          <span className={`badge ${meta.cls}`}>{meta.label}</span>
+                        </div>
+                      )}
                     </div>
                   </button>
                 );
@@ -911,11 +924,10 @@ export function LearnHub({
       {/* ==================== 3C. TRILHA COMPLEMENTAR: INGLÊS PARA TECNOLOGIA & DADOS ==================== */}
       {subView === 'tech' && (
         <div>
-          <div className="card" style={{ padding: 16 }}>
-            <span className="kpi-label" style={{ color: 'var(--brand)' }}>TRILHA COMPLEMENTAR · SEÇÃO 30</span>
-            <h2 style={{ fontSize: 22, marginTop: 2 }}>Inglês para Engenharia de Software &amp; Análise de Dados</h2>
+          <div className="card" style={{ padding: 18 }}>
+            <h2 style={{ fontSize: 22 }}>Inglês para Engenharia de Software e Análise de Dados</h2>
             <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 4 }}>
-              Treine leitura real de code reviews, documentação de APIs, SQL, erros de runtime, dashboards de BI, testes A/B e relatórios de ML — focando no inglês usado no seu dia a dia técnico.
+              Leitura prática de code reviews, documentação de APIs, SQL, erros de runtime, dashboards de BI, testes A/B e relatórios de ML.
             </p>
           </div>
           <div style={{ display: 'grid', gap: 14 }}>

@@ -523,7 +523,7 @@ export function App() {
               aria-label="Capturar vocabulário ou trecho"
             >
               <PlusCircle size={14} />
-              <span className="cmd-label">Capturar</span>
+              <span className="cmd-label capture-label">Capturar</span>
               {pendingInboxCount > 0 && <span className="nav-dot-count hot">{pendingInboxCount}</span>}
             </button>
 

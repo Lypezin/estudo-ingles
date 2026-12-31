@@ -418,7 +418,7 @@ export function ProgressModule({
         <div>
           <div className="page-intro">
         <div>
-          <span className="page-kicker">EVOLUÇÃO REAL · ESFORÇO, DESEMPENHO E DOMÍNIO</span>
+          <span className="page-kicker">Evolução</span>
           <h1 className="page-title">{uiCopy.progressTitle}</h1>
           <p className="page-desc">{uiCopy.progressDesc}</p>
         </div>
@@ -439,21 +439,23 @@ export function ProgressModule({
       <div className="card">
         <div className="row-between" style={{ marginBottom: 10 }}>
           <div>
-            <span className="kpi-label" style={{ color: 'var(--brand)' }}>ESTIMATIVA RECEPTIVA ATUAL (HEURÍSTICA PEDAGÓGICA)</span>
-            <h2 style={{ fontSize: 28, marginTop: 4 }}>Demonstrado: Nível {metrics.estimatedLevel}</h2>
-            <div className="row-gap" style={{ marginTop: 6, marginBottom: 4 }}>
-              <span className="badge b-ok">Demonstrado: {metrics.estimatedLevel}</span>
-              <span className="badge b-text">Em consolidação: {metrics.consolidatingLevel}</span>
-              <span className="badge b-neutral">Próximo recomendado: {metrics.recommendedNextLevel}</span>
+            <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', fontWeight: 500 }}>Estimativa receptiva atual</div>
+            <h2 style={{ fontSize: 28, marginTop: 2 }}>Nível {metrics.estimatedLevel}</h2>
+            <div className="meta-line" style={{ marginTop: 6, marginBottom: 6 }}>
+              <span style={{ color: 'var(--ok)', fontWeight: 600 }}>Demonstrado: {metrics.estimatedLevel}</span>
+              <span className="meta-sep">·</span>
+              <span>Em consolidação: {metrics.consolidatingLevel}</span>
+              <span className="meta-sep">·</span>
+              <span>Próximo alvo: {metrics.recommendedNextLevel}</span>
             </div>
             <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>{metrics.levelEvidenceNote}</p>
           </div>
           <div className="row-gap">
             <button className="btn btn-soft btn-sm" onClick={() => setReportOpen(true)}>
-              <FileText size={14} /> Relatório Comparativo 2027
+              <FileText size={14} /> Relatório 2027
             </button>
             <button className="btn btn-primary btn-sm" onClick={onOpenDiagnostic}>
-              <Award size={14} /> Abrir Diagnóstico &amp; Avaliações <ArrowRight size={13} />
+              <Award size={14} /> Diagnóstico e Avaliações <ArrowRight size={13} />
             </button>
           </div>
         </div>
@@ -476,72 +478,72 @@ export function ProgressModule({
 
       {/* ==================== GRUPO 1: ESFORÇO ==================== */}
       <div className="card">
-        <div className="row-between" style={{ marginBottom: 12 }}>
+        <div className="row-between" style={{ marginBottom: 14 }}>
           <div className="row-gap">
             <Activity size={17} color="var(--brand)" />
-            <h3 style={{ fontSize: 19 }}>1. Esforço ({WINDOW_DAYS[period].label})</h3>
+            <h3 style={{ fontSize: 19 }}>Esforço ({WINDOW_DAYS[period].label})</h3>
           </div>
-          <span className="badge b-neutral">
-            Comparado ao período anterior: {deltaStudy >= 0 ? `+${deltaStudy}` : deltaStudy} min
+          <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+            Vs. período anterior: <b>{deltaStudy >= 0 ? `+${deltaStudy}` : deltaStudy} min</b>
           </span>
         </div>
-        <div className="topbar-metrics" style={{ marginBottom: 0 }}>
-          <div className="card-soft">
-            <div className="kpi-label">Estudo Real (Período)</div>
+        <div className="metric-strip">
+          <div className="metric-cell">
+            <div className="kpi-label">Estudo real</div>
             <div className="kpi-val">{metrics.periodStudyMin} min</div>
             <div className="kpi-sub">
-              Cronometrado: {metrics.totalTimedMin}m · Manual: {metrics.totalManualMin}m · Indep.: {metrics.totalIndependentMin}m · Previsto: {metrics.totalPlannedMin}m
+              Cronometrado: {metrics.totalTimedMin}m · Manual: {metrics.totalManualMin}m · Previsto: {metrics.totalPlannedMin}m
             </div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">Imersão Externa</div>
+          <div className="metric-cell">
+            <div className="kpi-label">Imersão externa</div>
             <div className="kpi-val">{metrics.periodImmersionMin} min</div>
-            <div className="kpi-sub">Total geral: {metrics.hoursTotal}h somadas</div>
+            <div className="kpi-sub">Total somado: {metrics.hoursTotal}h</div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">Sessões &amp; Dias Ativos</div>
+          <div className="metric-cell">
+            <div className="kpi-label">Sessões e dias ativos</div>
             <div className="kpi-val">{metrics.doneSessions}/313</div>
-            <div className="kpi-sub">{metrics.activeDays} dias ativos · seq. {metrics.streak.current}d (rec. {metrics.streak.longest}d)</div>
+            <div className="kpi-sub">{metrics.activeDays} dias · seq. {metrics.streak.current}d (rec. {metrics.streak.longest}d)</div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">Revisões FSRS</div>
+          <div className="metric-cell">
+            <div className="kpi-label">Revisões Anki</div>
             <div className="kpi-val">{metrics.periodReviews}</div>
-            <div className="kpi-sub">Total acumulado: {metrics.totalReviews} revisões</div>
+            <div className="kpi-sub">Acumulado: {metrics.totalReviews} revisões</div>
           </div>
         </div>
       </div>
 
       {/* ==================== GRUPO 2: DESEMPENHO ==================== */}
       <div className="card">
-        <div className="row-between" style={{ marginBottom: 12 }}>
+        <div className="row-between" style={{ marginBottom: 14 }}>
           <div className="row-gap">
             <TrendingUp size={17} color="var(--brand)" />
-            <h3 style={{ fontSize: 19 }}>2. Desempenho</h3>
+            <h3 style={{ fontSize: 19 }}>Desempenho</h3>
           </div>
-          <span className="badge b-neutral">{metrics.totalAttempts} tentativas registradas</span>
+          <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>{metrics.totalAttempts} tentativas registradas</span>
         </div>
-        <div className="topbar-metrics" style={{ marginBottom: 0 }}>
-          <div className="card-soft">
-            <div className="kpi-label">Precisão em Exercícios</div>
+        <div className="metric-strip">
+          <div className="metric-cell">
+            <div className="kpi-label">Precisão em exercícios</div>
             <div className="kpi-val">{metrics.exerciseAccPct !== null ? `${metrics.exerciseAccPct}%` : '—'}</div>
             <div className="kpi-sub">
               1ª tentativa: {metrics.firstTryPct !== null ? `${metrics.firstTryPct}%` : '—'} · sem dica: {metrics.noHintPct !== null ? `${metrics.noHintPct}%` : '—'}
             </div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">Compreensão Textual</div>
+          <div className="metric-cell">
+            <div className="kpi-label">Compreensão textual</div>
             <div className="kpi-val">{metrics.avgReadComp !== null ? `${metrics.avgReadComp}%` : '—'}</div>
             <div className="kpi-sub">
-              {state.wordsReadTotal.toLocaleString('pt-BR')} palavras · WPM validado: {state.bestReadingWpm || '—'}
+              {state.wordsReadTotal.toLocaleString('pt-BR')} palavras · WPM: {state.bestReadingWpm || '—'}
             </div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">Legendas &amp; Diálogos</div>
+          <div className="metric-cell">
+            <div className="kpi-label">Legendas e diálogos</div>
             <div className="kpi-val">{metrics.avgSubComp !== null ? `${metrics.avgSubComp}%` : '—'}</div>
-            <div className="kpi-sub">WPM validado (75%+): {state.bestWpm ? `${state.bestWpm} WPM` : '—'}</div>
+            <div className="kpi-sub">WPM validado: {state.bestWpm ? `${state.bestWpm} WPM` : '—'}</div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">Avaliações Mensais/Trim.</div>
+          <div className="metric-cell">
+            <div className="kpi-label">Avaliações</div>
             <div className="kpi-val">{state.assessments?.length || 0}</div>
             <div className="kpi-sub">
               {metrics.latestAssessment ? `Última: ${metrics.latestAssessment.pct}% (${metrics.latestAssessment.estimatedLevel})` : 'Nenhuma realizada ainda'}
@@ -552,38 +554,37 @@ export function ProgressModule({
 
       {/* ==================== GRUPO 3: DOMÍNIO ==================== */}
       <div className="card">
-        <div className="row-between" style={{ marginBottom: 12 }}>
+        <div className="row-between" style={{ marginBottom: 14 }}>
           <div className="row-gap">
             <ShieldCheck size={17} color="var(--ok)" />
-            <h3 style={{ fontSize: 19 }}>3. Domínio Comprovado</h3>
+            <h3 style={{ fontSize: 19 }}>Domínio comprovado</h3>
           </div>
-          <span className="badge b-ok">
+          <span style={{ fontSize: 12.5, color: 'var(--ok)', fontWeight: 600 }}>
             {metrics.masteredSkills} dominadas · {metrics.consolidatingSkills} em consolidação
           </span>
         </div>
-        <div className="topbar-metrics" style={{ marginBottom: 16 }}>
-          <div className="card-soft">
-            <div className="kpi-label">Habilidades Dominadas</div>
+        <div className="metric-strip" style={{ marginBottom: 18 }}>
+          <div className="metric-cell">
+            <div className="kpi-label">Habilidades dominadas</div>
             <div className="kpi-val">{metrics.masteredSkills}/{SKILL_TREE.length}</div>
-            <div className="kpi-sub">Exige ≥85% em ≥3 inéditas e ≥2 dias</div>
+            <div className="kpi-sub">≥85% em ≥3 inéditas e ≥2 dias</div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">Precisam Revisão</div>
+          <div className="metric-cell">
+            <div className="kpi-label">Precisam revisão</div>
             <div className="kpi-val" style={{ color: metrics.needsReviewSkills > 0 ? 'var(--err)' : 'var(--ok)' }}>
               {metrics.needsReviewSkills}
             </div>
             <div className="kpi-sub">{metrics.openErrors} erro(s) em aberto · {metrics.resolvedErrors} superado(s)</div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">Vocabulário Único Consolidado</div>
+          <div className="metric-cell">
+            <div className="kpi-label">Vocabulário consolidado</div>
             <div className="kpi-val">{metrics.consolidatedVocab.toLocaleString('pt-BR')}</div>
             <div className="kpi-sub">
-              {metrics.lexMetrics.knownSensesCount} sentido(s) · {metrics.masteredCards} Anki (14d+)
-              {metrics.lexMetrics.overlapCount > 0 ? ` · ${metrics.lexMetrics.overlapCount} deduplicado(s)` : ''} · meta: {state.settings.vocabGoal.toLocaleString('pt-BR')}
+              {metrics.lexMetrics.knownSensesCount} sentido(s) · {metrics.masteredCards} Anki · meta {state.settings.vocabGoal.toLocaleString('pt-BR')}
             </div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">Retenção Real FSRS</div>
+          <div className="metric-cell">
+            <div className="kpi-label">Retenção FSRS</div>
             <div className="kpi-val">{metrics.retentionPct !== null ? `${metrics.retentionPct}%` : '—'}</div>
             <div className="kpi-sub">Alvo FSRS: ~90%</div>
           </div>
@@ -636,40 +637,40 @@ export function ProgressModule({
         </div>
       </div>
 
-      {/* ==================== GRUPO 4: AUTONOMIA & DESAFIOS MENSAIS (SEÇÕES 32 & 35) ==================== */}
+      {/* ==================== GRUPO 4: AUTONOMIA & DESAFIOS MENSAIS ==================== */}
       <div className="card">
-        <div className="row-between" style={{ marginBottom: 12 }}>
+        <div className="row-between" style={{ marginBottom: 14 }}>
           <div className="row-gap">
             <Compass size={17} color="var(--brand)" />
-            <h3 style={{ fontSize: 19 }}>4. Autonomia &amp; Transferência Real</h3>
+            <h3 style={{ fontSize: 19 }}>Autonomia e transferência real</h3>
           </div>
-          <span className="badge b-ok">
+          <span style={{ fontSize: 12.5, color: 'var(--ok)', fontWeight: 600 }}>
             {metrics.passedAutonomy}/{AUTONOMY_CHALLENGES.length} desafios validados
           </span>
         </div>
 
-        <div className="topbar-metrics" style={{ marginBottom: 14 }}>
-          <div className="card-soft">
-            <div className="kpi-label">Desafios de Autonomia</div>
+        <div className="metric-strip" style={{ marginBottom: 18 }}>
+          <div className="metric-cell">
+            <div className="kpi-label">Desafios de autonomia</div>
             <div className="kpi-val">{metrics.passedAutonomy}/{AUTONOMY_CHALLENGES.length}</div>
-            <div className="kpi-sub">Validação objetiva + autoavaliação separada</div>
+            <div className="kpi-sub">Teste objetivo + autoavaliação</div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">Leituras Autônomas</div>
+          <div className="metric-cell">
+            <div className="kpi-label">Leituras autônomas</div>
             <div className="kpi-val">{metrics.autonomousReads}</div>
-            <div className="kpi-sub">Compreensão ≥75% com ≤2 consultas</div>
+            <div className="kpi-sub">≥75% com ≤2 consultas</div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">Legendas Sem Tradução</div>
+          <div className="metric-cell">
+            <div className="kpi-label">Legendas sem tradução</div>
             <div className="kpi-val">{metrics.autonomousSubs}</div>
-            <div className="kpi-sub">Cenas ≥75% com tradução PT oculta</div>
+            <div className="kpi-sub">≥75% com PT oculta</div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">História Contínua</div>
+          <div className="metric-cell">
+            <div className="kpi-label">História contínua</div>
             <div className="kpi-val">
               {Object.values(state.storyProgress || {}).filter((s) => s.completed).length}/12
             </div>
-            <div className="kpi-sub">Capítulos concluídos (A1 → C1)</div>
+            <div className="kpi-sub">Capítulos concluídos</div>
           </div>
         </div>
 
@@ -792,43 +793,40 @@ export function ProgressModule({
         })()}
       </div>
 
-      {/* RETROSPECTIVA SEMANAL AUTOMÁTICA (SEÇÃO 36 — ZERO DADOS FICTÍCIOS) */}
+      {/* RETROSPECTIVA SEMANAL */}
       <div className="card">
-        <div className="row-between" style={{ marginBottom: 10 }}>
-          <div>
-            <span className="kpi-label" style={{ color: 'var(--brand)', display: 'block' }}>FECHAMENTO REAL DOS ÚLTIMOS 7 DIAS</span>
-            <h3 style={{ fontSize: 19, marginTop: 3, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <CalendarCheck2 size={16} color="var(--brand)" /> Retrospectiva Semanal Automática
-            </h3>
-          </div>
-          <span className="badge b-neutral">
-            Vs. semana anterior: {metrics.weeklyRetro.weekStudyMin - metrics.weeklyRetro.prevWeekStudyMin >= 0 ? '+' : ''}
-            {metrics.weeklyRetro.weekStudyMin - metrics.weeklyRetro.prevWeekStudyMin} min
+        <div className="row-between" style={{ marginBottom: 14 }}>
+          <h3 style={{ fontSize: 19, display: 'flex', alignItems: 'center', gap: 7 }}>
+            <CalendarCheck2 size={16} color="var(--brand)" /> Retrospectiva dos últimos 7 dias
+          </h3>
+          <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+            Vs. semana anterior: <b>{metrics.weeklyRetro.weekStudyMin - metrics.weeklyRetro.prevWeekStudyMin >= 0 ? '+' : ''}
+            {metrics.weeklyRetro.weekStudyMin - metrics.weeklyRetro.prevWeekStudyMin} min</b>
           </span>
         </div>
-        <div className="topbar-metrics" style={{ marginBottom: 0 }}>
-          <div className="card-soft">
-            <div className="kpi-label">Estudo + Imersão (7d)</div>
+        <div className="metric-strip">
+          <div className="metric-cell">
+            <div className="kpi-label">Estudo e imersão</div>
             <div className="kpi-val">{metrics.weeklyRetro.weekStudyMin + metrics.weeklyRetro.weekImmersionMin}m</div>
             <div className="kpi-sub">{metrics.weeklyRetro.weekStudyMin}m estudo · {metrics.weeklyRetro.weekImmersionMin}m imersão</div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">Revisões &amp; Leitura (7d)</div>
+          <div className="metric-cell">
+            <div className="kpi-label">Revisões e leitura</div>
             <div className="kpi-val">{metrics.weeklyRetro.weekReviews}</div>
             <div className="kpi-sub">{metrics.weeklyRetro.weekWordsRead.toLocaleString('pt-BR')} palavras lidas</div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">Precisão na Semana</div>
+          <div className="metric-cell">
+            <div className="kpi-label">Precisão semanal</div>
             <div className="kpi-val">{metrics.weeklyRetro.weekAccPct !== null ? `${metrics.weeklyRetro.weekAccPct}%` : '—'}</div>
-            <div className="kpi-sub">{metrics.weeklyRetro.weekAttemptsCount} questão(ões) respondida(s)</div>
+            <div className="kpi-sub">{metrics.weeklyRetro.weekAttemptsCount} questão(ões)</div>
           </div>
-          <div className="card-soft">
-            <div className="kpi-label">Próximo Foco</div>
-            <div className="kpi-val" style={{ fontSize: 16 }}>
+          <div className="metric-cell">
+            <div className="kpi-label">Próximo foco</div>
+            <div className="kpi-val" style={{ fontSize: 17 }}>
               {metrics.openErrors > 0 ? `${metrics.openErrors} erro(s)` : metrics.needsReviewSkills > 0 ? `${metrics.needsReviewSkills} revisão(ões)` : 'Ritmo em dia'}
             </div>
             <div className="kpi-sub">
-              {metrics.openErrors > 0 ? 'Limpar Caderno de Erros' : 'Avançar na Trilha 2027'}
+              {metrics.openErrors > 0 ? 'Revisar Caderno de Erros' : 'Seguir Trilha 2027'}
             </div>
           </div>
         </div>
@@ -836,13 +834,10 @@ export function ProgressModule({
 
       {/* CONQUISTAS BASEADAS EM APRENDIZADO COMPROVADO */}
       <div className="card">
-        <div className="row-between" style={{ marginBottom: 12 }}>
-          <div>
-            <span className="kpi-label" style={{ color: 'var(--brand)' }}>MARCOS DE APRENDIZADO COMPROVADO</span>
-            <h3 style={{ fontSize: 19, marginTop: 2 }}>Conquistas</h3>
-          </div>
-          <span className="badge b-neutral">
-            {metrics.achievements.filter((m) => m.unlocked).length} / {metrics.achievements.length} desbloqueadas
+        <div className="row-between" style={{ marginBottom: 14 }}>
+          <h3 style={{ fontSize: 19 }}>Conquistas</h3>
+          <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+            {metrics.achievements.filter((m) => m.unlocked).length} de {metrics.achievements.length} desbloqueadas
           </span>
         </div>
         <div className="milestone-grid">
@@ -860,16 +855,13 @@ export function ProgressModule({
         </div>
       </div>
 
-      {/* HISTÓRICO EDITÁVEL DE SESSÕES E ATIVIDADES (SEÇÃO 6.1) */}
+      {/* HISTÓRICO EDITÁVEL DE SESSÕES E ATIVIDADES */}
       <div className="card">
-        <div className="row-between" style={{ marginBottom: 12 }}>
-          <div>
-            <span className="kpi-label" style={{ color: 'var(--brand)', display: 'block' }}>LIVRO-RAZÃO DE ESTUDO · SEM DUPLICAÇÃO</span>
-            <h3 style={{ fontSize: 19, marginTop: 3, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Clock size={16} color="var(--brand)" /> Histórico Editável de Atividades
-            </h3>
-          </div>
-          <span className="badge b-neutral">{visibleEvents.length} registro(s) recente(s)</span>
+        <div className="row-between" style={{ marginBottom: 14 }}>
+          <h3 style={{ fontSize: 19, display: 'flex', alignItems: 'center', gap: 7 }}>
+            <Clock size={16} color="var(--brand)" /> Histórico Editável de Atividades
+          </h3>
+          <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>{visibleEvents.length} registro(s) recente(s)</span>
         </div>
 
         {onAddManualStudyEvent && (
@@ -1108,12 +1100,12 @@ export function ProgressModule({
           const done = ms.filter((s) => state.done[s.id]).length;
           return (
             <div key={mo.m} className="card" style={{ marginBottom: 0 }}>
-              <div className="row-between" style={{ marginBottom: 8 }}>
+              <div className="row-between" style={{ marginBottom: 10 }}>
                 <div>
-                  <span className="kpi-label" style={{ color: 'var(--brand)' }}>
-                    {pad(mo.m)} · CHECK-UP {brDate(mo.exam)} · {mo.level}
-                  </span>
                   <h3 style={{ fontSize: 20 }}>{mo.name}</h3>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                    Check-up {brDate(mo.exam)} · {mo.level}
+                  </div>
                 </div>
                 <div className="row-gap">
                   <span className="badge b-neutral">{done}/{ms.length}</span>

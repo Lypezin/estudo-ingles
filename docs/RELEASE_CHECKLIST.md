@@ -10,7 +10,7 @@ Checklist objetivo de verificação antes do início oficial dos estudos em **01
 - [x] `npm test` passa com **56/56 testes verdes** (incluindo simulação anual de 365 dias com 8 perfis + regressão forense de bugs).
 - [x] `npm run build` gera produção limpa com code-splitting (`index.js` ~41,8 kB gzip; `QuickCaptureModal` ~3,9 kB gzip).
 - [x] `package.json` e `package-lock.json` sincronizados.
-- [x] Service Worker atualizado para `ingles-2027-v8` (`public/sw.js`) limpando caches antigos automaticamente.
+- [x] Service Worker atualizado para `ingles-2027-v9` (`public/sw.js`) limpando caches antigos automaticamente.
 - [x] Zero credenciais, chaves privadas ou strings de conexão expostas no repositório (`git grep --cached` limpo).
 
 ---

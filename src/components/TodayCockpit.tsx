@@ -21,7 +21,6 @@ import {
   Layers,
   Dumbbell,
   Focus,
-  Sparkles,
   CalendarClock,
   Award
 } from 'lucide-react';
@@ -45,7 +44,7 @@ import { getSessionTimedSeconds } from '../lib/activityLedger';
 import { buildAdaptiveRecommendations, buildCumulativeExerciseQueue } from '../lib/adaptive';
 import { isCardDue } from '../lib/fsrs';
 import { getUiCopy } from '../lib/i18n';
-import { analyzeScheduleForToday, formatSaoPauloLongDate } from '../lib/timezone';
+import { analyzeScheduleForToday } from '../lib/timezone';
 import { getTimerElapsedSec } from '../store/useLexisStore';
 import {
   brDate,
@@ -483,8 +482,12 @@ export function TodayCockpit({
             </div>
             <div className="guide-mini-step">
               <div className="guide-mini-num">2 · DIAGNÓSTICO</div>
-              <button className="btn btn-soft btn-sm" style={{ marginTop: 4 }} onClick={onOpenDiagnostic}>
-                <Award size={13} /> Fazer diagnóstico (15q / 30q)
+              <button
+                className="btn btn-soft btn-sm"
+                style={{ marginTop: 4, whiteSpace: 'nowrap' }}
+                onClick={onOpenDiagnostic}
+              >
+                <Award size={13} /> Fazer diagnóstico
               </button>
             </div>
             <div className="guide-mini-step">
@@ -532,99 +535,101 @@ export function TodayCockpit({
         </div>
       )}
 
-      {/* CABEÇALHO DO DIA (DATA REAL EM AMERICA/SAO_PAULO + META + CRONÔMETRO GLOBAL) */}
+      {/* CABEÇALHO DO DIA (EDITORIAL LIMPO · SEM POLUIÇÃO DE BADGES) */}
       <section className="hero-mission">
-        <div className="row-between" style={{ marginBottom: 12 }}>
-          <div className="row-gap">
-            <span className="badge b-game">{session.label}</span>
-            {session.dailyStageRole && (
-              <span className="badge b-text" title={session.completionCriteria || 'Papel pedagógico deste dia na semana'}>
-                {session.dailyStageRole}
-              </span>
-            )}
-            <span className="badge b-neutral">Nível {session.level}</span>
-            <span className="badge b-text" title="Sequência de dias ativos (dias de descanso não quebram)">
-              <Flame size={12} /> {streak.current} {streak.current === 1 ? 'dia' : 'dias'}
+        <div className="row-between" style={{ marginBottom: 14 }}>
+          <div className="meta-line">
+            <span className="meta-accent">
+              {session.week === 0 ? 'Preparação' : `Semana ${pad(session.week)}`} · Dia {idx + 1}/{SESSIONS.length}
             </span>
-            <span className="badge b-neutral">
-              Hoje: {streak.todayMin}/{totalPlannedMins}m
+            <span className="meta-sep">·</span>
+            <span>{session.label}{session.dailyStageRole ? ` (${session.dailyStageRole})` : ''}</span>
+            <span className="meta-sep">·</span>
+            <span>Nível {session.level}</span>
+            <span className="meta-sep">·</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Sequência de dias ativos (dias de descanso e pausas não quebram)">
+              <Flame size={13} color="var(--accent)" /> {streak.current} {streak.current === 1 ? 'dia' : 'dias'}
             </span>
+            <span className="meta-sep">·</span>
+            <span>Hoje: {streak.todayMin}/{totalPlannedMins} min</span>
             {dueCardsCount > 0 && (
-              <span className="badge b-exam">{dueCardsCount} revisões Anki</span>
+              <>
+                <span className="meta-sep">·</span>
+                <span style={{ color: 'var(--accent-ink)', fontWeight: 600 }}>{dueCardsCount} revisões Anki</span>
+              </>
             )}
             {isDone && (
-              <span className="badge b-ok">
-                <Check size={12} /> Concluído {existingRecord ? `(${existingRecord.actualMin}m reais)` : ''}
-              </span>
+              <>
+                <span className="meta-sep">·</span>
+                <span style={{ color: 'var(--ok)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <Check size={13} /> Concluída{existingRecord ? ` (${existingRecord.actualMin} min)` : ''}
+                </span>
+              </>
             )}
           </div>
 
-          <div className="row-gap">
+          <div className="row-gap" style={{ gap: 6 }}>
             <button
-              className={`btn btn-sm ${focusMode ? 'btn-primary' : 'btn-soft'}`}
+              className={`btn btn-sm ${focusMode ? 'btn-primary' : 'btn-ghost'}`}
               onClick={() => setFocusMode((v) => !v)}
               title="Oculta cartões extras para focar apenas na sessão atual"
             >
               <Focus size={14} /> {focusMode ? uiCopy.focusModeOn : uiCopy.focusModeOff}
             </button>
             {idx > 0 && (
-              <button className="btn btn-soft btn-sm" onClick={() => onSelectSession(SESSIONS[idx - 1].id)}>
+              <button className="btn btn-soft btn-sm" onClick={() => onSelectSession(SESSIONS[idx - 1].id)} aria-label="Sessão anterior">
                 <ArrowLeft size={14} /> Anterior
               </button>
             )}
             {idx < SESSIONS.length - 1 && (
-              <button className="btn btn-soft btn-sm" onClick={() => onSelectSession(SESSIONS[idx + 1].id)}>
+              <button className="btn btn-soft btn-sm" onClick={() => onSelectSession(SESSIONS[idx + 1].id)} aria-label="Próxima sessão">
                 Próximo <ArrowRight size={14} />
               </button>
             )}
           </div>
         </div>
 
-        <span className="page-kicker">
-          {uiCopy.todayKickerPrefix}: {formatSaoPauloLongDate(sched.realTodayIso).toUpperCase()} · DIA {idx + 1}/{SESSIONS.length} ·{' '}
-          {session.week === 0 ? 'PREPARAÇÃO' : `SEMANA ${pad(session.week)}`}
-        </span>
         <h1 className="page-title">{longBrDate(session.id)}</h1>
-        <p className="page-desc">
+        <p className="page-desc" style={{ marginTop: 8 }}>
           <b>{week.title}</b> — {session.dailyObjective || deepLesson.whatYouWillLearn}
         </p>
         {session.completionCriteria && (
-          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>
-            <b>Critério do dia ({session.dailyStageRole}):</b> {session.completionCriteria}
+          <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 6 }}>
+            Meta da sessão: {session.completionCriteria}
           </div>
         )}
 
         {sched.isRestDayToday && (
-          <div style={{ marginTop: 10, fontSize: 13, color: 'var(--brand-ink)', fontWeight: 600 }}>
+          <div style={{ marginTop: 10, fontSize: 13, color: 'var(--brand-ink)', fontWeight: 500 }}>
             Hoje é seu dia livre configurado — descansar faz parte da retenção. Se quiser, faça apenas imersão leve ou adiante uma sessão.
           </div>
         )}
         {sched.isPausedToday && (
-          <div style={{ marginTop: 8, fontSize: 13, color: 'var(--gold)', fontWeight: 600 }}>
+          <div style={{ marginTop: 8, fontSize: 13, color: 'var(--gold)', fontWeight: 500 }}>
             Período de pausa/férias ativo hoje — sua constância está protegida e nenhum dia em pausa conta como atraso.
           </div>
         )}
 
-        {/* CRONÔMETRO GLOBAL PERSISTENTE (SOBREVIVE À TROCA DE MÓDULOS) */}
-        <div className="timer-strip" style={{ marginTop: 16 }}>
-          <div className="row-gap">
+        {/* CRONÔMETRO GLOBAL INTEGRADO (SEM CAIXA PESADA ANINHADA) */}
+        <div className="timer-strip">
+          <div className="row-gap" style={{ gap: 14 }}>
             <span className="timer-clock">{formatClock(timerRemainingSec)}</span>
             <div>
-              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>
+              <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink)' }}>
                 {activeTimer ? activeTimer.label : `Etapa ${stageMeta[displayStage].num} · ${stageMeta[displayStage].min} min`}
               </div>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontFamily: 'var(--font-mono)' }}>
-                Decorrido: {formatClock(timerElapsedSec)} · Cronômetro global ativo ao navegar entre abas
+              <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                Decorrido: {formatClock(timerElapsedSec)} · continua ativo ao navegar entre abas
               </div>
             </div>
           </div>
           <div className="row-gap">
             <div className="pace-switch" role="group" aria-label="Duração da sessão">
               <button className={`pace-btn ${state.pace === '60' ? 'active' : ''}`} onClick={() => onSetPace('60')}>
-                Padrão · {Object.values(state.settings.standardDurations).reduce((a, b) => a + b, 0)}m
+                Padrão · {Object.values(state.settings.standardDurations).reduce((a, b) => a + b, 0)} min
               </button>
               <button className={`pace-btn ${state.pace === '25' ? 'active' : ''}`} onClick={() => onSetPace('25')}>
-                Express · {Object.values(state.settings.expressDurations).reduce((a, b) => a + b, 0)}m
+                Express · {Object.values(state.settings.expressDurations).reduce((a, b) => a + b, 0)} min
               </button>
             </div>
             {activeTimer?.startedAt ? (
@@ -658,21 +663,21 @@ export function TodayCockpit({
           </div>
         </div>
 
-        <div className="row-between" style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+        <div className="row-between" style={{ marginTop: 14 }}>
           <div style={{ flex: '1 1 260px' }}>
             <div className="row-between" style={{ fontSize: 13, marginBottom: 6 }}>
-              <span style={{ color: 'var(--ink-soft)', fontWeight: 600 }}>Progresso da sessão guiada</span>
-              <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--brand)' }}>
-                {doneStagesCount} / 5 etapas · {totalPlannedMins} min previstos
+              <span style={{ color: 'var(--ink-soft)', fontWeight: 500 }}>Progresso da sessão guiada</span>
+              <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600, color: 'var(--ink)' }}>
+                {doneStagesCount} de 5 etapas · {totalPlannedMins} min previstos
               </span>
             </div>
-            <div className="mini-progress" style={{ height: 7 }}>
+            <div className="mini-progress" style={{ height: 5 }}>
               <div className="mini-progress-fill" style={{ width: `${Math.round((doneStagesCount / 5) * 100)}%` }} />
             </div>
           </div>
 
           <button
-            className="btn btn-primary btn-lg"
+            className={`btn btn-sm ${activeStage === firstPendingStage && !isDone ? 'btn-soft' : 'btn-accent'}`}
             onClick={() => {
               if (isDone && nextPendingAfterCurrent) {
                 onSelectSession(nextPendingAfterCurrent.id);
@@ -1173,14 +1178,9 @@ export function TodayCockpit({
       {/* ==================== RECOMENDAÇÕES INTELIGENTES COM FEEDBACK ==================== */}
       {!focusMode && recommendations.length > 0 && (
         <section className="card" style={{ marginBottom: 0 }}>
-          <div className="row-between" style={{ marginBottom: 12 }}>
-            <div>
-              <span className="kpi-label" style={{ color: 'var(--brand)' }}>
-                <Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                MOTOR ADAPTATIVO · BASEADO NO SEU DESEMPENHO REAL
-              </span>
-              <h3 style={{ fontSize: 18, marginTop: 2 }}>Próximas Atividades Recomendadas</h3>
-            </div>
+          <div className="row-between" style={{ marginBottom: 14 }}>
+            <h3 style={{ fontSize: 19 }}>Próximas atividades recomendadas</h3>
+            <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Ajustado pelo seu desempenho</span>
           </div>
 
           <div className="grid-even">
@@ -1190,12 +1190,12 @@ export function TodayCockpit({
                 <div key={rec.id} className="card-soft" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div className="row-between">
                     <span className="badge b-text">{rec.targetLevel}</span>
-                    {fb && <span className="badge b-neutral">Feedback salvo</span>}
+                    {fb && <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Salvo</span>}
                   </div>
                   <strong style={{ fontSize: 15 }}>{rec.title}</strong>
                   <p style={{ fontSize: 13, color: 'var(--ink-soft)', flex: 1 }}>{rec.reason}</p>
                   <button
-                    className="btn btn-primary btn-sm"
+                    className="btn btn-soft btn-sm"
                     onClick={() => {
                       if (rec.kind === 'skill_review' && rec.targetId) onOpenSkillPractice(rec.targetId);
                       else if (rec.kind === 'assessment') onOpenDiagnostic();
@@ -1211,11 +1211,20 @@ export function TodayCockpit({
                   >
                     Iniciar agora <ArrowRight size={13} />
                   </button>
-                  <div className="row-gap" style={{ gap: 4, paddingTop: 6, borderTop: '1px dashed var(--border)' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 2,
+                      paddingTop: 7,
+                      borderTop: '1px solid var(--rule)'
+                    }}
+                  >
                     {(
                       [
                         ['useful', 'Útil'],
-                        ['adequate', 'Adequada'],
+                        ['adequate', 'Boa'],
                         ['too_easy', 'Fácil'],
                         ['too_hard', 'Difícil'],
                         ['uninteresting', 'Ocultar']
@@ -1224,7 +1233,7 @@ export function TodayCockpit({
                       <button
                         key={code}
                         className={`btn btn-sm ${fb === code ? 'btn-soft' : 'btn-ghost'}`}
-                        style={{ padding: '2px 7px', fontSize: 11 }}
+                        style={{ padding: '2px 5px', fontSize: 11, whiteSpace: 'nowrap' }}
                         onClick={() => onRecFeedback(rec.id, code)}
                       >
                         {lbl}

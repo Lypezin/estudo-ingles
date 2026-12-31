@@ -71,21 +71,32 @@ export function ImmersionHub({
 
   return (
     <div>
-      <div className="row-gap" style={{ marginBottom: 18 }}>
-        <button className={`btn btn-sm ${subView === 'reader' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('reader')}>
+      {/* ==================== CABEÇALHO UNIFICADO DE IMERSÃO ==================== */}
+      <div className="page-intro">
+        <div>
+          <span className="page-kicker">Imersão</span>
+          <h1 className="page-title">Leitura, Histórias e Vídeo</h1>
+          <p className="page-desc">
+            Pratique compreensão real com textos graduados, narrativa contínua do ano, cenas com legendas em inglês e seus próprios vídeos locais.
+          </p>
+        </div>
+      </div>
+
+      <div className="subnav-bar" role="tablist" aria-label="Subseções de Imersão">
+        <button className={`subnav-tab ${subView === 'reader' ? 'active' : ''}`} onClick={() => setSubView('reader')}>
           <BookOpen size={14} /> Leitor Interativo
         </button>
-        <button className={`btn btn-sm ${subView === 'story' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('story')}>
-          <BookMarked size={14} /> História Contínua (12 Cap.)
+        <button className={`subnav-tab ${subView === 'story' ? 'active' : ''}`} onClick={() => setSubView('story')}>
+          <BookMarked size={14} /> História Contínua <span className="subnav-count">12</span>
         </button>
-        <button className={`btn btn-sm ${subView === 'subtitles' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('subtitles')}>
-          <Film size={14} /> Treinador de Legendas
+        <button className={`subnav-tab ${subView === 'subtitles' ? 'active' : ''}`} onClick={() => setSubView('subtitles')}>
+          <Film size={14} /> Legendas
         </button>
-        <button className={`btn btn-sm ${subView === 'media' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('media')}>
-          <PlaySquare size={14} /> Player de Mídia Local
+        <button className={`subnav-tab ${subView === 'media' ? 'active' : ''}`} onClick={() => setSubView('media')}>
+          <PlaySquare size={14} /> Player Local
         </button>
-        <button className={`btn btn-sm ${subView === 'library' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('library')}>
-          <Compass size={14} /> Minha Imersão &amp; Catálogo
+        <button className={`subnav-tab ${subView === 'library' ? 'active' : ''}`} onClick={() => setSubView('library')}>
+          <Compass size={14} /> Minha Imersão
         </button>
       </div>
 

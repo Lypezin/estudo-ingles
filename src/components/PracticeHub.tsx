@@ -324,13 +324,15 @@ export function PracticeHub({
     return Object.entries(counts).sort((a, b) => b[1] - a[1]);
   }, [unresolvedErrors]);
 
-  // ================= 3. LABORATÓRIO DE JOGOS =================
+  // ================= 3. LABORATÓRIO DE JOGOS (FOCO 1 CENÁRIO POR VEZ) =================
   const [gameLevel, setGameLevel] = useState<'ALL' | CefrLevel>('ALL');
+  const [gameIdx, setGameIdx] = useState(0);
   const [gameAnswers, setGameAnswers] = useState<Record<string, number>>({});
   const visibleGames = useMemo(
     () => (gameLevel === 'ALL' ? GAME_LAB_SCENARIOS : GAME_LAB_SCENARIOS.filter((g) => g.level === gameLevel)),
     [gameLevel]
   );
+  const activeGame = visibleGames[gameIdx % Math.max(1, visibleGames.length)] || null;
 
   // ================= 4. DIAGNÓSTICO (30Q / 15Q) & AVALIAÇÕES RESERVADAS (MENSAL/TRIMESTRAL/FINAL) =================
   const [asmtMode, setAsmtMode] = useState<AssessmentMode>(initialAsmtMode);
@@ -341,6 +343,8 @@ export function PracticeHub({
   const [asmtAnswers, setAsmtAnswers] = useState<Record<string, number>>({});
   const [asmtSubmitted, setAsmtSubmitted] = useState(false);
   const [asmtSeed, setAsmtSeed] = useState(1);
+  const [asmtPage, setAsmtPage] = useState(0);
+  const ASMT_PAGE_SIZE = 5;
   const [lastSubmittedReport, setLastSubmittedReport] = useState<{
     title: string;
     score: number;
@@ -511,24 +515,24 @@ export function PracticeHub({
     <div>
       <div className="page-intro">
         <div>
-          <span className="page-kicker">PRATICAR · EXERCÍCIOS CUMULATIVOS, ERROS, JOGOS E AVALIAÇÕES</span>
+          <span className="page-kicker">Praticar</span>
           <h1 className="page-title">{uiCopy.practiceTitle}</h1>
           <p className="page-desc">{uiCopy.practiceDesc}</p>
         </div>
       </div>
 
-      {/* SUB-NAVEGAÇÃO */}
-      <div className="row-gap" style={{ marginBottom: 18 }}>
-        <button className={`btn btn-sm ${subView === 'exercises' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('exercises')}>
-          <Dumbbell size={14} /> Exercícios ({EXERCISE_BANK.length})
+      {/* SUB-NAVEGAÇÃO EDITORIAL */}
+      <div className="subnav-bar" role="tablist" aria-label="Subseções de Praticar">
+        <button className={`subnav-tab ${subView === 'exercises' ? 'active' : ''}`} onClick={() => setSubView('exercises')}>
+          <Dumbbell size={14} /> Exercícios <span className="subnav-count">{EXERCISE_BANK.length}</span>
         </button>
-        <button className={`btn btn-sm ${subView === 'errors' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('errors')}>
-          <AlertCircle size={14} /> Caderno de Erros ({unresolvedErrors.length})
+        <button className={`subnav-tab ${subView === 'errors' ? 'active' : ''}`} onClick={() => setSubView('errors')}>
+          <AlertCircle size={14} /> Caderno de Erros <span className="subnav-count">{unresolvedErrors.length}</span>
         </button>
-        <button className={`btn btn-sm ${subView === 'gamelab' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('gamelab')}>
-          <Gamepad2 size={14} /> Laboratório de Jogos ({GAME_LAB_SCENARIOS.length})
+        <button className={`subnav-tab ${subView === 'gamelab' ? 'active' : ''}`} onClick={() => setSubView('gamelab')}>
+          <Gamepad2 size={14} /> Laboratório de Jogos <span className="subnav-count">{GAME_LAB_SCENARIOS.length}</span>
         </button>
-        <button className={`btn btn-sm ${subView === 'assessments' ? 'btn-primary' : 'btn-soft'}`} onClick={() => setSubView('assessments')}>
+        <button className={`subnav-tab ${subView === 'assessments' ? 'active' : ''}`} onClick={() => setSubView('assessments')}>
           <ClipboardCheck size={14} /> Diagnóstico e Avaliações
         </button>
       </div>
@@ -899,115 +903,152 @@ export function PracticeHub({
         </div>
       )}
 
-      {/* ==================== 3. LABORATÓRIO DE JOGOS ==================== */}
+      {/* ==================== 3. LABORATÓRIO DE JOGOS (CONSOLE FOCADO 1 POR VEZ) ==================== */}
       {subView === 'gamelab' && (
-        <div>
-          <div className="card" style={{ padding: 14 }}>
-            <div className="row-between">
-              <span style={{ fontSize: 13.5, color: 'var(--ink-soft)' }}>
-                Cenários originais de missões, itens, habilidades, diálogos de NPC e patch notes para treinar inglês de videogames.
-              </span>
-              <div className="row-gap">
-                {(['ALL', 'A1', 'A2', 'B1', 'B2', 'C1'] as const).map((lv) => (
-                  <button key={lv} className={`chip ${gameLevel === lv ? 'active' : ''}`} onClick={() => setGameLevel(lv)}>
-                    {lv === 'ALL' ? 'Todos' : lv}
-                  </button>
+        <div className="card">
+          <div className="row-between" style={{ marginBottom: 14, paddingBottom: 12, borderBottom: '1px solid var(--rule)' }}>
+            <div className="row-gap">
+              {(['ALL', 'A1', 'A2', 'B1', 'B2', 'C1'] as const).map((lv) => (
+                <button
+                  key={lv}
+                  className={`chip ${gameLevel === lv ? 'active' : ''}`}
+                  onClick={() => {
+                    setGameLevel(lv);
+                    setGameIdx(0);
+                  }}
+                >
+                  {lv === 'ALL' ? `Todos (${GAME_LAB_SCENARIOS.length})` : lv}
+                </button>
+              ))}
+            </div>
+            <div className="row-gap">
+              <select
+                className="select"
+                style={{ width: 'auto', maxWidth: 280, padding: '5px 10px', fontSize: 13 }}
+                value={gameIdx % Math.max(1, visibleGames.length)}
+                onChange={(e) => setGameIdx(Number(e.target.value))}
+                aria-label="Escolher cenário de jogo"
+              >
+                {visibleGames.map((sc, i) => (
+                  <option key={sc.id} value={i}>
+                    {gameAnswers[sc.id] !== undefined ? '✓ ' : ''}#{i + 1} ({sc.level}) · {sc.title}
+                  </option>
                 ))}
-              </div>
+              </select>
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--ink-muted)' }}>
+                {Object.keys(gameAnswers).length}/{GAME_LAB_SCENARIOS.length} resolvidos
+              </span>
             </div>
           </div>
 
-          <div style={{ display: 'grid', gap: 16 }}>
-            {visibleGames.map((sc) => {
-              const sh = shuffleOptionsWithAnswer(sc.options, sc.correctIndex, sc.id);
-              const picked = gameAnswers[sc.id];
-              const answered = picked !== undefined;
-              return (
-                <article key={sc.id} className="card" style={{ marginBottom: 0 }}>
-                  <div className="row-between" style={{ marginBottom: 8 }}>
-                    <div>
-                      <span className="kpi-label" style={{ color: 'var(--brand)' }}>{sc.contextBanner}</span>
-                      <h3 style={{ fontSize: 20, marginTop: 2 }}>{sc.title}</h3>
+          {activeGame && (() => {
+            const sc = activeGame;
+            const sh = shuffleOptionsWithAnswer(sc.options, sc.correctIndex, sc.id);
+            const picked = gameAnswers[sc.id];
+            const answered = picked !== undefined;
+            const curPos = gameIdx % visibleGames.length;
+            return (
+              <div>
+                <div className="row-between" style={{ marginBottom: 10 }}>
+                  <div>
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                      Cenário {curPos + 1} de {visibleGames.length} · {sc.kind} · Nível {sc.level}
                     </div>
-                    <div className="row-gap">
-                      <span className="badge b-game">{sc.kind}</span>
-                      <span className="badge b-neutral">{sc.level}</span>
-                    </div>
+                    <h3 style={{ fontSize: 22, marginTop: 2 }}>{sc.title}</h3>
                   </div>
-
-                  <div className="card-soft" style={{ fontFamily: 'var(--font-mono)', fontSize: 13.5, whiteSpace: 'pre-wrap', background: 'var(--surface)', marginBottom: 10 }}>
-                    {sc.gameText}
+                  <div className="row-gap">
+                    <button
+                      className="btn btn-soft btn-sm"
+                      disabled={curPos <= 0}
+                      onClick={() => setGameIdx((i) => Math.max(0, i - 1))}
+                    >
+                      Anterior
+                    </button>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={() => setGameIdx((i) => (i + 1) % visibleGames.length)}
+                    >
+                      Próximo <ArrowRight size={13} />
+                    </button>
                   </div>
+                </div>
 
-                  <div className="row-gap" style={{ marginBottom: 12 }}>
-                    {sc.glossary.map((g, gi) => (
-                      <button
-                        key={gi}
-                        className="btn btn-soft btn-sm"
-                        onClick={() =>
-                          onAddCard({
-                            deck: 'Jogos, RPG & Interfaces',
-                            term: g.term,
-                            context: sc.gameText.split('\n')[0],
-                            meaning: g.pt,
-                            source: 'Jogo'
-                          })
-                        }
-                        title="Clique para enviar este termo ao Anki"
-                      >
-                        <Plus size={12} /> <b>{g.term}</b>: {g.pt}
-                      </button>
-                    ))}
-                  </div>
+                <div
+                  className="card-soft"
+                  style={{ fontFamily: 'var(--font-mono)', fontSize: 13.5, whiteSpace: 'pre-wrap', marginBottom: 12 }}
+                >
+                  {sc.gameText}
+                </div>
 
-                  <div className="quiz-q" style={{ marginTop: 0 }}>
-                    <div style={{ fontWeight: 600, fontSize: 14.5, marginBottom: 6 }}>{sc.question}</div>
-                    {sh.options.map((opt, oi) => {
-                      let cls = '';
-                      if (answered) {
-                        if (oi === sh.correctIndex) cls = 'correct';
-                        else if (oi === picked) cls = 'wrong';
+                <div className="row-gap" style={{ marginBottom: 16 }}>
+                  {sc.glossary.map((g, gi) => (
+                    <button
+                      key={gi}
+                      className="btn btn-ghost btn-sm"
+                      style={{ border: '1px solid var(--border)' }}
+                      onClick={() =>
+                        onAddCard({
+                          deck: 'Jogos, RPG & Interfaces',
+                          term: g.term,
+                          context: sc.gameText.split('\n')[0],
+                          meaning: g.pt,
+                          source: 'Jogo'
+                        })
                       }
-                      return (
-                        <button
-                          key={oi}
-                          className={`quiz-opt ${cls}`}
-                          disabled={answered}
-                          onClick={() => {
-                            setGameAnswers((prev) => ({ ...prev, [sc.id]: oi }));
-                            onRecordAttempt({
-                              questionId: `gl-q-${sc.id}`,
-                              skillId: sc.skillId,
-                              topic: `Jogos · ${sc.title}`,
-                              level: sc.level,
-                              sessionId: currentSessionId,
-                              prompt: sc.question,
-                              pickedIndex: sh.originalOrder[oi],
-                              pickedText: opt,
-                              correctText: sh.options[sh.correctIndex],
-                              correct: oi === sh.correctIndex,
-                              usedHint: false,
-                              usedTranslation: false,
-                              responseSec: 25,
-                              probableCause: sc.errorCause,
-                              explanation: sc.explanation
-                            });
-                          }}
-                        >
-                          {opt}
-                        </button>
-                      );
-                    })}
-                    {answered && (
-                      <div style={{ marginTop: 8, fontSize: 13.5, color: 'var(--ink-soft)' }}>
-                        <b>{picked === sh.correctIndex ? 'Correto:' : 'Explicação:'}</b> {sc.explanation}
-                      </div>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                      title="Enviar este termo ao Anki"
+                    >
+                      <Plus size={12} /> <b>{g.term}</b>: {g.pt}
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ paddingTop: 14, borderTop: '1px solid var(--rule)' }}>
+                  <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 8 }}>{sc.question}</div>
+                  {sh.options.map((opt, oi) => {
+                    let cls = '';
+                    if (answered) {
+                      if (oi === sh.correctIndex) cls = 'correct';
+                      else if (oi === picked) cls = 'wrong';
+                    }
+                    return (
+                      <button
+                        key={oi}
+                        className={`quiz-opt ${cls}`}
+                        disabled={answered}
+                        onClick={() => {
+                          setGameAnswers((prev) => ({ ...prev, [sc.id]: oi }));
+                          onRecordAttempt({
+                            questionId: `gl-q-${sc.id}`,
+                            skillId: sc.skillId,
+                            topic: `Jogos · ${sc.title}`,
+                            level: sc.level,
+                            sessionId: currentSessionId,
+                            prompt: sc.question,
+                            pickedIndex: sh.originalOrder[oi],
+                            pickedText: opt,
+                            correctText: sh.options[sh.correctIndex],
+                            correct: oi === sh.correctIndex,
+                            usedHint: false,
+                            usedTranslation: false,
+                            responseSec: 25,
+                            probableCause: sc.errorCause,
+                            explanation: sc.explanation
+                          });
+                        }}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                  {answered && (
+                    <div style={{ marginTop: 10, fontSize: 13.5, color: 'var(--ink-soft)' }}>
+                      <b>{picked === sh.correctIndex ? 'Correto:' : 'Explicação:'}</b> {sc.explanation}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1018,21 +1059,21 @@ export function PracticeHub({
             <div className="row-gap">
               <button
                 className={`chip ${asmtMode === 'diag30' ? 'active' : ''}`}
-                onClick={() => { setAsmtMode('diag30'); setAsmtAnswers({}); setAsmtSubmitted(false); setLastSubmittedReport(null); }}
+                onClick={() => { setAsmtMode('diag30'); setAsmtAnswers({}); setAsmtSubmitted(false); setLastSubmittedReport(null); setAsmtPage(0); }}
               >
-                Diagnóstico Completo (30q · A1→C1)
+                Diagnóstico Completo (30q)
               </button>
               <button
                 className={`chip ${asmtMode === 'diag15' ? 'active' : ''}`}
-                onClick={() => { setAsmtMode('diag15'); setAsmtAnswers({}); setAsmtSubmitted(false); setLastSubmittedReport(null); }}
+                onClick={() => { setAsmtMode('diag15'); setAsmtAnswers({}); setAsmtSubmitted(false); setLastSubmittedReport(null); setAsmtPage(0); }}
               >
                 Diagnóstico Rápido (15q)
               </button>
               <button
                 className={`chip ${asmtMode === 'monthly' ? 'active' : ''}`}
-                onClick={() => { setAsmtMode('monthly'); setAsmtAnswers({}); setAsmtSubmitted(false); setLastSubmittedReport(null); }}
+                onClick={() => { setAsmtMode('monthly'); setAsmtAnswers({}); setAsmtSubmitted(false); setLastSubmittedReport(null); setAsmtPage(0); }}
               >
-                Avaliação Mensal
+                Mensal
               </button>
               <button
                 className={`chip ${asmtMode === 'quarterly' ? 'active' : ''}`}
@@ -1042,9 +1083,10 @@ export function PracticeHub({
                   setAsmtAnswers({});
                   setAsmtSubmitted(false);
                   setLastSubmittedReport(null);
+                  setAsmtPage(0);
                 }}
               >
-                Avaliação Trimestral
+                Trimestral
               </button>
               <button
                 className={`chip ${asmtMode === 'final' ? 'active' : ''}`}
@@ -1053,9 +1095,10 @@ export function PracticeHub({
                   setAsmtAnswers({});
                   setAsmtSubmitted(false);
                   setLastSubmittedReport(null);
+                  setAsmtPage(0);
                 }}
               >
-                Avaliação Final 2027 (12q)
+                Final 2027 (12q)
               </button>
             </div>
 
@@ -1070,6 +1113,7 @@ export function PracticeHub({
                     setAsmtAnswers({});
                     setAsmtSubmitted(false);
                     setLastSubmittedReport(null);
+                    setAsmtPage(0);
                   }}
                   title="Forma B usa questões alternativas inéditas para segunda tentativa"
                 >
@@ -1087,6 +1131,7 @@ export function PracticeHub({
                     setAsmtAnswers({});
                     setAsmtSubmitted(false);
                     setLastSubmittedReport(null);
+                    setAsmtPage(0);
                   }}
                 >
                   {Array.from({ length: 12 }, (_, i) => (
@@ -1104,6 +1149,7 @@ export function PracticeHub({
                     setAsmtAnswers({});
                     setAsmtSubmitted(false);
                     setLastSubmittedReport(null);
+                    setAsmtPage(0);
                   }}
                 >
                   {[1, 2, 3, 4].map((q) => (
@@ -1117,6 +1163,7 @@ export function PracticeHub({
                   setAsmtAnswers({});
                   setAsmtSubmitted(false);
                   setLastSubmittedReport(null);
+                  setAsmtPage(0);
                   setAsmtSeed((s) => s + 1);
                 }}
               >
@@ -1125,57 +1172,96 @@ export function PracticeHub({
             </div>
           </div>
 
-          <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginBottom: 14 }}>
-            As alternativas são embaralhadas automaticamente e o gabarito só aparece ao finalizar — garantindo uma medição real do seu nível sem pistas artificiais.
-          </p>
-
-          <div style={{ display: 'grid', gap: 12 }}>
-            {activeAsmtQuestions.map((q, qi) => {
-              const picked = asmtAnswers[q.id];
+          <div className="row-between" style={{ marginBottom: 14 }}>
+            <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', margin: 0 }}>
+              Alternativas embaralhadas automaticamente. O gabarito aparece apenas ao finalizar.
+            </p>
+            {activeAsmtQuestions.length > ASMT_PAGE_SIZE && (() => {
+              const totalPages = Math.ceil(activeAsmtQuestions.length / ASMT_PAGE_SIZE);
+              const safePage = Math.min(asmtPage, totalPages - 1);
               return (
-                <div key={q.id} className="quiz-q" style={{ marginTop: 0 }}>
-                  <div className="row-between" style={{ marginBottom: 6 }}>
-                    <span className="badge b-neutral">{q.level} · {q.area}</span>
-                    <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}>
-                      #{qi + 1}/{activeAsmtQuestions.length}
-                    </span>
-                  </div>
-                  <div style={{ fontWeight: 600, fontSize: 14.5, whiteSpace: 'pre-wrap', marginBottom: 6 }}>{q.prompt}</div>
-                  {q.shuffledOptions.map((opt, oi) => {
-                    let cls = '';
-                    if (asmtSubmitted) {
-                      if (oi === q.shuffledCorrect) cls = 'correct';
-                      else if (oi === picked) cls = 'wrong';
-                    }
-                    const selectedStyle = !asmtSubmitted && picked === oi
-                      ? { borderColor: 'var(--brand)', background: 'var(--brand-soft)', fontWeight: 700 }
-                      : undefined;
-                    return (
-                      <button
-                        key={oi}
-                        className={`quiz-opt ${cls}`}
-                        style={selectedStyle}
-                        disabled={asmtSubmitted}
-                        onClick={() => setAsmtAnswers((prev) => ({ ...prev, [q.id]: oi }))}
-                      >
-                        {opt}
-                      </button>
-                    );
-                  })}
-                  {asmtSubmitted && (
-                    <div style={{ marginTop: 8, fontSize: 13, color: 'var(--ink-soft)' }}>
-                      <b>{picked === q.shuffledCorrect ? 'Correto:' : 'Explicação:'}</b> {q.explanation}
-                    </div>
-                  )}
+                <div className="row-gap" style={{ gap: 6 }}>
+                  <button className="btn btn-soft btn-sm" disabled={safePage <= 0} onClick={() => setAsmtPage(safePage - 1)}>
+                    Anterior
+                  </button>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--ink-muted)' }}>
+                    Bloco {safePage + 1}/{totalPages}
+                  </span>
+                  <button className="btn btn-soft btn-sm" disabled={safePage >= totalPages - 1} onClick={() => setAsmtPage(safePage + 1)}>
+                    Próximo
+                  </button>
                 </div>
               );
-            })}
+            })()}
           </div>
 
+          {(() => {
+            const totalPages = Math.max(1, Math.ceil(activeAsmtQuestions.length / ASMT_PAGE_SIZE));
+            const safePage = Math.min(asmtPage, totalPages - 1);
+            const sliceStart = asmtSubmitted ? 0 : safePage * ASMT_PAGE_SIZE;
+            const sliceEnd = asmtSubmitted ? activeAsmtQuestions.length : sliceStart + ASMT_PAGE_SIZE;
+            const visibleSlice = activeAsmtQuestions.slice(sliceStart, sliceEnd);
+            return (
+              <div className="flat-list">
+                {visibleSlice.map((q, localIdx) => {
+                  const qi = sliceStart + localIdx;
+                  const picked = asmtAnswers[q.id];
+                  return (
+                    <div key={q.id} className="flat-list-row" style={{ padding: '16px 0' }}>
+                      <div className="row-between" style={{ marginBottom: 6 }}>
+                        <span style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 500 }}>
+                          Questão {qi + 1} de {activeAsmtQuestions.length} · {q.level} · {q.area}
+                        </span>
+                      </div>
+                      <div style={{ fontWeight: 600, fontSize: 15, whiteSpace: 'pre-wrap', marginBottom: 8 }}>{q.prompt}</div>
+                      {q.shuffledOptions.map((opt, oi) => {
+                        let cls = '';
+                        if (asmtSubmitted) {
+                          if (oi === q.shuffledCorrect) cls = 'correct';
+                          else if (oi === picked) cls = 'wrong';
+                        }
+                        const selectedStyle = !asmtSubmitted && picked === oi
+                          ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)', fontWeight: 600 }
+                          : undefined;
+                        return (
+                          <button
+                            key={oi}
+                            className={`quiz-opt ${cls}`}
+                            style={selectedStyle}
+                            disabled={asmtSubmitted}
+                            onClick={() => setAsmtAnswers((prev) => ({ ...prev, [q.id]: oi }))}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                      {asmtSubmitted && (
+                        <div style={{ marginTop: 8, fontSize: 13, color: 'var(--ink-soft)' }}>
+                          <b>{picked === q.shuffledCorrect ? 'Correto:' : 'Explicação:'}</b> {q.explanation}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+
           <div className="row-between" style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--border)' }}>
-            <span style={{ fontSize: 13.5, color: 'var(--ink-soft)' }}>
-              Respondidas: <b>{Object.keys(asmtAnswers).length} / {activeAsmtQuestions.length}</b>
-            </span>
+            <div className="row-gap">
+              <span style={{ fontSize: 13.5, color: 'var(--ink-soft)' }}>
+                Respondidas: <b>{Object.keys(asmtAnswers).length} / {activeAsmtQuestions.length}</b>
+              </span>
+              {!asmtSubmitted && activeAsmtQuestions.length > ASMT_PAGE_SIZE && (() => {
+                const totalPages = Math.ceil(activeAsmtQuestions.length / ASMT_PAGE_SIZE);
+                const safePage = Math.min(asmtPage, totalPages - 1);
+                return safePage < totalPages - 1 ? (
+                  <button className="btn btn-soft btn-sm" onClick={() => setAsmtPage(safePage + 1)}>
+                    Próximo bloco ({safePage + 2}/{totalPages}) <ArrowRight size={13} />
+                  </button>
+                ) : null;
+              })()}
+            </div>
             {!asmtSubmitted ? (
               <button
                 className="btn btn-primary"

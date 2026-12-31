@@ -671,22 +671,21 @@ export function ReaderModule({
 
   return (
     <div>
-      <div className="page-intro">
+      <div className="row-between" style={{ marginBottom: 14 }}>
         <div>
-          <span className="page-kicker">LEITURA ASSISTIDA · {GRADED_READINGS.length} TEXTOS GRADUADOS (A1→C1)</span>
-          <h1 className="page-title">Leitor Interativo</h1>
-          <p className="page-desc">
-            Veja cobertura real de vocabulário antes de abrir, alterne entre leitura intensiva, extensiva ou sem tradução, responda ao quiz para validar seu WPM e nunca marque palavras sem revisar.
+          <h2 style={{ fontSize: 22 }}>Leitor Interativo ({GRADED_READINGS.length} textos A1→C1)</h2>
+          <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
+            Clique em palavras ou selecione trechos para consultar, acompanhar cobertura real de vocabulário e validar seu WPM.
           </p>
         </div>
         <div className="row-gap">
           {(state.bestReadingWpm || 0) > 0 && (
-            <span className="badge b-ok" style={{ padding: '6px 11px' }}>
-              <Gauge size={13} /> WPM validado: {state.bestReadingWpm}
+            <span className="badge b-ok" style={{ padding: '5px 10px' }}>
+              <Gauge size={13} /> {state.bestReadingWpm} WPM
             </span>
           )}
-          <label className="btn btn-accent btn-sm" style={{ cursor: importingEpub ? 'wait' : 'pointer' }}>
-            <Upload size={14} /> {importingEpub ? 'Importando EPUB…' : 'Importar .EPUB / .SRT / .TXT'}
+          <label className="btn btn-primary btn-sm" style={{ cursor: importingEpub ? 'wait' : 'pointer' }}>
+            <Upload size={14} /> {importingEpub ? 'Importando…' : 'Importar .EPUB / .SRT / .TXT'}
             <input type="file" accept=".epub,.srt,.txt" hidden disabled={importingEpub} onChange={handleFileUpload} />
           </label>
           <button className="btn btn-soft btn-sm" onClick={() => setEditMode((m) => !m)}>

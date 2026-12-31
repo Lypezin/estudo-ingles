@@ -40,17 +40,14 @@ export function StoryCampaignModule({ state, initialChapterId, onRecordStoryChap
   return (
     <div>
       <div className="card">
-        <div className="row-between" style={{ marginBottom: 10 }}>
+        <div className="row-between" style={{ marginBottom: 12 }}>
           <div>
-            <span className="kpi-label" style={{ color: 'var(--brand)' }}>
-              HISTÓRIA CONTÍNUA DO ANO · 12 CAPÍTULOS PROGRESSIVOS (A1 → C1)
-            </span>
-            <h2 style={{ fontSize: 22, marginTop: 2 }}>The Shattered Meridian</h2>
+            <h2 style={{ fontSize: 22 }}>The Shattered Meridian</h2>
             <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
-              Campanha serializada original: acompanhe Clara, Tomás e Marco do nível A1 em janeiro até C1 em dezembro, retomando do parágrafo exato onde parou.
+              História original em 12 capítulos progressivos (A1 → C1): acompanhe Clara, Tomás e Marco ao longo do ano retomando exatamente de onde parou.
             </p>
           </div>
-          <span className="badge b-ok">{completedCount} / {STORY_CAMPAIGN.length} capítulos</span>
+          <span className="badge b-ok">{completedCount}/{STORY_CAMPAIGN.length} concluídos</span>
         </div>
 
         <div className="row-gap" style={{ flexWrap: 'wrap' }}>
@@ -116,45 +113,53 @@ export function StoryCampaignModule({ state, initialChapterId, onRecordStoryChap
           </div>
         </div>
 
-        {/* PARÁGRAFOS COM MARCADOR DE POSIÇÃO EXATA */}
-        <div style={{ display: 'grid', gap: 12, marginBottom: 16 }}>
+        {/* PARÁGRAFOS LIMPOS COM MARCADOR DISCRETO DE POSIÇÃO */}
+        <div className="flat-list" style={{ marginBottom: 18 }}>
           {chapter.paragraphs.map((p, pi) => {
             const isBookmarked = savedParagraphIdx === pi;
             return (
               <div
                 key={pi}
+                className="flat-list-row"
                 style={{
-                  background: isBookmarked ? 'var(--brand-soft)' : 'var(--bg-elevated)',
-                  border: `1px solid ${isBookmarked ? 'var(--brand)' : 'var(--border)'}`,
-                  borderRadius: 'var(--radius-md)',
-                  padding: '14px 16px',
-                  fontSize: state.settings.fontScale || 17,
-                  lineHeight: 1.75
+                  padding: '14px 12px',
+                  borderLeft: isBookmarked ? '3px solid var(--accent)' : '3px solid transparent',
+                  background: isBookmarked ? 'var(--accent-soft)' : 'transparent',
+                  borderRadius: '0 var(--radius-sm) var(--radius-sm) 0'
                 }}
               >
-                <div className="row-between" style={{ marginBottom: 6 }}>
-                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
-                    PARÁGRAFO {pi + 1}/{chapter.paragraphs.length}
-                    {isBookmarked ? ' · POSIÇÃO SALVA' : ''}
+                <p
+                  style={{
+                    margin: 0,
+                    fontFamily: 'var(--font-display)',
+                    fontSize: (state.settings.fontScale || 17) + 1,
+                    lineHeight: 1.78,
+                    maxWidth: '68ch'
+                  }}
+                >
+                  {p}
+                </p>
+                <div className="row-between" style={{ marginTop: 8 }}>
+                  <span style={{ fontSize: 11.5, color: isBookmarked ? 'var(--accent-ink)' : 'var(--ink-muted)' }}>
+                    §{pi + 1}{isBookmarked ? ' · Marcador salvo' : ''}
                   </span>
                   <div className="row-gap" style={{ gap: 4 }}>
                     <button
                       className="btn btn-ghost btn-sm"
-                      style={{ padding: '2px 7px', fontSize: 11.5 }}
+                      style={{ padding: '2px 7px', fontSize: 12 }}
                       onClick={() => speakEnglish(p, audioRate, audioVoice)}
                     >
                       <Volume2 size={12} /> Ouvir
                     </button>
                     <button
                       className="btn btn-ghost btn-sm"
-                      style={{ padding: '2px 7px', fontSize: 11.5 }}
+                      style={{ padding: '2px 7px', fontSize: 12 }}
                       onClick={() => onRecordStoryChapter(chapter.id, { paragraphIndex: pi })}
                     >
-                      <BookOpen size={12} /> Marcar posição
+                      <BookOpen size={12} /> {isBookmarked ? 'Posição atual' : 'Marcar posição'}
                     </button>
                   </div>
                 </div>
-                <p style={{ margin: 0 }}>{p}</p>
               </div>
             );
           })}

@@ -204,10 +204,12 @@ export function SettingsModal({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card modal-wide settings-modal" role="dialog" aria-modal="true" aria-label="Configurações do Estudo" onClick={(e) => e.stopPropagation()}>
-        <div className="row-between" style={{ marginBottom: 14 }}>
+        <div className="row-between" style={{ marginBottom: 14, paddingBottom: 12, borderBottom: '1px solid var(--rule)' }}>
           <div>
-            <span className="kpi-label" style={{ color: 'var(--brand)' }}>PREFERÊNCIAS, SINCRONIZAÇÃO &amp; BACKUPS</span>
             <h2 style={{ fontSize: 22 }}>Configurações do Estudo</h2>
+            <p style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 2 }}>
+              Preferências de aparência, áudio, ritmo diário, sincronização e backups.
+            </p>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Fechar configurações">
             <X size={16} />
@@ -216,7 +218,7 @@ export function SettingsModal({
 
         <div className="settings-scroll">
           {/* 1. APARÊNCIA E IDIOMA */}
-          <div className="card-soft" style={{ marginBottom: 12 }}>
+          <div className="settings-section">
             <strong style={{ fontSize: 14, display: 'block', marginBottom: 10 }}>Aparência, Tipografia e Progressão de Idioma</strong>
             <div className="grid-even">
               <div className="field" style={{ marginBottom: 0 }}>
@@ -265,7 +267,7 @@ export function SettingsModal({
           </div>
 
           {/* 2. ÁUDIO */}
-          <div className="card-soft" style={{ marginBottom: 12 }}>
+          <div className="settings-section">
             <div className="row-between" style={{ marginBottom: 8 }}>
               <strong style={{ fontSize: 14 }}>Áudio para Reconhecimento (Compreensão)</strong>
               <button
@@ -307,7 +309,7 @@ export function SettingsModal({
           </div>
 
           {/* 3. ROTINA, LIMITES E DURAÇÕES */}
-          <div className="card-soft" style={{ marginBottom: 12 }}>
+          <div className="settings-section">
             <strong style={{ fontSize: 14, display: 'block', marginBottom: 10 }}>Metas, Anki, Dias de Descanso e Etapas</strong>
             <div className="grid-even" style={{ marginBottom: 10 }}>
               <div className="field" style={{ marginBottom: 0 }}>
@@ -427,7 +429,7 @@ export function SettingsModal({
           </div>
 
           {/* 4. SINCRONIZAÇÃO & BACKUPS COMPLETOS (JSON + PREVIEW + CSV + ICS) */}
-          <div className="card-soft" style={{ marginBottom: 12 }}>
+          <div className="settings-section">
             <div className="row-between" style={{ marginBottom: 10 }}>
               <div>
                 <strong style={{ fontSize: 14 }}>Sincronização Multi-Dispositivo &amp; Backups</strong>
@@ -516,15 +518,12 @@ export function SettingsModal({
             )}
           </div>
 
-          {/* 5. SAÚDE DO ARMAZENAMENTO OFFLINE & CACHE DE DICIONÁRIO */}
-          <div className="card-soft">
+          {/* 5. ARMAZENAMENTO OFFLINE & CACHE DE DICIONÁRIO */}
+          <div className="settings-section">
             <div className="row-between" style={{ marginBottom: 10 }}>
-              <div>
-                <span className="kpi-label" style={{ color: 'var(--brand)' }}>SAÚDE DO ARMAZENAMENTO OFFLINE</span>
-                <strong style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
-                  <HardDrive size={14} color="var(--brand)" /> Armazenamento Local &amp; Cache Offline
-                </strong>
-              </div>
+              <strong style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <HardDrive size={14} color="var(--brand)" /> Armazenamento local e cache offline
+              </strong>
               <button
                 type="button"
                 className="btn btn-soft btn-sm"
@@ -535,15 +534,15 @@ export function SettingsModal({
             </div>
 
             <div className="grid-3-resp" style={{ marginBottom: 8 }}>
-              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px 10px' }}>
-                <div className="kpi-label">localStorage</div>
+              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '9px 11px' }}>
+                <div className="kpi-label">Progresso local</div>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: 15, fontWeight: 700, marginTop: 2 }}>
                   {loadingStorage ? '…' : `${storageStats.localStorageKb.toFixed(1)} KB`}
                 </div>
-                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Progresso e preferências</div>
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Sessões, Anki e preferências</div>
               </div>
-              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px 10px' }}>
-                <div className="kpi-label">Livros .EPUB (IndexedDB)</div>
+              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '9px 11px' }}>
+                <div className="kpi-label">Livros .EPUB salvos</div>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: 15, fontWeight: 700, marginTop: 2 }}>
                   {loadingStorage ? '…' : `${storageStats.epubCount} livro${storageStats.epubCount === 1 ? '' : 's'}`}
                 </div>

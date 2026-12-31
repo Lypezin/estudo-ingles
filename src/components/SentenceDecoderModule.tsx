@@ -104,38 +104,30 @@ export function SentenceDecoderModule({
 
   return (
     <div>
-      <div className="card" style={{ padding: 16 }}>
-        <div className="row-between" style={{ marginBottom: 10 }}>
-          <div>
-            <span className="kpi-label" style={{ color: 'var(--brand)' }}>
-              DECODIFICAÇÃO POR BLOCOS SEMÂNTICOS · SEÇÕES 12 &amp; 25
-            </span>
-            <h2 style={{ fontSize: 22, marginTop: 2 }}>Decodificador de Frases &amp; Radar de Jogos</h2>
-          </div>
-          <div className="row-gap">
-            <button
-              className={`btn btn-sm ${mode === 'curated' ? 'btn-primary' : 'btn-soft'}`}
-              onClick={() => setMode('curated')}
-            >
-              <Layers size={14} /> Frases Curadas ({CURATED_DECODED_SENTENCES.length})
-            </button>
-            <button
-              className={`btn btn-sm ${mode === 'radar' ? 'btn-primary' : 'btn-soft'}`}
-              onClick={() => setMode('radar')}
-            >
-              <Crosshair size={14} /> Radar de Jogos ({GAME_RADAR_DRILLS.length})
-            </button>
-            <button
-              className={`btn btn-sm ${mode === 'custom' ? 'btn-primary' : 'btn-soft'}`}
-              onClick={() => setMode('custom')}
-            >
-              <Sparkles size={14} /> Analisar Minha Frase
-            </button>
-          </div>
+      <div className="row-between" style={{ marginBottom: 14 }}>
+        <div className="row-gap">
+          <button
+            className={`chip ${mode === 'curated' ? 'active' : ''}`}
+            onClick={() => setMode('curated')}
+          >
+            <Layers size={13} /> Frases Curadas ({CURATED_DECODED_SENTENCES.length})
+          </button>
+          <button
+            className={`chip ${mode === 'radar' ? 'active' : ''}`}
+            onClick={() => setMode('radar')}
+          >
+            <Crosshair size={13} /> Radar de Jogos ({GAME_RADAR_DRILLS.length})
+          </button>
+          <button
+            className={`chip ${mode === 'custom' ? 'active' : ''}`}
+            onClick={() => setMode('custom')}
+          >
+            <Sparkles size={13} /> Analisar Minha Frase
+          </button>
         </div>
-        <p style={{ fontSize: 13.5, color: 'var(--ink-soft)' }}>
-          Aprenda a localizar quem age, qual é a ação, prazo, condição e exceção em blocos inteiros — sem traduzir palavra por palavra.
-        </p>
+        <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+          Localize sujeito, ação, prazo, condição e exceção em blocos.
+        </span>
       </div>
 
       {/* ==================== 1. FRASES CURADAS EM BLOCOS ==================== */}

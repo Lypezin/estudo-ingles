@@ -277,8 +277,10 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
     <div className="card">
       <div className="row-between" style={{ marginBottom: 14 }}>
         <div>
-          <span className="kpi-label" style={{ color: 'var(--brand)' }}>PROCESSAMENTO 100% LOCAL · ZERO UPLOAD DE VÍDEO</span>
-          <h2 style={{ fontSize: 22, marginTop: 2 }}>Player de Mídia com Legendas Interativas</h2>
+          <h2 style={{ fontSize: 22 }}>Player de Mídia com Legendas Interativas</h2>
+          <p style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 2 }}>
+            Reprodução 100% local no navegador — seus vídeos nunca são enviados para a nuvem.
+          </p>
         </div>
         <div className="row-gap">
           <label className="btn btn-primary btn-sm" style={{ cursor: 'pointer' }}>
