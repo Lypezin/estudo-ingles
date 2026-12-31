@@ -1,4 +1,4 @@
-import type { AppState, DailyActivity, StudyActivityEvent } from '../types';
+import type { AppState, ArchivedDailyEffort, DailyActivity, StudyActivityEvent } from '../types';
 import { isCardMastered } from './fsrs';
 import { normalizeWord } from './utils';
 
@@ -44,7 +44,7 @@ export function mergeOverlappingIntervalsSec(intervals: TimeInterval[]): number 
 export function mergeActivityEvents(
   localEvents: StudyActivityEvent[] = [],
   remoteEvents: StudyActivityEvent[] = [],
-  maxLen = 4000
+  maxLen = Number.POSITIVE_INFINITY
 ): StudyActivityEvent[] {
   const byId = new Map<string, StudyActivityEvent>();
 
@@ -65,9 +65,10 @@ export function mergeActivityEvents(
     byId.set(ev.id, prev ? pickWinner(prev, ev) : ev);
   }
 
-  return Array.from(byId.values())
-    .sort((a, b) => (b.endedAt || b.date).localeCompare(a.endedAt || a.date))
-    .slice(0, maxLen);
+  const sorted = Array.from(byId.values()).sort((a, b) =>
+    (b.endedAt || b.date).localeCompare(a.endedAt || a.date)
+  );
+  return Number.isFinite(maxLen) ? sorted.slice(0, maxLen) : sorted;
 }
 
 /**
@@ -173,16 +174,18 @@ export function computeDailyBreakdownFromEvents(
  */
 export function syncActivityWithEvents(
   baseActivity: Record<string, DailyActivity>,
-  events: StudyActivityEvent[] = []
+  events: StudyActivityEvent[] = [],
+  archivedDailyByDate?: Record<string, ArchivedDailyEffort>
 ): Record<string, DailyActivity> {
   const fromEvents = computeDailyBreakdownFromEvents(events);
-  // Qualquer data que possua evento (mesmo marcado como deleted: true) deve refletir o livro-razão,
-  // impedindo que minutos removidos fiquem "presos" no activity[day].
+  // Qualquer data que possua evento ativo/deletado ou agregado arquivado deve refletir o livro-razão exato
   const daysTouchedByEvents = new Set<string>(events.map((e) => e.date).filter(Boolean));
+  const archivedDays = Object.keys(archivedDailyByDate || {});
   const allDays = new Set<string>([
     ...Object.keys(baseActivity || {}),
     ...Object.keys(fromEvents),
-    ...daysTouchedByEvents
+    ...daysTouchedByEvents,
+    ...archivedDays
   ]);
   const next: Record<string, DailyActivity> = {};
 
@@ -196,15 +199,16 @@ export function syncActivityWithEvents(
       exercisesDone: 0
     };
     const ev = fromEvents[day];
-    if (ev) {
+    const arch = archivedDailyByDate?.[day];
+    if (ev || arch) {
       next[day] = {
         ...prev,
-        studyMin: ev.studyMin,
-        timedMin: ev.timedMin,
-        manualMin: ev.manualMin,
-        independentMin: ev.independentMin,
-        immersionMin: ev.immersionMin,
-        plannedMin: Math.max(prev.plannedMin || 0, ev.plannedMin)
+        studyMin: (ev?.studyMin || 0) + (arch?.studyMin || 0),
+        timedMin: (ev?.timedMin || 0) + (arch?.timedMin || 0),
+        manualMin: (ev?.manualMin || 0) + (arch?.manualMin || 0),
+        independentMin: (ev?.independentMin || 0) + (arch?.independentMin || 0),
+        immersionMin: (ev?.immersionMin || 0) + (arch?.immersionMin || 0),
+        plannedMin: Math.max(prev.plannedMin || 0, (ev?.plannedMin || 0) + (arch?.plannedMin || 0))
       };
     } else if (daysTouchedByEvents.has(day)) {
       next[day] = {

@@ -9,7 +9,7 @@ Plataforma web (PWA) pessoal 100% voltada à **compreensão receptiva em inglês
 
 ---
 
-## Arquitetura (6 Áreas Integradas · Schema v7 · PWA v11)
+## Arquitetura (6 Áreas Integradas · Schema v7 · PWA v12)
 
 1. **Hoje (`TodayCockpit`)** — Fluxo guiado automático em **5 etapas estáveis** (`Vocabulário`, `Conteúdo Novo`, `Exercícios Cumulativos`, `Compreensão Prática`, `Revisão de Erros & Fechamento`) com **papéis diários diferenciados de segunda a sábado**, **cronômetro global persistente** baseado em timestamps e livro-razão de eventos sem dupla contagem, fuso oficial `America/Sao_Paulo` com detecção automática de virada de dia, modos **Padrão (60 min)** e **Express (25 min)**, registro honesto de tempo cronometrado vs. manual vs. previsto, Modo Focado e recomendações adaptativas com motor de retenção espaçada de habilidades (`1→3→7→14→30→60→90d`).
 2. **Aprender (`LearnHub`)** — **53/53 aulas aprofundadas 100% artesanais** (16 seções cada), **Árvore de Conhecimentos (48 habilidades A1→C1)** com estágios de retenção espaçada, **17 Comparações Gramaticais para Brasileiros**, **Decodificador de Frases & Radar de Interpretação de Jogos** (12 decomposições curadas + 6 drills Radar + analisador livre determinístico), **Trilha Complementar Tecnologia & Dados** (**20 módulos** cobrindo Git, APIs, SQL, bancos relacionais, Python/Pandas, limpeza de dados, estatística, Excel, Power BI/DAX, DataViz, KPIs, EDA/Storytelling, A/B testing, Web Perf, ML e App Security), **Trilha 2027 Resiliente** (férias/pausas planejadas com tombstones, horizonte 2028 e `.ics`) e **Consulta Rápida**.
@@ -31,11 +31,12 @@ npm ci
 # 2. Desenvolvimento local
 npm run dev
 
-# 3. Verificação TypeScript + Suíte Vitest (78 testes, incl. 13 perfis anuais)
+# 3. Verificação TypeScript + Suíte Vitest (89 testes, incl. Quality Gate e 13 perfis anuais)
 npm run typecheck
 npm test
 
-# 4. Suíte E2E isolada em Chrome Headless (8 fluxos reais sem acessar a nuvem)
+# 4. Suíte E2E comportamental isolada (8 fluxos reais sem acessar a nuvem)
+# Em ambiente limpo sem Chrome/Edge local, rode antes: npx playwright install chromium
 npm run test:e2e
 
 # 5. Build de produção e preview local
@@ -48,3 +49,4 @@ npm run preview
 - Build: `npm run build` · Saída: `dist`
 - Variáveis de ambiente preservadas em **Settings → Environment Variables**: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_SYNC_SECRET`
 - Compatibilidade retroativa total: o schema `v7` preserva o payload JSONB atual (`lexis_pull` / `lexis_push`) e migra estados `v1`–`v6` automaticamente sem perda de dados.
+- **Concorrência CAS atômica no Supabase:** aplique `supabase/migrations/003_atomic_cas_sync.sql` no SQL Editor do projeto Supabase para ativar verificação atômica de `expected_rev` no servidor (preservando tabela, `secret_hash` SHA-256, RLS e permissões sem alterações de autenticação/segurança; enquanto não aplicada, o cliente mantém fallback compatível com a migration 002).

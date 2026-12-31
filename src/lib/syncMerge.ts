@@ -1,5 +1,7 @@
 import type {
   AppState,
+  ArchivedDailyEffort,
+  ArchivedSkillSummary,
   DailyActivity,
   ErrorNotebookEntry,
   HistoricalRollup,
@@ -11,6 +13,7 @@ import type {
 import type { ParsedEpubBook } from './epubParser';
 import type { ArchivedRecordRow } from './localDb';
 import { mergeActivityEvents, syncActivityWithEvents } from './activityLedger';
+import { archiveRecordKey, stableArchiveRecordId } from './archival';
 import { isoToSaoPauloDay } from './timezone';
 
 const PRE_RESTORE_BACKUP_KEY = 'ingles2027_pre_restore_backup_v1';
@@ -22,15 +25,18 @@ function newerTime(a?: string | null, b?: string | null): number {
   return (Number.isNaN(ta) ? 0 : ta) - (Number.isNaN(tb) ? 0 : tb);
 }
 
-function dedupeById<T extends { id?: string; at?: string }>(a: T[] = [], b: T[] = [], maxLen = 4000): T[] {
+function dedupeById<T extends { id?: string; at?: string }>(
+  a: T[] = [],
+  b: T[] = [],
+  maxLen = Number.POSITIVE_INFINITY
+): T[] {
   const map = new Map<string, T>();
   for (const item of [...a, ...b]) {
     const key = item.id || `${item.at || ''}-${JSON.stringify(item).slice(0, 64)}`;
     if (!map.has(key)) map.set(key, item);
   }
-  return Array.from(map.values())
-    .sort((x, y) => newerTime(y.at, x.at))
-    .slice(0, maxLen);
+  const sorted = Array.from(map.values()).sort((x, y) => newerTime(y.at, x.at));
+  return Number.isFinite(maxLen) ? sorted.slice(0, maxLen) : sorted;
 }
 
 /**
@@ -216,13 +222,115 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     }
   }
 
-  // 3b. Histórico de revisões respeitando deletedReviewLogIds (desfazer revisão sobrevive ao sync!)
-  const mergedReviewLogs = dedupeById(local.reviewLogs, remote.reviewLogs, 5000).filter(
+  // 3b. Histórico de revisões respeitando deletedReviewLogIds (SEM truncar antes do arquivamento!)
+  const mergedReviewLogsAll = dedupeById(local.reviewLogs, remote.reviewLogs).filter(
     (log) => !log.id || !deletedReviewSet.has(log.id)
   );
 
-  // 4. Eventos de atividade (modelo idempotente por ID) + reconciliação de contadores diários
-  const mergedEvents = mergeActivityEvents(local.activityEvents || [], remote.activityEvents || []);
+  // 4. Eventos de atividade (modelo idempotente por ID, SEM truncamento prévio!) + reconciliação de contadores diários
+  const mergedEventsAll = mergeActivityEvents(local.activityEvents || [], remote.activityEvents || []);
+
+  // Reconcilia rollup histórico (idempotente por archivedRecordIds + soma quando dispositivos arquivam conjuntos disjuntos)
+  const lr = local.historicalRollup;
+  const rr = remote.historicalRollup;
+  const lIds = lr?.archivedRecordIds || {};
+  const rIds = rr?.archivedRecordIds || {};
+  const mergedArchivedIds: Record<string, true> = { ...lIds, ...rIds };
+
+  const bucketRelation = (prefix: string) => {
+    let onlyL = 0;
+    let onlyR = 0;
+    let overlap = 0;
+    for (const k of Object.keys(mergedArchivedIds)) {
+      if (!k.startsWith(prefix)) continue;
+      const inL = Boolean(lIds[k]);
+      const inR = Boolean(rIds[k]);
+      if (inL && inR) overlap++;
+      else if (inL) onlyL++;
+      else if (inR) onlyR++;
+    }
+    return {
+      onlyL,
+      onlyR,
+      overlap,
+      union: onlyL + onlyR + overlap,
+      disjoint: overlap === 0 && onlyL > 0 && onlyR > 0
+    };
+  };
+
+  const relEv = bucketRelation('activityEvents::');
+  const relAtt = bucketRelation('exerciseAttempts::');
+  const relRev = bucketRelation('reviewLogs::');
+  const relRead = bucketRelation('readingHistory::');
+  const relSub = bucketRelation('subtitleHistory::');
+  const relList = bucketRelation('listeningHistory::');
+
+  const combineBucketNum = (a = 0, b = 0, disjoint: boolean, minFloor = 0) =>
+    Math.max(minFloor, disjoint ? a + b : Math.max(a, b));
+
+  const mergedArchivedDaily: Record<string, ArchivedDailyEffort> = {};
+  for (const d of new Set([...Object.keys(lr?.archivedDailyByDate || {}), ...Object.keys(rr?.archivedDailyByDate || {})])) {
+    const ld = lr?.archivedDailyByDate?.[d];
+    const rd = rr?.archivedDailyByDate?.[d];
+    if (ld && rd) {
+      mergedArchivedDaily[d] = {
+        timedMin: combineBucketNum(ld.timedMin, rd.timedMin, relEv.disjoint),
+        manualMin: combineBucketNum(ld.manualMin, rd.manualMin, relEv.disjoint),
+        independentMin: combineBucketNum(ld.independentMin, rd.independentMin, relEv.disjoint),
+        immersionMin: combineBucketNum(ld.immersionMin, rd.immersionMin, relEv.disjoint),
+        plannedMin: combineBucketNum(ld.plannedMin, rd.plannedMin, relEv.disjoint),
+        studyMin: combineBucketNum(ld.studyMin, rd.studyMin, relEv.disjoint)
+      };
+    } else {
+      mergedArchivedDaily[d] = { ...(ld || rd)! };
+    }
+  }
+  const mergedArchivedSkills: Record<string, ArchivedSkillSummary> = {};
+  for (const sk of new Set([...Object.keys(lr?.archivedBySkill || {}), ...Object.keys(rr?.archivedBySkill || {})])) {
+    const ls = lr?.archivedBySkill?.[sk];
+    const rs = rr?.archivedBySkill?.[sk];
+    if (ls && rs) {
+      mergedArchivedSkills[sk] = {
+        attempts: combineBucketNum(ls.attempts, rs.attempts, relAtt.disjoint),
+        validAttempts: combineBucketNum(ls.validAttempts, rs.validAttempts, relAtt.disjoint),
+        correct: combineBucketNum(ls.correct, rs.correct, relAtt.disjoint),
+        unseenCorrect: combineBucketNum(ls.unseenCorrect, rs.unseenCorrect, relAtt.disjoint),
+        lastValidAt: newerTime(ls.lastValidAt, rs.lastValidAt) >= 0 ? ls.lastValidAt : rs.lastValidAt
+      };
+    } else {
+      mergedArchivedSkills[sk] = { ...(ls || rs)! };
+    }
+  }
+
+  const historicalRollup: HistoricalRollup | undefined =
+    lr || rr
+      ? {
+          archivedEvents: combineBucketNum(lr?.archivedEvents, rr?.archivedEvents, relEv.disjoint, relEv.union),
+          archivedStudyMin: combineBucketNum(lr?.archivedStudyMin, rr?.archivedStudyMin, relEv.disjoint),
+          archivedImmersionMin: combineBucketNum(lr?.archivedImmersionMin, rr?.archivedImmersionMin, relEv.disjoint),
+          archivedAttempts: combineBucketNum(lr?.archivedAttempts, rr?.archivedAttempts, relAtt.disjoint, relAtt.union),
+          archivedAttemptsCorrect: combineBucketNum(lr?.archivedAttemptsCorrect, rr?.archivedAttemptsCorrect, relAtt.disjoint),
+          archivedReviews: combineBucketNum(lr?.archivedReviews, rr?.archivedReviews, relRev.disjoint, relRev.union),
+          archivedReviewsPass: combineBucketNum(lr?.archivedReviewsPass, rr?.archivedReviewsPass, relRev.disjoint),
+          archivedReadings: combineBucketNum(lr?.archivedReadings, rr?.archivedReadings, relRead.disjoint, relRead.union),
+          archivedWordsRead: combineBucketNum(lr?.archivedWordsRead, rr?.archivedWordsRead, relRead.disjoint),
+          archivedSubtitles: combineBucketNum(lr?.archivedSubtitles, rr?.archivedSubtitles, relSub.disjoint, relSub.union),
+          archivedListening: combineBucketNum(lr?.archivedListening, rr?.archivedListening, relList.disjoint, relList.union),
+          archivedRecordIds: Object.keys(mergedArchivedIds).length ? mergedArchivedIds : undefined,
+          archivedDailyByDate: Object.keys(mergedArchivedDaily).length ? mergedArchivedDaily : undefined,
+          archivedBySkill: Object.keys(mergedArchivedSkills).length ? mergedArchivedSkills : undefined,
+          lastArchivedAt:
+            newerTime(lr?.lastArchivedAt, rr?.lastArchivedAt) >= 0 ? lr?.lastArchivedAt : rr?.lastArchivedAt
+        }
+      : undefined;
+
+  // Remove dos arrays ativos somente registros que JÁ foram confirmadamente arquivados (evita dupla contagem entre dispositivos)
+  const mergedReviewLogs = mergedReviewLogsAll.filter(
+    (l) => !mergedArchivedIds[archiveRecordKey('reviewLogs', stableArchiveRecordId('reviewLogs', l))]
+  );
+  const mergedEvents = mergedEventsAll.filter(
+    (ev) => !mergedArchivedIds[archiveRecordKey('activityEvents', stableArchiveRecordId('activityEvents', ev))]
+  );
 
   // Reconcilia contagem diária de revisões com base nos logs válidos quando houve undo/exclusão
   const activeReviewsByDay: Record<string, number> = {};
@@ -264,7 +372,7 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
       }
     }
   }
-  const activity = syncActivityWithEvents(baseActivity, mergedEvents);
+  const activity = syncActivityWithEvents(baseActivity, mergedEvents, historicalRollup?.archivedDailyByDate);
 
   // 5. Dicionário pessoal unificado (respeitando tombstones deletedLexiconWords + vence mais recente)
   const deletedLexSet = new Set<string>([
@@ -411,27 +519,6 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     if (!deletedPauseSet.has(p.id)) pauseMap.set(p.id, p);
   }
 
-  const lr = local.historicalRollup;
-  const rr = remote.historicalRollup;
-  const historicalRollup: HistoricalRollup | undefined =
-    lr || rr
-      ? {
-          archivedEvents: Math.max(lr?.archivedEvents || 0, rr?.archivedEvents || 0),
-          archivedStudyMin: Math.max(lr?.archivedStudyMin || 0, rr?.archivedStudyMin || 0),
-          archivedImmersionMin: Math.max(lr?.archivedImmersionMin || 0, rr?.archivedImmersionMin || 0),
-          archivedAttempts: Math.max(lr?.archivedAttempts || 0, rr?.archivedAttempts || 0),
-          archivedAttemptsCorrect: Math.max(lr?.archivedAttemptsCorrect || 0, rr?.archivedAttemptsCorrect || 0),
-          archivedReviews: Math.max(lr?.archivedReviews || 0, rr?.archivedReviews || 0),
-          archivedReviewsPass: Math.max(lr?.archivedReviewsPass || 0, rr?.archivedReviewsPass || 0),
-          archivedReadings: Math.max(lr?.archivedReadings || 0, rr?.archivedReadings || 0),
-          archivedWordsRead: Math.max(lr?.archivedWordsRead || 0, rr?.archivedWordsRead || 0),
-          archivedSubtitles: Math.max(lr?.archivedSubtitles || 0, rr?.archivedSubtitles || 0),
-          archivedListening: Math.max(lr?.archivedListening || 0, rr?.archivedListening || 0),
-          lastArchivedAt:
-            newerTime(lr?.lastArchivedAt, rr?.lastArchivedAt) >= 0 ? lr?.lastArchivedAt : rr?.lastArchivedAt
-        }
-      : undefined;
-
   // Deriva knownWords do lexicon reconciliado
   const knownSet = new Set<string>();
   for (const [word, entry] of Object.entries(lexicon)) {
@@ -488,19 +575,29 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     lexicon,
     placement: latestPlacement,
     placementHistory,
-    assessments: dedupeById(local.assessments, remote.assessments, 200),
-    exerciseAttempts: dedupeById(local.exerciseAttempts, remote.exerciseAttempts, 5000),
+    assessments: dedupeById(local.assessments, remote.assessments),
+    exerciseAttempts: dedupeById(local.exerciseAttempts, remote.exerciseAttempts).filter(
+      (a) => !mergedArchivedIds[archiveRecordKey('exerciseAttempts', stableArchiveRecordId('exerciseAttempts', a))]
+    ),
     errorNotebook,
-    readingHistory: dedupeById(local.readingHistory, remote.readingHistory, 500),
-    subtitleHistory: dedupeById(local.subtitleHistory, remote.subtitleHistory, 500),
-    listeningHistory: dedupeById(local.listeningHistory || [], remote.listeningHistory || [], 500),
+    readingHistory: dedupeById(local.readingHistory, remote.readingHistory).filter(
+      (r) => !mergedArchivedIds[archiveRecordKey('readingHistory', stableArchiveRecordId('readingHistory', r))]
+    ),
+    subtitleHistory: dedupeById(local.subtitleHistory, remote.subtitleHistory).filter(
+      (s) => !mergedArchivedIds[archiveRecordKey('subtitleHistory', stableArchiveRecordId('subtitleHistory', s))]
+    ),
+    listeningHistory: dedupeById(local.listeningHistory || [], remote.listeningHistory || []).filter(
+      (l) => !mergedArchivedIds[archiveRecordKey('listeningHistory', stableArchiveRecordId('listeningHistory', l))]
+    ),
     historicalRollup,
     readingBookmarks,
     immersionLog: Array.from(immMap.values()).sort((a, b) => newerTime(b.updatedAt, a.updatedAt)),
     mediaPositions,
     recommendationFeedback,
-    quickInbox: Array.from(inboxMap.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 300),
-    autonomyChallenges: dedupeById(local.autonomyChallenges, remote.autonomyChallenges, 200),
+    quickInbox: Array.from(inboxMap.values())
+      .filter((i) => !mergedArchivedIds[archiveRecordKey('quickInbox', stableArchiveRecordId('quickInbox', i))])
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    autonomyChallenges: dedupeById(local.autonomyChallenges, remote.autonomyChallenges),
     storyProgress,
     pausePeriods: Array.from(pauseMap.values()),
     activeTimer: local.activeTimer?.startedAt
@@ -508,7 +605,7 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
       : remoteIsNewer
         ? remote.activeTimer
         : local.activeTimer,
-    savedTexts: Array.from(textMap.values()).slice(0, 200)
+    savedTexts: Array.from(textMap.values())
   };
 }
 

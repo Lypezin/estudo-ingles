@@ -609,28 +609,6 @@ export function PracticeHub({
       {/* ==================== 1. CENTRAL DE EXERCÍCIOS ==================== */}
       {subView === 'exercises' && (
         <div className="card">
-          {alreadyTookExactForm && !asmtSubmitted && (
-            <div className="callout-trap" style={{ margin: '0 0 12px', fontSize: 13 }}>
-              <div className="row-between">
-                <span>
-                  Você já concluiu a <b>Forma {asmtForm}</b> deste período — repetir o mesmo formulário conta como revisão, não como questão inédita.
-                </span>
-                {asmtForm === 'A' && (
-                  <button
-                    className="btn btn-soft btn-sm"
-                    onClick={() => {
-                      setAsmtForm('B');
-                      setAsmtAnswers({});
-                      setAsmtPage(0);
-                    }}
-                  >
-                    Mudar para Forma B (Reteste inédito)
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
           <div className="row-between" style={{ marginBottom: 14 }}>
             <div className="row-gap">
               <button

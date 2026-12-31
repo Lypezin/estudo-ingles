@@ -1,4 +1,5 @@
 import type { ParsedEpubBook } from './epubParser';
+import { archiveRecordKey, stableArchiveRecordId } from './archival';
 
 const DB_NAME = 'ingles2027_idb_v1';
 const DB_VERSION = 2;
@@ -202,7 +203,9 @@ export async function restoreArchivedRows(rows: ArchivedRecordRow[]): Promise<nu
   });
 }
 
-export async function archiveRecordsBatch<T extends { id?: string; at?: string; endedAt?: string; createdAt?: string; date?: string }>(
+export async function archiveRecordsBatch<
+  T extends { id?: string; at?: string; endedAt?: string; createdAt?: string; date?: string; cardId?: string; questionId?: string }
+>(
   bucket: ArchiveBucket,
   records: T[]
 ): Promise<number> {
@@ -217,9 +220,9 @@ export async function archiveRecordsBatch<T extends { id?: string; at?: string; 
       let written = 0;
       for (let i = 0; i < records.length; i++) {
         const rec = records[i];
-        const recordId = rec.id || `${bucket}-${rec.at || rec.endedAt || rec.createdAt || rec.date || i}-${i}`;
+        const recordId = stableArchiveRecordId(bucket, rec);
         const row: ArchivedRecordRow = {
-          id: `${bucket}::${recordId}`,
+          id: archiveRecordKey(bucket, recordId),
           bucket,
           recordId,
           at: rec.at || rec.endedAt || rec.createdAt || rec.date || new Date().toISOString(),

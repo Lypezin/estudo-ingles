@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  ActiveTimeSegment,
   AppState,
   AutonomyChallengeRecord,
   DeckName,
@@ -7,7 +8,6 @@ import type {
   ErrorNotebookEntry,
   ExerciseAttempt,
   GlobalTimerState,
-  HistoricalRollup,
   ImmersionRecord,
   LexiconEntry,
   LexiconSense,
@@ -32,6 +32,8 @@ import { buildStarterCards } from '../data/starterDecks';
 import { scheduleCard } from '../lib/fsrs';
 import { DEFAULT_MASTERY_THRESHOLDS } from '../lib/adaptive';
 import { getSessionTimedSeconds, syncActivityWithEvents } from '../lib/activityLedger';
+import { splitActiveSegmentsBySaoPauloDay, splitSegmentBySaoPauloDay, sumActiveSegmentsSec } from '../lib/activeTimerSegments';
+import { applyConfirmedArchival, planHistoryArchival, runConfirmedArchival } from '../lib/archival';
 import { archiveRecordsBatch, restoreArchivedRows, saveEpubBook, type ArchivedRecordRow } from '../lib/localDb';
 import { SyncCoordinator } from '../lib/syncController';
 import {
@@ -104,7 +106,7 @@ function reconcileStarterCards(existing: SRSCard[]): SRSCard[] {
 
 export function createDefaultState(): AppState {
   return {
-    version: 6,
+    version: 7,
     rev: 1,
     updatedAt: '1970-01-01T00:00:00.000Z',
     cardsInitialized: true,
@@ -213,7 +215,11 @@ export function hydrateState(parsed: Partial<AppState>): AppState {
   };
 
   const activityEvents = Array.isArray(parsed.activityEvents) ? parsed.activityEvents : [];
-  const activity = syncActivityWithEvents(parsed.activity || {}, activityEvents);
+  const activity = syncActivityWithEvents(
+    parsed.activity || {},
+    activityEvents,
+    parsed.historicalRollup?.archivedDailyByDate
+  );
 
   return {
     ...base,
@@ -282,8 +288,8 @@ function loadLocalStateWithRecovery(): { state: AppState; corruptedRaw: string |
 }
 
 /**
- * Converte o segmento ativo do cronômetro em um evento imutável no livro-razão,
- * preservando cada segundo real estudado sem dupla contagem.
+ * Converte o segmento ativo do cronômetro em eventos imutáveis no livro-razão,
+ * dividindo exatamente na meia-noite de America/Sao_Paulo sem dupla contagem.
  */
 function flushActiveTimerSegment(s: AppState, now = new Date()): { events: StudyActivityEvent[]; activity: AppState['activity']; trackedSec: Record<string, number> } {
   const events = [...(s.activityEvents || [])];
@@ -298,30 +304,35 @@ function flushActiveTimerSegment(s: AppState, now = new Date()): { events: Study
   const segSec = Number.isNaN(startMs) ? 0 : Math.max(0, Math.floor((endMs - startMs) / 1000));
   if (segSec >= 5) {
     const nowIso = now.toISOString();
-    const ev: StudyActivityEvent = {
-      id: `ev-timer-${cur.sessionId}-${cur.stageId}-${startMs}`,
-      kind: 'timed_stage',
-      date: saoPauloTodayISO(now),
-      startedAt: cur.startedAt,
-      endedAt: nowIso,
-      durationSec: segSec,
-      durationMin: Math.max(0, Math.round(segSec / 60)),
-      sessionId: cur.sessionId,
-      stageId: cur.stageId,
-      label: cur.label,
-      source: 'timer',
-      version: 1,
-      updatedAt: nowIso
-    };
-    const idx = events.findIndex((e) => e.id === ev.id);
-    if (idx >= 0) events[idx] = { ...ev, version: (events[idx].version || 1) + 1 };
-    else events.unshift(ev);
+    const daySlices = splitSegmentBySaoPauloDay({ startedAt: cur.startedAt, endedAt: nowIso });
+    for (let i = 0; i < daySlices.length; i++) {
+      const slice = daySlices[i];
+      if (slice.durationSec < 1) continue;
+      const ev: StudyActivityEvent = {
+        id: `ev-timer-${cur.sessionId}-${cur.stageId}-${startMs}${i > 0 ? `-d${i}` : ''}`,
+        kind: 'timed_stage',
+        date: slice.date,
+        startedAt: slice.startedAt,
+        endedAt: slice.endedAt,
+        durationSec: slice.durationSec,
+        durationMin: Math.max(0, Math.round(slice.durationSec / 60)),
+        sessionId: cur.sessionId,
+        stageId: cur.stageId,
+        label: cur.label,
+        source: 'timer',
+        version: 1,
+        updatedAt: nowIso
+      };
+      const idx = events.findIndex((e) => e.id === ev.id);
+      if (idx >= 0) events[idx] = { ...ev, version: (events[idx].version || 1) + 1 };
+      else events.unshift(ev);
+    }
     trackedSec[cur.sessionId] = (trackedSec[cur.sessionId] || 0) + segSec;
   }
 
   return {
-    events: events.slice(0, 4000),
-    activity: syncActivityWithEvents(s.activity, events),
+    events,
+    activity: syncActivityWithEvents(s.activity, events, s.historicalRollup?.archivedDailyByDate),
     trackedSec
   };
 }
@@ -356,117 +367,12 @@ function bumpActivity(
 }
 
 /**
- * Arquiva excedentes de histórico em IndexedDB e preserva agregações no `historicalRollup`
- * (Seção 7.7 — nunca descarta registros antigos silenciosamente!).
+ * Função 100% PURA de compactação após persistência confirmada (sem efeitos colaterais em IndexedDB).
+ * Em runtime, o arquivamento é sempre executado fora do updater do React via `runConfirmedArchival`.
  */
 export function compactHistoryWithRollup(s: AppState): { state: AppState; archivedCount: number } {
-  const rollup: HistoricalRollup = {
-    archivedEvents: s.historicalRollup?.archivedEvents || 0,
-    archivedStudyMin: s.historicalRollup?.archivedStudyMin || 0,
-    archivedImmersionMin: s.historicalRollup?.archivedImmersionMin || 0,
-    archivedAttempts: s.historicalRollup?.archivedAttempts || 0,
-    archivedAttemptsCorrect: s.historicalRollup?.archivedAttemptsCorrect || 0,
-    archivedReviews: s.historicalRollup?.archivedReviews || 0,
-    archivedReviewsPass: s.historicalRollup?.archivedReviewsPass || 0,
-    archivedReadings: s.historicalRollup?.archivedReadings || 0,
-    archivedWordsRead: s.historicalRollup?.archivedWordsRead || 0,
-    archivedSubtitles: s.historicalRollup?.archivedSubtitles || 0,
-    archivedListening: s.historicalRollup?.archivedListening || 0,
-    lastArchivedAt: s.historicalRollup?.lastArchivedAt
-  };
-
-  let next = s;
-  let archivedCount = 0;
-  const nowIso = new Date().toISOString();
-
-  if ((s.activityEvents?.length || 0) > 4000) {
-    const keep = s.activityEvents!.slice(0, 4000);
-    const overflow = s.activityEvents!.slice(4000);
-    for (const ev of overflow) {
-      if (ev.deleted) continue;
-      rollup.archivedEvents++;
-      const min = ev.durationMin || Math.round(ev.durationSec / 60);
-      if (ev.kind === 'immersion') rollup.archivedImmersionMin += min;
-      else rollup.archivedStudyMin += min;
-    }
-    void archiveRecordsBatch('activityEvents', overflow);
-    archivedCount += overflow.length;
-    next = { ...next, activityEvents: keep };
-  }
-
-  if (s.exerciseAttempts.length > 5000) {
-    const keep = s.exerciseAttempts.slice(0, 5000);
-    const overflow = s.exerciseAttempts.slice(5000);
-    for (const att of overflow) {
-      rollup.archivedAttempts++;
-      if (att.correct && !att.revealedBeforeAnswer) rollup.archivedAttemptsCorrect++;
-    }
-    void archiveRecordsBatch('exerciseAttempts', overflow);
-    archivedCount += overflow.length;
-    next = { ...next, exerciseAttempts: keep };
-  }
-
-  if (s.reviewLogs.length > 5000) {
-    const keep = s.reviewLogs.slice(0, 5000);
-    const overflow = s.reviewLogs.slice(5000);
-    for (const log of overflow) {
-      rollup.archivedReviews++;
-      if (log.rating >= 2) rollup.archivedReviewsPass++;
-    }
-    void archiveRecordsBatch('reviewLogs', overflow);
-    archivedCount += overflow.length;
-    next = { ...next, reviewLogs: keep };
-  }
-
-  if (s.readingHistory.length > 500) {
-    const keep = s.readingHistory.slice(0, 500);
-    const overflow = s.readingHistory.slice(500);
-    for (const r of overflow) {
-      rollup.archivedReadings++;
-      rollup.archivedWordsRead += r.wordCount || 0;
-    }
-    void archiveRecordsBatch('readingHistory', overflow);
-    archivedCount += overflow.length;
-    next = { ...next, readingHistory: keep };
-  }
-
-  if (s.subtitleHistory.length > 500) {
-    const keep = s.subtitleHistory.slice(0, 500);
-    const overflow = s.subtitleHistory.slice(500);
-    rollup.archivedSubtitles += overflow.length;
-    void archiveRecordsBatch('subtitleHistory', overflow);
-    archivedCount += overflow.length;
-    next = { ...next, subtitleHistory: keep };
-  }
-
-  if ((s.listeningHistory?.length || 0) > 500) {
-    const keep = s.listeningHistory!.slice(0, 500);
-    const overflow = s.listeningHistory!.slice(500);
-    rollup.archivedListening += overflow.length;
-    void archiveRecordsBatch('listeningHistory', overflow);
-    archivedCount += overflow.length;
-    next = { ...next, listeningHistory: keep };
-  }
-
-  if ((s.quickInbox?.length || 0) > 300) {
-    // Arquiva itens já processados primeiro antes de tocar em pendentes
-    const pending = s.quickInbox!.filter((i) => !i.processed);
-    const processed = s.quickInbox!.filter((i) => i.processed);
-    const keepProcessed = processed.slice(0, Math.max(0, 300 - pending.length));
-    const overflow = processed.slice(keepProcessed.length);
-    if (overflow.length > 0) {
-      void archiveRecordsBatch('quickInbox', overflow);
-      archivedCount += overflow.length;
-      next = { ...next, quickInbox: [...pending, ...keepProcessed] };
-    }
-  }
-
-  if (archivedCount > 0) {
-    rollup.lastArchivedAt = nowIso;
-    next = { ...next, historicalRollup: rollup };
-  }
-
-  return { state: next, archivedCount };
+  const plan = planHistoryArchival(s);
+  return applyConfirmedArchival(s, plan);
 }
 
 interface ReviewUndoSnapshot {
@@ -706,13 +612,52 @@ export function useLexisStore() {
     }, 750);
   }, [state]);
 
+  const archivalInFlightRef = useRef(false);
+
+  // Arquivamento assíncrono controlado (Seção 2): persiste no IndexedDB e confirma escrita ANTES de compactar o estado ativo!
+  useEffect(() => {
+    if (archivalInFlightRef.current) return;
+    const plan = planHistoryArchival(state);
+    if (!plan.length) return;
+    let cancelled = false;
+    archivalInFlightRef.current = true;
+    void runConfirmedArchival(state, archiveRecordsBatch)
+      .then(({ confirmedBatches }) => {
+        if (cancelled || !confirmedBatches.length) return;
+        setState((latest) => {
+          const { state: compacted, archivedCount } = applyConfirmedArchival(latest, confirmedBatches);
+          if (!archivedCount) return latest;
+          const next: AppState = {
+            ...compacted,
+            rev: (latest.rev || 0) + 1,
+            updatedAt: new Date().toISOString()
+          };
+          stateRef.current = next;
+          return next;
+        });
+      })
+      .finally(() => {
+        archivalInFlightRef.current = false;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    state.activityEvents?.length,
+    state.exerciseAttempts.length,
+    state.reviewLogs.length,
+    state.readingHistory.length,
+    state.subtitleHistory.length,
+    state.listeningHistory?.length,
+    state.quickInbox?.length
+  ]);
+
   const mutate = useCallback((updater: (prev: AppState) => AppState) => {
     syncCoordRef.current?.markLocalMutation();
     setState((prev) => {
       const updated = updater(prev);
-      const { state: compacted } = compactHistoryWithRollup(updated);
       const next: AppState = {
-        ...compacted,
+        ...updated,
         rev: (prev.rev || 0) + 1,
         updatedAt: new Date().toISOString()
       };
@@ -832,7 +777,7 @@ export function useLexisStore() {
             sessionDoneTombstones: nextTombstones,
             sessionRecords: nextRecords,
             activityEvents: nextEvents,
-            activity: syncActivityWithEvents(s.activity, nextEvents)
+            activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
           };
         }
 
@@ -899,7 +844,8 @@ export function useLexisStore() {
         };
         const syncedActivity = syncActivityWithEvents(
           bumpActivity(flushed.activity, { plannedMin }, creditedDay),
-          nextEvents
+          nextEvents,
+          s.historicalRollup?.archivedDailyByDate
         );
         return {
           ...s,
@@ -907,7 +853,7 @@ export function useLexisStore() {
           sessionDoneTombstones: nextTombstones,
           sessionRecords: nextRecords,
           sessionTrackedSec: flushed.trackedSec,
-          activityEvents: nextEvents.slice(0, 4000),
+          activityEvents: nextEvents,
           activeTimer: s.activeTimer?.sessionId === sessionId ? null : s.activeTimer,
           activity: syncedActivity
         };
@@ -953,7 +899,7 @@ export function useLexisStore() {
           ...s,
           activityEvents: nextEvents,
           sessionTrackedSec: nextTrackedSec,
-          activity: syncActivityWithEvents(s.activity, nextEvents)
+          activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
         };
       });
       notify('Registro de estudo atualizado.');
@@ -979,7 +925,7 @@ export function useLexisStore() {
           ...s,
           activityEvents: nextEvents,
           sessionTrackedSec: nextTrackedSec,
-          activity: syncActivityWithEvents(s.activity, nextEvents)
+          activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
         };
       });
       notify('Registro removido do histórico.');
@@ -1008,11 +954,11 @@ export function useLexisStore() {
         updatedAt: nowIso
       };
       mutate((s) => {
-        const nextEvents = [ev, ...(s.activityEvents || [])].slice(0, 4000);
+        const nextEvents = [ev, ...(s.activityEvents || [])];
         return {
           ...s,
           activityEvents: nextEvents,
-          activity: syncActivityWithEvents(s.activity, nextEvents)
+          activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
         };
       });
       notify(`+${min} min registrados (${ev.label}).`);
@@ -1084,11 +1030,11 @@ export function useLexisStore() {
       updatedAt: nowIso
     };
     mutate((s) => {
-      const nextEvents = [ev, ...(s.activityEvents || [])].slice(0, 4000);
+      const nextEvents = [ev, ...(s.activityEvents || [])];
       return {
         ...s,
         activityEvents: nextEvents,
-        activity: syncActivityWithEvents(s.activity, nextEvents)
+        activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
       };
     });
     notify(`+${minutes} min de imersão (${label}) registrados.`);
@@ -1203,7 +1149,7 @@ export function useLexisStore() {
 
         return {
           ...s,
-          exerciseAttempts: [attempt, ...s.exerciseAttempts].slice(0, 5000),
+          exerciseAttempts: [attempt, ...s.exerciseAttempts],
           errorNotebook: nextErrors,
           activity: bumpActivity(s.activity, { exercisesDone: 1 })
         };
@@ -1589,45 +1535,63 @@ export function useLexisStore() {
     [mutate, notify]
   );
 
-  // ================= LEITURA, LEGENDAS (COM WPM VERIFICADO!), MÍDIA & IMERSÃO =================
+  // ================= LEITURA, LEGENDAS (COM SEGMENTOS REAIS!), ESCUTA & IMERSÃO =================
   const recordReadingSession = useCallback(
     (payload: Omit<ReadingHistoryEntry, 'id' | 'at' | 'verifiedWpm'>) => {
       const now = new Date();
       const nowIso = now.toISOString();
+      const rawSegments: ActiveTimeSegment[] =
+        payload.activeSegments && payload.activeSegments.length > 0
+          ? payload.activeSegments
+          : payload.elapsedSec > 0
+            ? [{ startedAt: new Date(now.getTime() - Math.round(payload.elapsedSec) * 1000).toISOString(), endedAt: nowIso }]
+            : [];
+      const daySlices = splitActiveSegmentsBySaoPauloDay(rawSegments);
+      const realSec =
+        rawSegments.length > 0 ? sumActiveSegmentsSec(rawSegments) : Math.max(0, Math.round(payload.elapsedSec || 0));
+
       const verifiedWpm =
         payload.comprehensionPct !== null && payload.comprehensionPct >= 75 && payload.presentationWpm >= 30 && payload.presentationWpm <= 500
           ? Math.round(payload.presentationWpm)
           : null;
       const entry: ReadingHistoryEntry = {
         ...payload,
+        elapsedSec: realSec,
+        activeSegments: rawSegments.length ? rawSegments : undefined,
         id: `rd-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
         verifiedWpm,
         at: nowIso
       };
-      const durSec = Math.max(15, Math.round(payload.elapsedSec));
-      const readEvent: StudyActivityEvent = {
-        id: `ev-read-${entry.id}`,
-        kind: 'independent_reading',
-        date: saoPauloTodayISO(now),
-        startedAt: new Date(now.getTime() - durSec * 1000).toISOString(),
-        endedAt: nowIso,
-        durationSec: durSec,
-        durationMin: Math.max(1, Math.round(durSec / 60)),
-        contentId: payload.textId,
-        label: `Leitura: ${payload.title}`,
-        source: 'reader',
-        version: 1,
-        updatedAt: nowIso
-      };
+
+      const newEvents: StudyActivityEvent[] = [];
+      if (realSec >= 5) {
+        daySlices.forEach((slice, idx) => {
+          if (slice.durationSec < 1) return;
+          newEvents.push({
+            id: `ev-read-${entry.id}${idx > 0 ? `-s${idx}` : ''}`,
+            kind: 'independent_reading',
+            date: slice.date,
+            startedAt: slice.startedAt,
+            endedAt: slice.endedAt,
+            durationSec: slice.durationSec,
+            durationMin: Math.round(slice.durationSec / 60),
+            contentId: payload.textId,
+            label: `Leitura: ${payload.title}`,
+            source: 'reader',
+            version: 1,
+            updatedAt: nowIso
+          });
+        });
+      }
+
       mutate((s) => {
-        // Se o cronômetro global está rodando agora, o intervalo se sobrepõe e syncActivityWithEvents impede dupla contagem!
-        const nextEvents = [readEvent, ...(s.activityEvents || [])].slice(0, 4000);
+        const nextEvents = [...newEvents, ...(s.activityEvents || [])];
         const withWords = bumpActivity(s.activity, { wordsRead: payload.wordCount }, saoPauloTodayISO(now));
         return {
           ...s,
           wordsReadTotal: s.wordsReadTotal + payload.wordCount,
           bestReadingWpm: verifiedWpm ? Math.max(s.bestReadingWpm || 0, verifiedWpm) : s.bestReadingWpm,
-          readingHistory: [entry, ...(s.readingHistory || [])].slice(0, 500),
+          readingHistory: [entry, ...(s.readingHistory || [])],
           readingBookmarks: {
             ...(s.readingBookmarks || {}),
             [payload.textId]: {
@@ -1639,7 +1603,9 @@ export function useLexisStore() {
             }
           },
           activityEvents: nextEvents,
-          activity: syncActivityWithEvents(withWords, nextEvents)
+          activity: newEvents.length
+            ? syncActivityWithEvents(withWords, nextEvents, s.historicalRollup?.archivedDailyByDate)
+            : withWords
         };
       });
       notify(
@@ -1699,46 +1665,64 @@ export function useLexisStore() {
         payload.comprehensionPct !== null && payload.comprehensionPct >= 75
           ? payload.presentationWpm
           : null;
+
+      // Seção 3: registra EXCLUSIVAMENTE os segmentos realmente ativos (nunca engloba pausas no intervalo!)
+      const rawSegments: ActiveTimeSegment[] =
+        payload.activeSegments && payload.activeSegments.length > 0
+          ? payload.activeSegments
+          : typeof payload.elapsedSec === 'number' && Number.isFinite(payload.elapsedSec) && payload.elapsedSec > 0
+            ? [{ startedAt: new Date(now.getTime() - Math.round(payload.elapsedSec) * 1000).toISOString(), endedAt: nowIso }]
+            : [];
+      const daySlices = splitActiveSegmentsBySaoPauloDay(rawSegments);
       const realSec =
-        typeof payload.elapsedSec === 'number' && Number.isFinite(payload.elapsedSec)
-          ? Math.max(0, Math.round(payload.elapsedSec))
-          : 0;
-      const startedAtIso =
-        payload.startedAt || (realSec > 0 ? new Date(now.getTime() - realSec * 1000).toISOString() : nowIso);
+        rawSegments.length > 0
+          ? sumActiveSegmentsSec(rawSegments)
+          : typeof payload.elapsedSec === 'number' && Number.isFinite(payload.elapsedSec)
+            ? Math.max(0, Math.round(payload.elapsedSec))
+            : 0;
+      const startedAtIso = daySlices[0]?.startedAt || payload.startedAt || nowIso;
+
       const entry: SubtitleHistoryEntry = {
         ...payload,
         elapsedSec: realSec,
         startedAt: startedAtIso,
+        activeSegments: rawSegments.length ? rawSegments : undefined,
         id: `sub-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
         verifiedWpm,
         at: nowIso
       };
-      mutate((s) => {
-        const nextEvents = [...(s.activityEvents || [])];
-        // Seção 7.5: NUNCA fabrica 5 minutos fixos — registra apenas tempo efetivamente medido (>= 5s)
-        // com intervalo real [startedAt, endedAt] para deduplicar sobreposição com o cronômetro global!
-        if (realSec >= 5) {
-          nextEvents.unshift({
-            id: `ev-sub-${entry.id}`,
+
+      const newEvents: StudyActivityEvent[] = [];
+      if (realSec >= 5) {
+        daySlices.forEach((slice, idx) => {
+          if (slice.durationSec < 1) return;
+          newEvents.push({
+            id: `ev-sub-${entry.id}${idx > 0 ? `-s${idx}` : ''}`,
             kind: 'independent_subtitle',
-            date: saoPauloTodayISO(now),
-            startedAt: startedAtIso,
-            endedAt: nowIso,
-            durationSec: realSec,
-            durationMin: Math.round(realSec / 60),
+            date: slice.date,
+            startedAt: slice.startedAt,
+            endedAt: slice.endedAt,
+            durationSec: slice.durationSec,
+            durationMin: Math.round(slice.durationSec / 60),
             contentId: payload.sceneId,
             label: `Legendas: ${payload.title} (Passada ${payload.passNumber})`,
             source: 'subtitle',
             version: 1,
             updatedAt: nowIso
           });
-        }
+        });
+      }
+
+      mutate((s) => {
+        const nextEvents = [...newEvents, ...(s.activityEvents || [])];
         return {
           ...s,
           bestWpm: verifiedWpm ? Math.max(s.bestWpm || 0, verifiedWpm) : s.bestWpm,
           subtitleHistory: [entry, ...(s.subtitleHistory || [])],
           activityEvents: nextEvents,
-          activity: realSec >= 5 ? syncActivityWithEvents(s.activity, nextEvents) : s.activity
+          activity: newEvents.length
+            ? syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
+            : s.activity
         };
       });
     },
@@ -1749,44 +1733,70 @@ export function useLexisStore() {
     (payload: Omit<ListeningHistoryEntry, 'id' | 'at'>) => {
       const now = new Date();
       const nowIso = now.toISOString();
-      const realSec = Math.max(0, Math.round(payload.elapsedSec || 0));
-      const startedAtIso = new Date(now.getTime() - realSec * 1000).toISOString();
+      const rawSegments: ActiveTimeSegment[] =
+        payload.activeSegments && payload.activeSegments.length > 0
+          ? payload.activeSegments
+          : payload.elapsedSec > 0
+            ? [{ startedAt: new Date(now.getTime() - Math.round(payload.elapsedSec) * 1000).toISOString(), endedAt: nowIso }]
+            : [];
+      const daySlices = splitActiveSegmentsBySaoPauloDay(rawSegments);
+      const realSec =
+        rawSegments.length > 0 ? sumActiveSegmentsSec(rawSegments) : Math.max(0, Math.round(payload.elapsedSec || 0));
+
       const entry: ListeningHistoryEntry = {
         ...payload,
         elapsedSec: realSec,
+        activeSegments: rawSegments.length ? rawSegments : undefined,
         id: `lst-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
         at: nowIso
       };
-      mutate((s) => {
-        const nextEvents = [...(s.activityEvents || [])];
-        if (realSec >= 5) {
-          nextEvents.unshift({
-            id: `ev-lst-${entry.id}`,
+
+      const newEvents: StudyActivityEvent[] = [];
+      if (realSec >= 5) {
+        daySlices.forEach((slice, idx) => {
+          if (slice.durationSec < 1) return;
+          newEvents.push({
+            id: `ev-lst-${entry.id}${idx > 0 ? `-s${idx}` : ''}`,
             kind: 'independent_listening',
-            date: saoPauloTodayISO(now),
-            startedAt: startedAtIso,
-            endedAt: nowIso,
-            durationSec: realSec,
-            durationMin: Math.round(realSec / 60),
+            date: slice.date,
+            startedAt: slice.startedAt,
+            endedAt: slice.endedAt,
+            durationSec: slice.durationSec,
+            durationMin: Math.round(slice.durationSec / 60),
             contentId: payload.activityId,
             label: `Escuta: ${payload.title} (Passada ${payload.passNumber})`,
             source: 'listening',
             version: 1,
             updatedAt: nowIso
           });
-        }
+        });
+      }
+
+      mutate((s) => {
+        const nextEvents = [...newEvents, ...(s.activityEvents || [])];
         return {
           ...s,
           listeningHistory: [entry, ...(s.listeningHistory || [])],
           activityEvents: nextEvents,
-          activity: realSec >= 5 ? syncActivityWithEvents(s.activity, nextEvents) : s.activity
+          activity: newEvents.length
+            ? syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
+            : s.activity
         };
       });
-      notify(
-        payload.independentListening
-          ? `Escuta independente registrada (${payload.comprehensionPct ?? 0}% sem transcrição).`
-          : `Sessão de compreensão auditiva salva (com apoio textual).`
-      );
+
+      const msg =
+        payload.evidenceClassification === 'no_audio'
+          ? `Respostas salvas (${payload.comprehensionPct ?? 0}%) — sem áudio reproduzido (não conta como evidência auditiva independente).`
+          : payload.evidenceClassification === 'partial_audio'
+            ? `Sessão salva (${payload.comprehensionPct ?? 0}%) — reprodução parcial de áudio (não conta como escuta independente completa).`
+            : payload.evidenceClassification === 'audio_failed'
+              ? `Sessão salva (${payload.comprehensionPct ?? 0}%) — houve falha na reprodução de áudio.`
+              : payload.evidenceClassification === 'repeat'
+                ? `Repetição auditiva registrada (${payload.comprehensionPct ?? 0}%) — atividade já conhecida anteriormente.`
+                : payload.independentListening
+                  ? `Escuta independente validada (${payload.comprehensionPct ?? 0}% após áudio completo sem texto).`
+                  : `Sessão de compreensão auditiva salva (${payload.comprehensionPct ?? 0}% com apoio textual).`;
+      notify(msg);
     },
     [mutate, notify]
   );
@@ -1843,8 +1853,8 @@ export function useLexisStore() {
         return {
           ...s,
           immersionLog: nextLog,
-          activityEvents: nextEvents.slice(0, 4000),
-          activity: deltaMin > 0 ? syncActivityWithEvents(s.activity, nextEvents) : s.activity
+          activityEvents: nextEvents,
+          activity: deltaMin > 0 ? syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate) : s.activity
         };
       });
       notify(`"${full.title}" salvo em Minha Imersão.`);
@@ -1865,7 +1875,7 @@ export function useLexisStore() {
         immersionLog: s.immersionLog.filter((x) => x.id !== id),
         deletedImmersionIds: Array.from(new Set([...(s.deletedImmersionIds || []), id])).slice(-500),
         activityEvents: nextEvents,
-        activity: syncActivityWithEvents(s.activity, nextEvents)
+        activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
       };
     });
     notify('Registro removido.');
@@ -1935,7 +1945,7 @@ export function useLexisStore() {
       if (!item.text) return;
       mutate((s) => ({
         ...s,
-        quickInbox: [item, ...(s.quickInbox || [])].slice(0, 300)
+        quickInbox: [item, ...(s.quickInbox || [])]
       }));
       notify('Capturado na Caixa de Entrada de Vocabulário.');
     },

@@ -51,7 +51,9 @@ export function NoTranslationModule({
   const [levelFilter, setLevelFilter] = useState<'ALL' | CefrLevel>('ALL');
   const [idx, setIdx] = useState(0);
   const [picked, setPicked] = useState<number | null>(null);
+  // Seção 6: separa estado visual (showPtSupport) do histórico permanente da tentativa (everUsedPtSupport)
   const [showPtSupport, setShowPtSupport] = useState(false);
+  const [everUsedPtSupport, setEverUsedPtSupport] = useState(false);
   const [stats, setStats] = useState({
     withoutPtOk: 0,
     withoutPtTotal: 0,
@@ -83,8 +85,9 @@ export function NoTranslationModule({
     const correct = optIdx === shuffled.correctIndex;
     const elapsedSec = Math.max(1, Math.round((Date.now() - startRef.current) / 1000));
 
+    const usedPtInAttempt = everUsedPtSupport || showPtSupport;
     setStats((prev) =>
-      showPtSupport
+      usedPtInAttempt
         ? { ...prev, withPtOk: prev.withPtOk + (correct ? 1 : 0), withPtTotal: prev.withPtTotal + 1 }
         : { ...prev, withoutPtOk: prev.withoutPtOk + (correct ? 1 : 0), withoutPtTotal: prev.withoutPtTotal + 1 }
     );
@@ -101,7 +104,7 @@ export function NoTranslationModule({
       correctText: shuffled.options[shuffled.correctIndex],
       correct,
       usedHint: false,
-      usedTranslation: showPtSupport,
+      usedTranslation: usedPtInAttempt,
       responseSec: elapsedSec,
       probableCause: active.errorCause,
       explanation: `${active.explanationEn} (${active.explanationPt})`
@@ -111,6 +114,7 @@ export function NoTranslationModule({
   const goNext = () => {
     setPicked(null);
     setShowPtSupport(false);
+    setEverUsedPtSupport(false);
     startRef.current = Date.now();
     setIdx((i) => (i + 1) % Math.max(1, pool.length));
   };
@@ -151,6 +155,7 @@ export function NoTranslationModule({
                 setIdx(0);
                 setPicked(null);
                 setShowPtSupport(false);
+                setEverUsedPtSupport(false);
                 startRef.current = Date.now();
               }}
             >
@@ -168,6 +173,7 @@ export function NoTranslationModule({
             setIdx(0);
             setPicked(null);
             setShowPtSupport(false);
+            setEverUsedPtSupport(false);
             startRef.current = Date.now();
           }}
           aria-label="Filtrar tipo de exercício sem tradução"
@@ -200,7 +206,13 @@ export function NoTranslationModule({
               </button>
               <button
                 className={`btn btn-sm ${showPtSupport ? 'btn-accent' : 'btn-soft'}`}
-                onClick={() => setShowPtSupport((v) => !v)}
+                onClick={() => {
+                  setShowPtSupport((v) => {
+                    const next = !v;
+                    if (next) setEverUsedPtSupport(true);
+                    return next;
+                  });
+                }}
               >
                 {showPtSupport ? <><EyeOff size={13} /> Ocultar apoio PT</> : <><Eye size={13} /> Apoio PT (opcional)</>}
               </button>
@@ -215,11 +227,15 @@ export function NoTranslationModule({
           </div>
 
           <div style={{ fontSize: 15.5, fontWeight: 700, marginBottom: 6 }}>{active.promptEn}</div>
-          {showPtSupport && (
+          {showPtSupport ? (
             <div style={{ fontSize: 13, color: 'var(--gold)', marginBottom: 10 }}>
               Apoio PT: {active.promptPtOptional}
             </div>
-          )}
+          ) : everUsedPtSupport ? (
+            <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginBottom: 8 }}>
+              Apoio PT consultado nesta questão (será contabilizada como tentativa com apoio).
+            </div>
+          ) : null}
 
           <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
             {shuffled.options.map((opt, oi) => {
@@ -255,7 +271,7 @@ export function NoTranslationModule({
                 >
                   <CheckCircle2 size={15} />
                   {picked === shuffled.correctIndex
-                    ? showPtSupport
+                    ? everUsedPtSupport
                       ? 'Correto (com apoio PT)'
                       : 'Correto — compreensão direta sem tradução!'
                     : 'Registrado no Caderno de Erros'}

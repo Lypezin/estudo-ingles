@@ -140,32 +140,54 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
       };
     });
 
-    // Esforço anual
+    // Esforço anual de 2027 (e acumulado separado quando houver atividade fora de 2027 — sem dupla contagem com historicalRollup!)
     const doneSessions = SESSIONS.filter((s) => state.done[s.id]).length;
     const sessionsPct = Math.round((doneSessions / SESSIONS.length) * 100);
 
-    const rollup = state.historicalRollup;
-    let totalStudyMin = rollup?.archivedStudyMin || 0;
-    let totalPlannedMin = 0;
-    let totalImmersionMin = rollup?.archivedImmersionMin || 0;
-    let totalReviews = rollup?.archivedReviews || 0;
-    let activeDays = 0;
+    let totalStudyMin2027 = 0;
+    let totalPlannedMin2027 = 0;
+    let totalImmersionMin2027 = 0;
+    let totalReviews2027 = 0;
+    let activeDays2027 = 0;
+    let wordsRead2027 = 0;
 
-    Object.values(state.activity || {}).forEach((a) => {
+    let totalStudyMinAll = 0;
+    let totalImmersionMinAll = 0;
+    let totalReviewsAll = 0;
+    let activeDaysAll = 0;
+
+    Object.entries(state.activity || {}).forEach(([day, a]) => {
       const sMin = a?.studyMin || 0;
       const pMin = a?.plannedMin || 0;
       const iMin = a?.immersionMin || 0;
       const rev = a?.reviews || 0;
-      totalStudyMin += sMin;
-      totalPlannedMin += pMin;
-      totalImmersionMin += iMin;
-      totalReviews += rev;
-      if (sMin > 0 || iMin > 0 || rev > 0 || (a?.exercisesDone || 0) > 0) activeDays++;
+      const wRead = a?.wordsRead || 0;
+      const isAct = sMin > 0 || iMin > 0 || rev > 0 || (a?.exercisesDone || 0) > 0;
+
+      totalStudyMinAll += sMin;
+      totalImmersionMinAll += iMin;
+      totalReviewsAll += rev;
+      if (isAct) activeDaysAll++;
+
+      if (day.startsWith('2027-')) {
+        totalStudyMin2027 += sMin;
+        totalPlannedMin2027 += pMin;
+        totalImmersionMin2027 += iMin;
+        totalReviews2027 += rev;
+        wordsRead2027 += wRead;
+        if (isAct) activeDays2027++;
+      }
     });
 
-    const studyHours = Number((totalStudyMin / 60).toFixed(1));
-    const plannedHours = Number((totalPlannedMin / 60).toFixed(1));
-    const immersionHours = Number((totalImmersionMin / 60).toFixed(1));
+    // Se ainda estamos em pré-2027 (sem atividade 2027), apresenta explicitamente o acumulado de preparação
+    const has2027Activity = activeDays2027 > 0;
+    const studyHours = Number(((has2027Activity ? totalStudyMin2027 : totalStudyMinAll) / 60).toFixed(1));
+    const plannedHours = Number((totalPlannedMin2027 / 60).toFixed(1));
+    const immersionHours = Number(((has2027Activity ? totalImmersionMin2027 : totalImmersionMinAll) / 60).toFixed(1));
+    const totalReviews = has2027Activity ? totalReviews2027 : totalReviewsAll;
+    const activeDays = has2027Activity ? activeDays2027 : activeDaysAll;
+    const wordsReadDisplay = has2027Activity ? wordsRead2027 : state.wordsReadTotal || 0;
+    const periodScopeLabel = has2027Activity ? 'Ano letivo 2027' : 'Acumulado (pré-2027 / preparação)';
     const streak = computeStudyStreak(state.activity, state.settings.restDays, new Date(), state.pausePeriods || []);
 
     // Evolução receptiva por nível A1..C1
@@ -209,7 +231,8 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
       plannedHours,
       immersionHours,
       totalReviews,
-      wordsReadTotal: state.wordsReadTotal || 0,
+      wordsReadTotal: wordsReadDisplay,
+      periodScopeLabel,
       activeDays,
       streak,
       levelBreakdown,
@@ -270,7 +293,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
 
     lines.push(
       '',
-      '## 2. Esforço Anual',
+      '## 2. Esforço (' + report.periodScopeLabel + ')',
       '',
       `- **Sessões concluídas:** ${report.doneSessions}/${report.sessionsTotal} (${report.sessionsPct}%)`,
       `- **Horas reais estudadas vs. previstas:** ${report.studyHours}h reais / ${report.plannedHours}h previstas`,
@@ -452,7 +475,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
           {/* 2. ESFORÇO ANUAL */}
           <div className="card-soft" style={{ marginBottom: 12 }}>
             <strong style={{ fontSize: 14.5, display: 'inline-flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
-              <FileText size={15} color="var(--brand)" /> 2. Esforço Anual Acumulado
+              <FileText size={15} color="var(--brand)" /> 2. Esforço ({report.periodScopeLabel})
             </strong>
             <div className="topbar-metrics" style={{ marginBottom: 0 }}>
               <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 10 }}>

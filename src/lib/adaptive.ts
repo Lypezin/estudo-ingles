@@ -49,6 +49,10 @@ export function evaluateSkillProgress(
       unseenCorrect: 0,
       accuracyPct: 0,
       lastReviewedAt: null,
+      lastInteractionAt: null,
+      lastValidAttemptAt: null,
+      lastIndependentCorrectAt: null,
+      lastRetentionEvidenceAt: null,
       nextRecommendedAt: null,
       retentionStage: 'none',
       retentionIntervalDays: 0,
@@ -56,38 +60,77 @@ export function evaluateSkillProgress(
     };
   }
 
-  // Tentativas válidas para domínio (exclui respostas após revelar gabarito)
+  // Separa explicitamente: interação qualquer vs. tentativa válida vs. acerto independente vs. evidência de retenção (Seção 5)
   const valid = rel.filter((a) => !a.revealedBeforeAnswer);
-  const scored = valid.length ? valid : rel;
+  const lastInteractionAt = rel[rel.length - 1].at;
+  const lastValidAttemptAt = valid.length ? valid[valid.length - 1].at : null;
 
-  // Pondera tentativas recentes (últimas 12) + penaliza uso de dica/tradução
-  const recent = scored.slice(-12);
+  // Se só existem interações com resposta revelada, nunca renova domínio nem consolidação!
+  if (valid.length === 0) {
+    return {
+      skillId: skill.id,
+      status: 'needs_review',
+      attempts: rel.length,
+      correct: 0,
+      firstTryCorrect: 0,
+      distinctDays: 0,
+      unseenCorrect: 0,
+      accuracyPct: 0,
+      lastReviewedAt: null,
+      lastInteractionAt,
+      lastValidAttemptAt: null,
+      lastIndependentCorrectAt: null,
+      lastRetentionEvidenceAt: null,
+      nextRecommendedAt: lastInteractionAt,
+      retentionStage: 'none',
+      retentionIntervalDays: RETENTION_LADDER_DAYS[0],
+      dueForRetentionCheck: true
+    };
+  }
+
+  // Pondera tentativas válidas recentes (últimas 12) + penaliza uso de dica/tradução/repetição
+  const recent = valid.slice(-12);
   let weightedHits = 0;
   let totalWeight = 0;
   const distinctDaysSet = new Set<string>();
   const distinctPassDaysSet = new Set<string>();
   const unseenCorrectQIds = new Set<string>();
   const seenQIds = new Set<string>();
+  const questionLastDay = new Map<string, string>();
   let correctCount = 0;
   let firstTryCorrect = 0;
   let firstValidPassMs: number | null = null;
   let lastValidPassMs: number | null = null;
+  let lastIndependentCorrectAt: string | null = null;
+  let lastRetentionEvidenceAt: string | null = null;
 
-  // Apenas tentativas válidas (sem revelar gabarito antes de responder) contam para distinctDays e domínio!
   for (const a of rel) {
     const isUnseen = !seenQIds.has(a.questionId);
+    const prevDayForQ = questionLastDay.get(a.questionId);
+    const dayKey = isoToSaoPauloDay(a.at);
     seenQIds.add(a.questionId);
+    questionLastDay.set(a.questionId, dayKey);
+
     if (!a.revealedBeforeAnswer) {
-      const dayKey = isoToSaoPauloDay(a.at);
       distinctDaysSet.add(dayKey);
       if (a.correct) {
         correctCount++;
-        distinctPassDaysSet.add(dayKey);
-        const ts = new Date(a.at).getTime();
-        if (firstValidPassMs === null || ts < firstValidPassMs) firstValidPassMs = ts;
-        if (lastValidPassMs === null || ts > lastValidPassMs) lastValidPassMs = ts;
+        const isIndependent = !a.usedHint && !a.usedTranslation;
+        const isLaterDayRecall = prevDayForQ !== undefined && prevDayForQ !== dayKey;
+
+        if (isIndependent) {
+          lastIndependentCorrectAt = a.at;
+          // Evidência real de retenção/transferência: questão inédita independente OU recuperação em dia posterior
+          if (isUnseen || isLaterDayRecall) {
+            lastRetentionEvidenceAt = a.at;
+            distinctPassDaysSet.add(dayKey);
+            const ts = new Date(a.at).getTime();
+            if (firstValidPassMs === null || ts < firstValidPassMs) firstValidPassMs = ts;
+            if (lastValidPassMs === null || ts > lastValidPassMs) lastValidPassMs = ts;
+          }
+        }
         if (a.firstAttempt) firstTryCorrect++;
-        if (isUnseen && !a.usedHint) unseenCorrectQIds.add(a.questionId);
+        if (isUnseen && isIndependent) unseenCorrectQIds.add(a.questionId);
       }
     }
   }
@@ -97,7 +140,7 @@ export function evaluateSkillProgress(
     if (a.correct && !a.revealedBeforeAnswer) {
       let credit = 1;
       if (a.usedHint) credit -= 0.25;
-      if (a.usedTranslation) credit -= 0.15;
+      if (a.usedTranslation) credit -= 0.2;
       if (!a.firstAttempt) credit -= 0.2;
       weightedHits += Math.max(0.25, credit);
     }
@@ -107,16 +150,18 @@ export function evaluateSkillProgress(
   const distinctDays = distinctDaysSet.size;
   const distinctPassDays = distinctPassDaysSet.size;
   const unseenCorrect = unseenCorrectQIds.size;
-  const lastReviewedAt = rel[rel.length - 1].at;
-  const daysSince = Math.max(0, Math.floor((now.getTime() - new Date(lastReviewedAt).getTime()) / 86400000));
+
+  // Data de referência para decaimento: SEMPRE baseada em evidência válida (JAMAIS em resposta revelada!)
+  const evidenceAnchorAt = lastRetentionEvidenceAt || lastIndependentCorrectAt || lastValidAttemptAt!;
+  const daysSince = Math.max(0, Math.floor((now.getTime() - new Date(evidenceAnchorAt).getTime()) / 86400000));
   const passSpanDays =
     firstValidPassMs !== null && lastValidPassMs !== null
       ? Math.max(0, Math.floor((lastValidPassMs - firstValidPassMs) / 86400000))
       : 0;
 
-  // Estágio de retenção (Seção 11: distingue memória imediata, reconhecimento, retenção, transferência e domínio sustentado)
+  // Estágio de retenção (Seção 11 & Seção 5)
   let retentionStage: RetentionStage = 'none';
-  if (correctCount === 0) {
+  if (correctCount === 0 || !lastIndependentCorrectAt) {
     retentionStage = 'none';
   } else if (
     accuracyPct >= thresholds.masteryFrom &&
@@ -155,22 +200,26 @@ export function evaluateSkillProgress(
     retentionIntervalDays = RETENTION_LADDER_DAYS[0]; // 1 dia
   }
 
+  // Harmoniza expiração de domínio com os intervalos reais de retenção (30d/60d/90d não expiram antes do prazo!)
+  const decayGraceDays = Math.max(7, Math.round(retentionIntervalDays * 0.5));
+  const overdueLimitDays = retentionIntervalDays + decayGraceDays;
+
   let status: SkillStatus;
-  if (rel.length === 1 && accuracyPct >= thresholds.reviewBelow) {
+  if (valid.length === 1 && accuracyPct >= thresholds.reviewBelow) {
     status = 'introduced';
   } else if (accuracyPct < thresholds.reviewBelow) {
     status = 'needs_review';
-  } else if (unseenCorrect === 0 && rel.length >= 2) {
-    // Acertou apenas repetindo questão já vista ou sempre com dica: evidência independente insuficiente!
+  } else if (unseenCorrect === 0 && valid.length >= 2) {
+    // Acertou apenas repetindo questão já vista ou com dica/tradução: evidência independente insuficiente!
     status = 'insufficient_evidence';
   } else if (
     accuracyPct >= thresholds.masteryFrom &&
     distinctDays >= thresholds.minDistinctDays &&
     unseenCorrect >= thresholds.minUnseenAttempts
   ) {
-    status = daysSince >= Math.min(28, retentionIntervalDays) ? 'needs_review' : 'mastered';
-  } else if (accuracyPct >= 75 && rel.length >= 3 && unseenCorrect >= 2) {
-    status = daysSince >= 18 ? 'needs_review' : 'consolidating';
+    status = daysSince >= overdueLimitDays ? 'needs_review' : 'mastered';
+  } else if (accuracyPct >= 75 && valid.length >= 3 && unseenCorrect >= 2) {
+    status = daysSince >= Math.max(18, overdueLimitDays) ? 'needs_review' : 'consolidating';
   } else {
     status = daysSince >= 14 ? 'needs_review' : 'learning';
   }
@@ -180,7 +229,7 @@ export function evaluateSkillProgress(
     (retentionIntervalDays > 0 && daysSince >= retentionIntervalDays);
 
   const nextRecommendedAt = new Date(
-    new Date(lastReviewedAt).getTime() + (status === 'needs_review' ? 0 : retentionIntervalDays) * 86400000
+    new Date(evidenceAnchorAt).getTime() + (status === 'needs_review' ? 0 : retentionIntervalDays) * 86400000
   ).toISOString();
 
   return {
@@ -192,7 +241,11 @@ export function evaluateSkillProgress(
     distinctDays,
     unseenCorrect,
     accuracyPct,
-    lastReviewedAt,
+    lastReviewedAt: lastValidAttemptAt,
+    lastInteractionAt,
+    lastValidAttemptAt,
+    lastIndependentCorrectAt,
+    lastRetentionEvidenceAt,
     nextRecommendedAt,
     retentionStage,
     retentionIntervalDays,

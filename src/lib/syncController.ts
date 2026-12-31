@@ -1,9 +1,29 @@
 import type { AppState } from '../types';
 import { mergeAppStates } from './syncMerge';
 
+export interface CloudPullResult {
+  payload: Partial<AppState> | null;
+  updatedAt: string | null;
+  rev?: number;
+}
+
+export type CloudPushResult =
+  | {
+      ok: true;
+      rev?: number;
+      updatedAt?: string | null;
+    }
+  | {
+      ok: false;
+      conflict: true;
+      payload?: Partial<AppState> | null;
+      updatedAt?: string | null;
+      rev: number;
+    };
+
 export interface CloudAdapter {
-  pull: () => Promise<{ payload: Partial<AppState> | null; updatedAt: string | null }>;
-  push: (state: AppState) => Promise<void>;
+  pull: () => Promise<CloudPullResult>;
+  push: (state: AppState, expectedRev: number) => Promise<CloudPushResult | void>;
 }
 
 export interface SyncCoordinatorHooks {
@@ -22,15 +42,34 @@ export interface SyncRunOutcome {
   pushed: boolean;
   pulled: boolean;
   mergedLocalEditsDuringFlight: boolean;
+  conflictRetries: number;
+  remoteRev: number;
+}
+
+const MAX_CAS_RETRIES = 8;
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v)).join(',')}]`;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(',')}}`;
+}
+
+function statesEqualIgnoringRev(a: AppState, b: AppState): boolean {
+  const { rev: _ra, ...restA } = a;
+  const { rev: _rb, ...restB } = b;
+  return canonicalJson(restA) === canonicalJson(restB);
 }
 
 /**
- * Coordenador serializado (single-flight) de sincronização multi-dispositivo (Seção 7.4):
- * - Impede requisições simultâneas conflitantes ou respostas fora de ordem.
- * - Sempre reconcilia contra o estado local MAIS RECENTE após o pull (edições feitas
- *   enquanto a rede responde nunca desaparecem).
- * - Se ocorrer mutação local durante o push, executa automaticamente um novo ciclo até convergir.
- * - Nunca reporta 'synced' quando há falha real de persistência local.
+ * Coordenador serializado (single-flight) com controle atômico de concorrência CAS (Seção 1):
+ * - Serializa operações dentro do dispositivo (evita chamadas paralelas e respostas fora de ordem).
+ * - Envia `expectedRev` ao remoto; se outro dispositivo gravou concorrentemente, recebe `conflict: true`,
+ *   reconcilia contra o estado remoto mais recente + estado local mais recente e tenta novamente até convergir.
+ * - Nunca reporta 'synced' quando há falha real de persistência local ou conflito não resolvido.
  */
 export class SyncCoordinator {
   private hooks: SyncCoordinatorHooks;
@@ -38,6 +77,7 @@ export class SyncCoordinator {
   private pendingPush = false;
   private pendingPull = false;
   private lastRemoteUpdatedAt: string | null = null;
+  private lastRemoteRev = 0;
   private localMutationEpoch = 0;
 
   constructor(hooks: SyncCoordinatorHooks) {
@@ -51,6 +91,10 @@ export class SyncCoordinator {
 
   getLastRemoteUpdatedAt(): string | null {
     return this.lastRemoteUpdatedAt;
+  }
+
+  getLastRemoteRev(): number {
+    return this.lastRemoteRev;
   }
 
   async pullAndReconcile(): Promise<SyncRunOutcome> {
@@ -72,15 +116,17 @@ export class SyncCoordinator {
   }
 
   private async runLoop(): Promise<SyncRunOutcome> {
-    let lastOutcome: SyncRunOutcome = {
+    const lastOutcome: SyncRunOutcome = {
       status: 'synced',
       pushed: false,
       pulled: false,
-      mergedLocalEditsDuringFlight: false
+      mergedLocalEditsDuringFlight: false,
+      conflictRetries: 0,
+      remoteRev: this.lastRemoteRev
     };
 
     let guard = 0;
-    while ((this.pendingPull || this.pendingPush) && guard < 8) {
+    while ((this.pendingPull || this.pendingPush) && guard < 10) {
       guard++;
       const doPull = this.pendingPull;
       const doPush = this.pendingPush;
@@ -99,57 +145,114 @@ export class SyncCoordinator {
 
       try {
         const epochBeforePull = this.localMutationEpoch;
-        const { payload: cloud, updatedAt: remoteTs } = await this.hooks.adapter.pull();
-        const latestLocal = this.hooks.getLocalState();
-        const editedDuringPull = this.localMutationEpoch !== epochBeforePull;
+        const pulled = await this.hooks.adapter.pull();
+        lastOutcome.pulled = lastOutcome.pulled || doPull || true;
 
-        if (cloud) {
-          const hydratedRemote = this.hooks.hydrate(cloud);
-          const merged = mergeAppStates(latestLocal, hydratedRemote);
+        let remotePayload = pulled.payload;
+        let remoteUpdatedAt = pulled.updatedAt;
+        let expectedRev = typeof pulled.rev === 'number' ? pulled.rev : (remotePayload?.rev ?? 0);
+
+        if (this.localMutationEpoch !== epochBeforePull) {
+          lastOutcome.mergedLocalEditsDuringFlight = true;
+        }
+
+        // Loop atômico de reconciliação + CAS push (trata conflito real entre 2+ dispositivos!)
+        let casAttempt = 0;
+        let committed = false;
+
+        while (casAttempt < MAX_CAS_RETRIES) {
+          casAttempt++;
+          const latestLocal = this.hooks.getLocalState();
           const hadOfflinePending = this.hooks.hasPendingOfflineFlag();
-          const differsFromRemote =
-            doPush || hadOfflinePending || JSON.stringify(merged) !== JSON.stringify(hydratedRemote);
 
-          // Sempre commita o estado reconciliado usando o local MAIS RECENTE
-          this.hooks.commitMergedState(merged);
-          lastOutcome.pulled = lastOutcome.pulled || doPull || true;
-          lastOutcome.mergedLocalEditsDuringFlight =
-            lastOutcome.mergedLocalEditsDuringFlight || editedDuringPull;
+          let candidateToPush: AppState;
+          let needsPush = false;
 
-          if (differsFromRemote) {
-            const epochBeforePush = this.localMutationEpoch;
-            await this.hooks.adapter.push(merged);
-            this.lastRemoteUpdatedAt = merged.updatedAt;
-            lastOutcome.pushed = true;
+          if (remotePayload) {
+            const hydratedRemote = this.hooks.hydrate(remotePayload);
+            const merged = mergeAppStates(latestLocal, hydratedRemote);
+            const differsFromRemote =
+              doPush ||
+              hadOfflinePending ||
+              casAttempt > 1 ||
+              !statesEqualIgnoringRev(merged, hydratedRemote);
 
-            if (this.localMutationEpoch !== epochBeforePush) {
-              // O usuário editou localmente ENQUANTO o push estava em andamento -> agenda nova rodada!
-              this.pendingPush = true;
-              lastOutcome.mergedLocalEditsDuringFlight = true;
-              continue;
+            candidateToPush = {
+              ...merged,
+              rev: expectedRev + (differsFromRemote ? 1 : 0)
+            };
+            this.hooks.commitMergedState(
+              differsFromRemote ? candidateToPush : { ...merged, rev: expectedRev }
+            );
+            needsPush = differsFromRemote;
+          } else {
+            candidateToPush = {
+              ...latestLocal,
+              rev: expectedRev + 1,
+              updatedAt: latestLocal.updatedAt || new Date().toISOString()
+            };
+            needsPush = true;
+          }
+
+          if (!needsPush) {
+            this.lastRemoteRev = expectedRev;
+            this.lastRemoteUpdatedAt = remoteUpdatedAt || candidateToPush.updatedAt;
+            lastOutcome.remoteRev = expectedRev;
+            this.hooks.setPendingOfflineFlag(false);
+            committed = true;
+            break;
+          }
+
+          const epochBeforePush = this.localMutationEpoch;
+          const pushRes = await this.hooks.adapter.push(candidateToPush, expectedRev);
+
+          if (pushRes && pushRes.ok === false && pushRes.conflict === true) {
+            // Conflito CAS real detectado: outro dispositivo gravou entre nosso pull e nosso push!
+            lastOutcome.conflictRetries++;
+            if (pushRes.payload !== undefined) {
+              remotePayload = pushRes.payload;
+              remoteUpdatedAt = pushRes.updatedAt ?? null;
+              expectedRev = pushRes.rev;
+            } else {
+              // Se o servidor não devolveu payload no conflito, faz nova leitura explícita
+              const freshPull = await this.hooks.adapter.pull();
+              remotePayload = freshPull.payload;
+              remoteUpdatedAt = freshPull.updatedAt;
+              expectedRev = typeof freshPull.rev === 'number' ? freshPull.rev : pushRes.rev;
+            }
+            continue;
+          }
+
+          const confirmedRev =
+            pushRes && pushRes.ok === true && typeof pushRes.rev === 'number'
+              ? pushRes.rev
+              : expectedRev + 1;
+          this.lastRemoteRev = confirmedRev;
+          this.lastRemoteUpdatedAt =
+            (pushRes && pushRes.ok === true && pushRes.updatedAt) || candidateToPush.updatedAt;
+          lastOutcome.remoteRev = confirmedRev;
+          lastOutcome.pushed = true;
+
+          // Atualiza o rev local confirmado sem sobrescrever mutações feitas durante o voo
+          if (this.localMutationEpoch === epochBeforePush) {
+            const currentLocal = this.hooks.getLocalState();
+            if ((currentLocal.rev || 0) !== confirmedRev) {
+              this.hooks.commitMergedState({ ...currentLocal, rev: confirmedRev });
             }
             this.hooks.setPendingOfflineFlag(false);
           } else {
-            this.lastRemoteUpdatedAt = remoteTs || hydratedRemote.updatedAt;
-            this.hooks.setPendingOfflineFlag(false);
-          }
-        } else {
-          // Nuvem ainda vazia: envia estado local atual
-          const toPush: AppState = {
-            ...latestLocal,
-            updatedAt: latestLocal.updatedAt || new Date().toISOString()
-          };
-          const epochBeforePush = this.localMutationEpoch;
-          await this.hooks.adapter.push(toPush);
-          this.lastRemoteUpdatedAt = toPush.updatedAt;
-          lastOutcome.pushed = true;
-
-          if (this.localMutationEpoch !== epochBeforePush) {
+            // O usuário editou localmente ENQUANTO o push estava em andamento -> nova rodada!
             this.pendingPush = true;
             lastOutcome.mergedLocalEditsDuringFlight = true;
-            continue;
           }
-          this.hooks.setPendingOfflineFlag(false);
+          committed = true;
+          break;
+        }
+
+        if (!committed) {
+          // Excedeu MAX_CAS_RETRIES por contenção extrema
+          this.hooks.setPendingOfflineFlag(true);
+          return { ...lastOutcome, status: 'error' };
         }
 
         lastOutcome.status = this.hooks.hasLocalStorageError?.() ? 'storage_error' : 'synced';

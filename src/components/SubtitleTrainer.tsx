@@ -21,6 +21,7 @@ import {
   BookMarked
 } from 'lucide-react';
 import type {
+  ActiveTimeSegment,
   CefrLevel,
   DeckName,
   LexiconStatus,
@@ -106,6 +107,9 @@ export function SubtitleTrainer({
   const [lookupsCount, setLookupsCount] = useState(0);
   const [activeElapsedSec, setActiveElapsedSec] = useState(0);
   const sceneStartedAtRef = useRef<string | null>(null);
+  const completedSegmentsRef = useRef<ActiveTimeSegment[]>([]);
+  const openSegmentStartRef = useRef<string | null>(null);
+  const everUsedPtRef = useRef<boolean>(false);
 
   // 3 modos de legenda PT: Visível -> Borrada -> Oculta + Loop da fala (L)
   const [ptMode, setPtMode] = useState<PtDisplayMode>(() => {
@@ -134,6 +138,8 @@ export function SubtitleTrainer({
       setFinished(false);
       setLineIdx(0);
       setAnswers({});
+      resetActiveSegments();
+      recordedRunRef.current = false;
     }
   }, [initialLevelFilter]);
 
@@ -154,14 +160,35 @@ export function SubtitleTrainer({
     };
   }, []);
 
+  const closeActiveSegment = () => {
+    if (!openSegmentStartRef.current) return;
+    const endedAt = new Date().toISOString();
+    const startMs = new Date(openSegmentStartRef.current).getTime();
+    const endMs = new Date(endedAt).getTime();
+    if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
+      completedSegmentsRef.current = [
+        ...completedSegmentsRef.current,
+        { startedAt: openSegmentStartRef.current, endedAt }
+      ];
+    }
+    openSegmentStartRef.current = null;
+  };
+
+  const resetActiveSegments = () => {
+    openSegmentStartRef.current = null;
+    completedSegmentsRef.current = [];
+    sceneStartedAtRef.current = null;
+    everUsedPtRef.current = false;
+    setActiveElapsedSec(0);
+  };
+
   const applyPassMode = (mode: PassMode) => {
     setPassMode(mode);
     setPlaying(false);
     setFinished(false);
     setLineIdx(0);
     setAnswers({});
-    setActiveElapsedSec(0);
-    sceneStartedAtRef.current = null;
+    resetActiveSegments();
     recordedRunRef.current = false;
     window.speechSynthesis?.cancel();
     if (mode === 1) {
@@ -365,18 +392,55 @@ export function SubtitleTrainer({
     };
   }, [playing, lineIdx, scene, wpm, withVoice, loopLine, loopTick]);
 
-  // Cronômetro real da cena (Seção 7.5): conta apenas segundos ativos visíveis (nunca grava 5 min fixos)
+  // Marca permanentemente (sticky) se tradução PT foi exibida ou espiada durante esta rodada
+  useEffect(() => {
+    if ((playing || hasStarted) && (ptMode === 'visible' || peekCurrent || (showFullScript && ptMode !== 'hidden'))) {
+      everUsedPtRef.current = true;
+    }
+  }, [playing, hasStarted, ptMode, peekCurrent, showFullScript]);
+
+  // Cronômetro real por segmentos ativos (Seção 3): abre/fecha segmentos em play, pausa e visibilidade de aba!
   useEffect(() => {
     const shouldTick = playing || (finished && shuffledQuestions.length > 0 && !recordedRunRef.current);
-    if (!shouldTick) return;
-    if (!sceneStartedAtRef.current) {
-      sceneStartedAtRef.current = new Date().toISOString();
+    if (!shouldTick) {
+      closeActiveSegment();
+      return;
     }
+    const nowIso = new Date().toISOString();
+    if (!sceneStartedAtRef.current) sceneStartedAtRef.current = nowIso;
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+      if (!openSegmentStartRef.current) openSegmentStartRef.current = nowIso;
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        closeActiveSegment();
+      } else if (!openSegmentStartRef.current) {
+        openSegmentStartRef.current = new Date().toISOString();
+      }
+    };
+    const onBlur = () => closeActiveSegment();
+    const onFocus = () => {
+      if (document.visibilityState === 'visible' && !openSegmentStartRef.current) {
+        openSegmentStartRef.current = new Date().toISOString();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+
     const id = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (!openSegmentStartRef.current) openSegmentStartRef.current = new Date().toISOString();
       setActiveElapsedSec((sec) => Math.min(3600, sec + 1));
     }, 1000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
+      closeActiveSegment();
+    };
   }, [playing, finished, shuffledQuestions.length]);
 
   const startScene = () => {
@@ -389,7 +453,7 @@ export function SubtitleTrainer({
     }
     if (lineIdx >= scene.lines.length - 1) {
       setLineIdx(0);
-      setActiveElapsedSec(0);
+      resetActiveSegments();
       sceneStartedAtRef.current = new Date().toISOString();
       recordedRunRef.current = false;
     }
@@ -403,8 +467,7 @@ export function SubtitleTrainer({
     setLoopLine(false);
     setLineIdx(0);
     setLookupsCount(0);
-    setActiveElapsedSec(0);
-    sceneStartedAtRef.current = null;
+    resetActiveSegments();
     setAnswers({});
     setClickedWord('');
     recordedRunRef.current = false;
@@ -419,8 +482,7 @@ export function SubtitleTrainer({
     setShowFullScript(false);
     setLineIdx(0);
     setLookupsCount(0);
-    setActiveElapsedSec(0);
-    sceneStartedAtRef.current = null;
+    resetActiveSegments();
     setAnswers({});
     setClickedWord('');
     recordedRunRef.current = false;
@@ -445,6 +507,7 @@ export function SubtitleTrainer({
     });
     setLineIdx(0);
     setLookupsCount(0);
+    resetActiveSegments();
     setHasStarted(false);
     setFinished(false);
     setPlaying(false);
@@ -474,6 +537,7 @@ export function SubtitleTrainer({
 
     setPlaying(false);
     window.speechSynthesis?.cancel();
+    everUsedPtRef.current = true;
     setLookupsCount((c) => c + 1);
     setClickedWord(clean);
     setWordLookup(null);
@@ -526,6 +590,8 @@ export function SubtitleTrainer({
     if (recordedRunRef.current) return;
     if (score) {
       recordedRunRef.current = true;
+      closeActiveSegment();
+      const segs = [...completedSegmentsRef.current];
       onRecordSubtitle({
         sceneId: scene.id,
         title: scene.title,
@@ -535,7 +601,9 @@ export function SubtitleTrainer({
         comprehensionPct: score.pct,
         lookupsCount,
         elapsedSec: activeElapsedSec,
-        startedAt: sceneStartedAtRef.current || undefined
+        startedAt: segs[0]?.startedAt || sceneStartedAtRef.current || undefined,
+        activeSegments: segs.length ? segs : undefined,
+        usedTranslationSupport: everUsedPtRef.current
       });
       if (score.pct >= 75) {
         onNotify(`Cena concluída com ${score.pct}% de compreensão · ${wpm} WPM validado.`);
@@ -544,6 +612,8 @@ export function SubtitleTrainer({
       }
     } else if (finished && shuffledQuestions.length === 0) {
       recordedRunRef.current = true;
+      closeActiveSegment();
+      const segs = [...completedSegmentsRef.current];
       onRecordSubtitle({
         sceneId: scene.id,
         title: scene.title,
@@ -553,7 +623,9 @@ export function SubtitleTrainer({
         comprehensionPct: null,
         lookupsCount,
         elapsedSec: activeElapsedSec,
-        startedAt: sceneStartedAtRef.current || undefined
+        startedAt: segs[0]?.startedAt || sceneStartedAtRef.current || undefined,
+        activeSegments: segs.length ? segs : undefined,
+        usedTranslationSupport: everUsedPtRef.current
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

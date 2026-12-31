@@ -192,7 +192,11 @@ export interface SkillProgress {
   distinctDays: number;
   unseenCorrect: number;
   accuracyPct: number;
-  lastReviewedAt: string | null;
+  lastReviewedAt: string | null; // última tentativa válida (nunca atualizada por resposta revelada!)
+  lastInteractionAt?: string | null; // qualquer interação, inclusive resposta revelada
+  lastValidAttemptAt?: string | null; // última tentativa sem revelar gabarito
+  lastIndependentCorrectAt?: string | null; // último acerto sem dica, sem tradução e sem revelar
+  lastRetentionEvidenceAt?: string | null; // última evidência real de retenção/transferência
   nextRecommendedAt: string | null;
   retentionStage?: RetentionStage;
   retentionIntervalDays?: number;
@@ -268,6 +272,11 @@ export interface ImmersionRecord {
   updatedAt: string;
 }
 
+export interface ActiveTimeSegment {
+  startedAt: string; // ISO timestamp
+  endedAt: string; // ISO timestamp
+}
+
 export interface ReadingHistoryEntry {
   id: string;
   textId: string;
@@ -275,11 +284,13 @@ export interface ReadingHistoryEntry {
   level: string;
   wordCount: number;
   elapsedSec: number;
+  activeSegments?: ActiveTimeSegment[];
   presentationWpm: number;
   comprehensionPct: number | null; // null se não havia quiz ou não respondeu
   verifiedWpm: number | null; // somente quando comprehensionPct >= 75
   lookupsCount: number;
   mode: 'intensive' | 'extensive' | 'no_translation' | 'focus';
+  usedTranslationSupport?: boolean;
   at: string;
 }
 
@@ -295,8 +306,19 @@ export interface SubtitleHistoryEntry {
   lookupsCount: number;
   elapsedSec?: number;
   startedAt?: string;
+  activeSegments?: ActiveTimeSegment[];
+  usedTranslationSupport?: boolean; // sticky: true se PT foi exibido/espiado em qualquer momento da rodada
   at: string;
 }
+
+export type AudioPlaybackState = 'not_started' | 'started' | 'partial' | 'completed' | 'failed';
+export type ListeningEvidenceClassification =
+  | 'independent'
+  | 'assisted'
+  | 'no_audio'
+  | 'partial_audio'
+  | 'audio_failed'
+  | 'repeat';
 
 export interface ListeningHistoryEntry {
   id: string;
@@ -305,13 +327,36 @@ export interface ListeningHistoryEntry {
   level: CefrLevel;
   passNumber: 1 | 2 | 3;
   elapsedSec: number;
+  activeSegments?: ActiveTimeSegment[];
   comprehensionPct: number | null;
-  independentListening: boolean; // true APENAS se respondeu sem transcrição visível
+  independentListening: boolean; // true APENAS se áudio foi concluído, sem transcrição, sem tradução e não for repetição
   usedTranscript: boolean;
   usedTranslation: boolean;
+  audioState?: AudioPlaybackState;
+  audioProgressPct?: number;
+  audioPlayedSec?: number;
+  isRepeat?: boolean;
+  evidenceClassification?: ListeningEvidenceClassification;
   lookupsCount: number;
   audioSource: 'synthetic' | 'local_file';
   at: string;
+}
+
+export interface ArchivedDailyEffort {
+  timedMin: number;
+  manualMin: number;
+  independentMin: number;
+  immersionMin: number;
+  plannedMin: number;
+  studyMin: number;
+}
+
+export interface ArchivedSkillSummary {
+  attempts: number;
+  validAttempts: number;
+  correct: number;
+  unseenCorrect: number;
+  lastValidAt?: string;
 }
 
 export interface HistoricalRollup {
@@ -326,6 +371,9 @@ export interface HistoricalRollup {
   archivedWordsRead: number;
   archivedSubtitles: number;
   archivedListening: number;
+  archivedRecordIds?: Record<string, true>; // `${bucket}::${recordId}` confirmados no IndexedDB (idempotência e merge!)
+  archivedDailyByDate?: Record<string, ArchivedDailyEffort>; // totais preservados por data sem dupla contagem
+  archivedBySkill?: Record<string, ArchivedSkillSummary>; // totais preservados por competência
   lastArchivedAt?: string;
 }
 

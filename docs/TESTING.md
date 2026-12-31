@@ -13,10 +13,14 @@ npm ci
 # Checagem estrita de tipos TypeScript (zero erros tolerados)
 npm run typecheck
 
-# Suíte completa unitária, P0, editorial e simulação anual (7 arquivos · 78 testes)
+# Suíte completa unitária, P0, Quality Gate, editorial e simulação anual (8 arquivos · 89 testes)
 npm test
 
-# Suíte E2E isolada em Chrome Headless (sem tocar no Supabase de produção — 8 fluxos completos)
+# Instalar navegador Chromium gerenciado pelo Playwright (apenas na 1ª vez ou em ambientes sem Chrome/Edge local)
+npx playwright install chromium
+
+# Suíte E2E comportamental isolada (sem tocar no Supabase de produção — 8 fluxos completos)
+# Opcional: PLAYWRIGHT_CHANNEL=chromium | chrome | msedge
 npm run test:e2e
 
 # Build de produção (TypeScript + Vite com code-splitting sem avisos de chunk)
@@ -25,10 +29,11 @@ npm run build
 
 ---
 
-## 2. Catálogo da Suíte Vitest (7 Arquivos · 78 Testes)
+## 2. Catálogo da Suíte Vitest (8 Arquivos · 89 Testes)
 
 | Arquivo | Testes | O que valida |
 |---|---:|---|
+| `src/tests/releaseQualityGate.test.ts` | **11** | **Final Release Quality Gate (Seções 1–7):** concorrência CAS real entre 2 coordenadores puxando o mesmo `rev` (notas distintas + eventos 20m+30m=50m + contenção extrema sem falso `synced`); 2.501+2.501=5.002 tentativas sem truncamento prévio + arquivamento somente após confirmação do IndexedDB + falha de IDB preservando 100% + idempotência + arquivamento disjunto entre dispositivos + eventos arquivados sem dupla contagem; 2 min ativos em intervalo de 10 min corridos = exatamente 2 min + deduplicação de sobreposição + virada da meia-noite `America/Sao_Paulo`; matriz completa do `ListeningLab` (`no_audio`, `partial_audio`, `audio_failed`, `assisted`, `repeat`, `independent`); motor de retenção (resposta revelada nunca promove `needs_review → consolidating`, escada 30d/60d/90d sem teto de 28d, exclusão de `usedTranslation` de domínio independente). |
 | `src/tests/coreRules.test.ts` | **32** | Calendário 2027 (313 sessões, 52 domingos livres, 12 check-ups, `.ics` determinístico); cronômetro global por timestamps; FSRS-5 (`R(t,S)`, controlador de carga, prioridade de atraso, suspensão); embaralhamento determinístico; motor adaptativo; livro-razão de tempo (5 etapas = 60m, deduplicação de sobreposição); sync multi-dispositivo idempotente; hidratação de baralho vazio; validação estrita de backup JSON v7 (+ EPUBs); diagnóstico 3 níveis; deduplicação lexical; sentidos independentes; Decodificador; 4 modos i18n; pausas planejadas; regressão de exclusão de eventos. |
 | `src/tests/p0Reliability.test.ts` | **14** | **Regressão completa da Master Spec Final (7.1–7.8 & Seção 11):** classificação estritamente baseada em evidências (0% em C1 nunca retorna B2; parcial <50%; multinível; irregular; reteste); desfazer revisão Anki consistente após sync multi-dispositivo (`cardRev` + `deletedReviewLogIds`); tombstones e LWW para pausas, caixa de entrada, textos próprios, etapas desmarcadas, notas limpas, quizzes resetados e `paragraphIndex`; `SyncCoordinator` single-flight (edições durante pull/push lentos, offline e `storage_error`); tempo real em Legendas sem fabricar 5m; compactação de histórico com `historicalRollup` + backup v7; motor de retenção espaçada de habilidades (`1→3→7→14→30→60→90d` + `insufficient_evidence`). |
 | `src/tests/annualSimulation.test.ts` | **13** | **Simulação Anual de 365 dias com 13 perfis realistas:** (1) Consistente 60m; (2) Express 25m; (3) Dificuldade gramatical (`unless`); (4) Sobrecarga Anki (42 vencidos); (5) Retorno após 10 dias de ausência; (6) Dois dispositivos PC+Celular+Offline; (7) Acelerado B1 + feedback `too_easy`; (8) Sentidos independentes + backup v7 + EPUB; (9) Irregular com pausas + reteste Forma B 100% inédito; (10) Dificuldade auditiva (independente vs. com transcrição); (11) Importador pesado e saturação de histórico via `historicalRollup`; (12) Focado em Jogos (52 cenários) + Sem Tradução (30) + transferência sustentada; (13) Focado em Leitura extensiva sem duplicação de tempo sobreposto. |
@@ -39,15 +44,15 @@ npm run build
 
 ---
 
-## 3. Suíte E2E Isolada em Navegador Real (`e2e/app.spec.ts` · 8 Fluxos)
+## 3. Suíte E2E Comportamental Isolada em Navegador Real (`e2e/app.spec.ts` · 8 Fluxos)
 
-Executada contra servidor local isolado (`http://127.0.0.1:4179`) com `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` e `VITE_SYNC_SECRET` zerados — **nunca grava nem altera o estado pessoal em nuvem**:
+Executada contra servidor local isolado (`http://127.0.0.1:4179`) com `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` e `VITE_SYNC_SECRET` zerados — **nunca grava nem altera o estado pessoal em nuvem**. A configuração (`playwright.config.ts`) detecta automaticamente Chrome/Edge local quando instalado e faz fallback para o Chromium gerenciado pelo Playwright (`npx playwright install chromium` ou `PLAYWRIGHT_CHANNEL=chromium`):
 
 1. Primeiro acesso, zero `console.error`/`pageerror`, zero marca `"Lexis"` e navegação pelos 6 hubs.
-2. Fluxo Hoje: alternância Padrão/Express e Cronômetro Global persistente ao navegar entre módulos.
-3. Vocabulário: Anki FSRS (virar cartão, avaliar, desfazer revisão e alternar previsão `7d/14d/30d`).
-4. Praticar: Treino Sem Tradução, Laboratório de Jogos (52 cenários) e Avaliações Mensais Forma A → Forma B.
-5. Aprender: Árvore (48), Tech & Dados (20 módulos), Decodificador de Frases e Trilha 2027 (`.ics`).
-6. Imersão: Laboratório Auditivo (32 atividades + aviso de voz sintética + conclusão independente sem texto), Legendas com `Tempo real:` e História Contínua.
-7. Captura Inteligente (análise lexical + sinal `unless`), Busca Global (`Ctrl+K`), Configurações (Guia `Como usar o site`) e Tema Escuro (`html.night`).
+2. Fluxo Hoje: cronômetro global sobrevive à troca de módulos, pausa e recarregamento completo da página (`localStorage`).
+3. Vocabulário: Anki FSRS (virar, avaliar, desfazer revisão, validar `reviewLogs=0` e `deletedReviewLogIds>=1` pós-reload, e alternar previsão `14d/30d`).
+4. Praticar: Treino Sem Tradução valida persistência sticky do apoio PT (abrir e ocultar PT mantém `Com PT: .../1`, `Sem PT: 0/0` e `usedTranslation: true`), Laboratório de Jogos (52) e Avaliações Forma B.
+5. Aprender: Árvore (48), Tech & Dados (20), Decodificador de Frases e criação/exclusão permanente de Pausa na Trilha (tombstone sobrevive ao reload).
+6. Imersão: Laboratório Auditivo testa caso negativo (responder sem áudio → `Sem áudio reproduzido`, `Independentes: 0`, `elapsedSec: 0`) e caso positivo (upload de arquivo WAV real + reprodução até `ended` → `Escuta independente validada`, `Independentes: 1`), Leitor conclui sem fabricar tempo (`elapsedSec: 0`) e Legendas exibe `Tempo real:`.
+7. Captura Inteligente (`unless`), Busca Global (`Ctrl+K`), Evolução (filtros `Hoje` / `Mês (30d)` e métricas auditivas), Configurações (`Como usar o site`) e Tema Escuro (`html.night`).
 8. Responsividade Mobile (`390×844`): **zero overflow horizontal** (`scrollWidth <= innerWidth + 2`) em todos os 6 hubs.

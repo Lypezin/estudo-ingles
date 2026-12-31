@@ -14,15 +14,18 @@ import {
   ArrowRight
 } from 'lucide-react';
 import type {
+  ActiveTimeSegment,
   AppState,
+  AudioPlaybackState,
   CefrLevel,
   DeckName,
   ErrorCause,
+  ListeningEvidenceClassification,
   ListeningHistoryEntry,
   SRSCard
 } from '../types';
 import { LISTENING_ACTIVITIES, type ListeningActivity } from '../data/listeningLab';
-import { shuffleOptionsWithAnswer, speakEnglish } from '../lib/utils';
+import { shuffleOptionsWithAnswer } from '../lib/utils';
 
 interface Props {
   state: AppState;
@@ -59,6 +62,39 @@ type ListeningPass = 1 | 2 | 3;
 
 const RATES = [0.75, 0.85, 0.95, 1.0, 1.15];
 
+const AUDIO_STATE_LABELS: Record<AudioPlaybackState, { label: string; cls: string }> = {
+  not_started: { label: 'Áudio não iniciado', cls: 'b-neutral' },
+  started: { label: 'Reprodução iniciada', cls: 'b-game' },
+  partial: { label: 'Reprodução parcial', cls: 'b-game' },
+  completed: { label: 'Áudio concluído', cls: 'b-ok' },
+  failed: { label: 'Falha de áudio', cls: 'b-exam' }
+};
+
+export function classifyListeningEvidence(params: {
+  audioState: AudioPlaybackState;
+  everUsedTranscript: boolean;
+  everUsedTranslation: boolean;
+  isRepeat: boolean;
+}): { classification: ListeningEvidenceClassification; independentListening: boolean } {
+  const { audioState, everUsedTranscript, everUsedTranslation, isRepeat } = params;
+  if (audioState === 'failed') {
+    return { classification: 'audio_failed', independentListening: false };
+  }
+  if (audioState === 'not_started') {
+    return { classification: 'no_audio', independentListening: false };
+  }
+  if (audioState === 'started' || audioState === 'partial') {
+    return { classification: 'partial_audio', independentListening: false };
+  }
+  if (everUsedTranscript || everUsedTranslation) {
+    return { classification: 'assisted', independentListening: false };
+  }
+  if (isRepeat) {
+    return { classification: 'repeat', independentListening: false };
+  }
+  return { classification: 'independent', independentListening: true };
+}
+
 export function ListeningLabModule({
   state,
   currentLevel = 'A1',
@@ -72,17 +108,31 @@ export function ListeningLabModule({
   const [passMode, setPassMode] = useState<ListeningPass>(1);
   const [rate, setRate] = useState<number>(state.settings.audioRate || 0.92);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [usedTranscript, setUsedTranscript] = useState(false);
-  const [usedTranslation, setUsedTranslation] = useState(false);
+
+  // Estado real de reprodução auditiva (Seção 4)
+  const [audioState, setAudioState] = useState<AudioPlaybackState>('not_started');
+  const [audioProgressPct, setAudioProgressPct] = useState<number>(0);
+  const [audioPlayedSec, setAudioPlayedSec] = useState<number>(0);
+
+  // Flags sticky permanentes durante a tentativa (voltar à Passada 1 NÃO limpa apoio já aberto!)
+  const [everUsedTranscript, setEverUsedTranscript] = useState(false);
+  const [everUsedTranslation, setEverUsedTranslation] = useState(false);
+
   const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [completedClassification, setCompletedClassification] = useState<ListeningEvidenceClassification | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [timerActive, setTimerActive] = useState(false);
   const [localAudioUrl, setLocalAudioUrl] = useState<string>('');
   const [localAudioName, setLocalAudioName] = useState<string>('');
 
   const recordedRef = useRef(false);
+  const stoppedManuallyRef = useRef(false);
   const qStartRef = useRef<number>(Date.now());
   const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const activeSegmentsRef = useRef<ActiveTimeSegment[]>([]);
+  const openSegStartRef = useRef<string | null>(null);
+  const synthStartMsRef = useRef<number>(0);
+  const synthTickRef = useRef<number | null>(null);
 
   const visibleActivities = useMemo(
     () =>
@@ -94,6 +144,11 @@ export function ListeningLabModule({
 
   const active: ListeningActivity =
     visibleActivities[activityIdx % Math.max(1, visibleActivities.length)] || LISTENING_ACTIVITIES[0];
+
+  const isRepeatActivity = useMemo(
+    () => (state.listeningHistory || []).some((h) => h.activityId === active.id),
+    [state.listeningHistory, active.id]
+  );
 
   const shuffledQuestions = useMemo(
     () =>
@@ -107,44 +162,88 @@ export function ListeningLabModule({
   const listeningStats = useMemo(() => {
     const list = state.listeningHistory || [];
     const independent = list.filter((x) => x.independentListening);
-    const withSupport = list.filter((x) => !x.independentListening);
+    const assisted = list.filter((x) => !x.independentListening && x.evidenceClassification !== 'no_audio');
+    const noAudio = list.filter((x) => x.evidenceClassification === 'no_audio');
     const avgIndep = independent.length
-      ? Math.round(
-          independent.reduce((s, x) => s + (x.comprehensionPct || 0), 0) / independent.length
-        )
+      ? Math.round(independent.reduce((s, x) => s + (x.comprehensionPct || 0), 0) / independent.length)
       : null;
     return {
       total: list.length,
       independentCount: independent.length,
-      withSupportCount: withSupport.length,
+      assistedCount: assisted.length,
+      noAudioCount: noAudio.length,
       avgIndep
     };
   }, [state.listeningHistory]);
 
+  const closeActiveSegment = () => {
+    if (!openSegStartRef.current) return;
+    const endedAt = new Date().toISOString();
+    const sMs = new Date(openSegStartRef.current).getTime();
+    const eMs = new Date(endedAt).getTime();
+    if (Number.isFinite(sMs) && Number.isFinite(eMs) && eMs > sMs) {
+      activeSegmentsRef.current = [...activeSegmentsRef.current, { startedAt: openSegStartRef.current, endedAt }];
+    }
+    openSegStartRef.current = null;
+  };
+
   useEffect(() => {
     return () => {
+      if (synthTickRef.current) window.clearInterval(synthTickRef.current);
       window.speechSynthesis?.cancel();
       if (localAudioUrl) URL.revokeObjectURL(localAudioUrl);
     };
   }, [localAudioUrl]);
 
-  // Cronômetro real (pausa se aba ficar oculta)
+  // Cronômetro real por segmentos ativos (pausa em aba oculta; nunca grava mínimo artificial!)
   useEffect(() => {
-    if (!timerActive || recordedRef.current) return;
+    if (!timerActive || recordedRef.current) {
+      closeActiveSegment();
+      return;
+    }
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+      if (!openSegStartRef.current) openSegStartRef.current = new Date().toISOString();
+    }
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') closeActiveSegment();
+      else if (!openSegStartRef.current) openSegStartRef.current = new Date().toISOString();
+    };
+    document.addEventListener('visibilitychange', onVis);
     const id = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (!openSegStartRef.current) openSegStartRef.current = new Date().toISOString();
       setElapsedSec((s) => Math.min(3600, s + 1));
     }, 1000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+      closeActiveSegment();
+    };
   }, [timerActive]);
 
   const resetActivityState = (nextRate?: number) => {
+    if (synthTickRef.current) window.clearInterval(synthTickRef.current);
+    stoppedManuallyRef.current = true;
     window.speechSynthesis?.cancel();
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+      try {
+        audioElRef.current.currentTime = 0;
+      } catch {
+        // ignore if media not yet loaded
+      }
+    }
+    openSegStartRef.current = null;
+    activeSegmentsRef.current = [];
     setIsSpeaking(false);
     setPassMode(1);
-    setUsedTranscript(false);
-    setUsedTranslation(false);
+    setAudioState('not_started');
+    setAudioProgressPct(0);
+    setAudioPlayedSec(0);
+    setEverUsedTranscript(false);
+    setEverUsedTranslation(false);
     setAnswers({});
+    setCompletedClassification(null);
     setElapsedSec(0);
     setTimerActive(false);
     recordedRef.current = false;
@@ -160,30 +259,98 @@ export function ListeningLabModule({
 
   const switchPass = (next: ListeningPass) => {
     setPassMode(next);
-    if (next >= 2) setUsedTranscript(true);
-    if (next >= 3) setUsedTranslation(true);
+    // Sticky: uma vez exibido o texto ou tradução nesta tentativa, nunca volta a ser "sem apoio"!
+    if (next >= 2) setEverUsedTranscript(true);
+    if (next >= 3) setEverUsedTranslation(true);
   };
 
   const playSynthetic = () => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      onNotify('Síntese de voz indisponível neste navegador. Você pode carregar um arquivo de áudio local.');
+    if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+      setAudioState('failed');
+      onNotify('Síntese de voz indisponível neste navegador. Carregue um arquivo de áudio local para validar escuta.');
       return;
     }
-    setTimerActive(true);
+
+    if (synthTickRef.current) window.clearInterval(synthTickRef.current);
+    stoppedManuallyRef.current = false;
     window.speechSynthesis.cancel();
-    setIsSpeaking(true);
-    speakEnglish(active.transcriptEn, rate, state.settings.audioVoiceName);
-    const uttCheck = window.setInterval(() => {
-      if (!window.speechSynthesis.speaking) {
-        setIsSpeaking(false);
-        window.clearInterval(uttCheck);
+
+    const utt = new SpeechSynthesisUtterance(active.transcriptEn);
+    utt.lang = 'en-US';
+    utt.rate = rate;
+    if (state.settings.audioVoiceName) {
+      const voice = window.speechSynthesis.getVoices().find((v) => v.name === state.settings.audioVoiceName);
+      if (voice) utt.voice = voice;
+    }
+
+    const wordsCount = Math.max(1, active.transcriptEn.trim().split(/\s+/).length);
+    const estTotalMs = Math.max(1500, Math.round((wordsCount / (2.5 * rate)) * 1000));
+
+    utt.onstart = () => {
+      synthStartMsRef.current = Date.now();
+      setIsSpeaking(true);
+      setTimerActive(true);
+      setAudioState((prev) => (prev === 'completed' ? 'completed' : 'started'));
+    };
+
+    utt.onboundary = (ev) => {
+      if (typeof ev.charIndex === 'number' && active.transcriptEn.length > 0) {
+        const pct = Math.min(99, Math.round((ev.charIndex / active.transcriptEn.length) * 100));
+        setAudioProgressPct((prev) => Math.max(prev, pct));
+        setAudioState((prev) => (prev === 'completed' ? 'completed' : pct > 5 ? 'partial' : 'started'));
       }
-    }, 400);
+    };
+
+    utt.onend = () => {
+      if (synthTickRef.current) window.clearInterval(synthTickRef.current);
+      setIsSpeaking(false);
+      const playedSec = Math.max(1, Math.round((Date.now() - (synthStartMsRef.current || Date.now())) / 1000));
+      setAudioPlayedSec((prev) => prev + playedSec);
+      if (!stoppedManuallyRef.current) {
+        setAudioState('completed');
+        setAudioProgressPct(100);
+      } else {
+        setAudioState((prev) => (prev === 'completed' ? 'completed' : 'partial'));
+      }
+    };
+
+    utt.onerror = () => {
+      if (synthTickRef.current) window.clearInterval(synthTickRef.current);
+      setIsSpeaking(false);
+      if (!stoppedManuallyRef.current) {
+        setAudioState((prev) => (prev === 'completed' ? 'completed' : 'failed'));
+      }
+    };
+
+    setIsSpeaking(true);
+    setTimerActive(true);
+    synthStartMsRef.current = Date.now();
+    setAudioState((prev) => (prev === 'completed' ? 'completed' : 'started'));
+    window.speechSynthesis.speak(utt);
+
+    // Fallback para navegadores que não disparam onboundary durante fala sintética
+    synthTickRef.current = window.setInterval(() => {
+      if (!window.speechSynthesis.speaking) {
+        if (synthTickRef.current) window.clearInterval(synthTickRef.current);
+        return;
+      }
+      const elapsedMs = Date.now() - synthStartMsRef.current;
+      const estPct = Math.min(95, Math.round((elapsedMs / estTotalMs) * 100));
+      setAudioProgressPct((prev) => Math.max(prev, estPct));
+      if (estPct >= 10) {
+        setAudioState((prev) => (prev === 'completed' ? 'completed' : 'partial'));
+      }
+    }, 350);
   };
 
   const stopSynthetic = () => {
+    stoppedManuallyRef.current = true;
+    if (synthTickRef.current) window.clearInterval(synthTickRef.current);
     window.speechSynthesis?.cancel();
     setIsSpeaking(false);
+    const playedSec = synthStartMsRef.current ? Math.round((Date.now() - synthStartMsRef.current) / 1000) : 0;
+    if (playedSec > 0) setAudioPlayedSec((prev) => prev + playedSec);
+    setAudioState((prev) => (prev === 'completed' ? 'completed' : prev === 'not_started' ? 'not_started' : 'partial'));
   };
 
   const handleUploadLocalAudio = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -193,14 +360,48 @@ export function ListeningLabModule({
     const url = URL.createObjectURL(file);
     setLocalAudioUrl(url);
     setLocalAudioName(file.name);
-    setTimerActive(true);
+    setAudioState('not_started');
+    setAudioProgressPct(0);
     e.target.value = '';
     onNotify(`Áudio local "${file.name}" carregado (processado 100% no dispositivo).`);
   };
 
+  const handleLocalAudioPlay = () => {
+    setTimerActive(true);
+    setAudioState((prev) => (prev === 'completed' ? 'completed' : 'started'));
+  };
+
+  const handleLocalAudioTimeUpdate = () => {
+    const el = audioElRef.current;
+    if (!el || !Number.isFinite(el.duration) || el.duration <= 0) return;
+    const pct = Math.min(100, Math.round((el.currentTime / el.duration) * 100));
+    setAudioProgressPct((prev) => Math.max(prev, pct));
+    setAudioPlayedSec((prev) => Math.max(prev, Math.round(el.currentTime)));
+    if (pct >= 90) {
+      setAudioState('completed');
+    } else if (pct > 5) {
+      setAudioState((prev) => (prev === 'completed' ? 'completed' : 'partial'));
+    }
+  };
+
+  const handleLocalAudioEnded = () => {
+    setAudioProgressPct(100);
+    setAudioState('completed');
+  };
+
+  const handleLocalAudioError = () => {
+    setAudioState('failed');
+  };
+
+  const liveEvidence = classifyListeningEvidence({
+    audioState,
+    everUsedTranscript,
+    everUsedTranslation,
+    isRepeat: isRepeatActivity
+  });
+
   const handleAnswerQuestion = (qId: string, pickedIdx: number) => {
     if (answers[qId] !== undefined) return;
-    setTimerActive(true);
     const q = shuffledQuestions.find((item) => item.id === qId);
     if (!q) return;
 
@@ -221,41 +422,49 @@ export function ListeningLabModule({
       pickedText: q.shuffledOptions[pickedIdx],
       correctText: q.shuffledOptions[q.shuffledAnswer],
       correct,
-      usedHint: usedTranscript,
-      usedTranslation,
+      usedHint: everUsedTranscript || audioState !== 'completed',
+      usedTranslation: everUsedTranslation,
       responseSec,
       probableCause: q.errorCause,
       explanation: q.explanation
     });
 
-    // Quando todas as questões da atividade forem respondidas, registra sessão de escuta com evidência real
+    // Quando todas as questões forem respondidas, registra sessão com estado real do áudio e segmentos exatos (sem mínimo artificial!)
     if (Object.keys(nextAnswers).length === shuffledQuestions.length && !recordedRef.current) {
       recordedRef.current = true;
+      closeActiveSegment();
       setTimerActive(false);
+      const segs = [...activeSegmentsRef.current];
       const total = shuffledQuestions.length;
       const hits = shuffledQuestions.filter((item) => nextAnswers[item.id] === item.shuffledAnswer).length;
       const pct = Math.round((hits / total) * 100);
-      const independentListening = !usedTranscript && !usedTranslation;
+      const { classification, independentListening } = classifyListeningEvidence({
+        audioState,
+        everUsedTranscript,
+        everUsedTranslation,
+        isRepeat: isRepeatActivity
+      });
+      setCompletedClassification(classification);
 
       onRecordListening({
         activityId: active.id,
         title: active.title,
         level: active.level,
         passNumber: passMode,
-        elapsedSec: Math.max(5, elapsedSec),
+        elapsedSec,
+        activeSegments: segs.length ? segs : undefined,
         comprehensionPct: pct,
         independentListening,
-        usedTranscript,
-        usedTranslation,
+        usedTranscript: everUsedTranscript,
+        usedTranslation: everUsedTranslation,
+        audioState,
+        audioProgressPct,
+        audioPlayedSec,
+        isRepeat: isRepeatActivity,
+        evidenceClassification: classification,
         lookupsCount: 0,
         audioSource: localAudioUrl ? 'local_file' : 'synthetic'
       });
-
-      onNotify(
-        independentListening
-          ? `Escuta independente concluída (${pct}% sem transcrição).`
-          : `Atividade de escuta concluída (${pct}% com apoio de texto).`
-      );
     }
   };
 
@@ -264,21 +473,38 @@ export function ListeningLabModule({
   const scoreHits = shuffledQuestions.filter((q) => answers[q.id] === q.shuffledAnswer).length;
   const scorePct = shuffledQuestions.length ? Math.round((scoreHits / shuffledQuestions.length) * 100) : 0;
 
+  const displayedClassification = completedClassification ?? liveEvidence.classification;
+  const evidenceBadgeText =
+    displayedClassification === 'independent'
+      ? 'Escuta independente validada'
+      : displayedClassification === 'no_audio'
+        ? 'Sem áudio reproduzido'
+        : displayedClassification === 'partial_audio'
+          ? `Áudio parcial (${audioProgressPct}%)`
+          : displayedClassification === 'audio_failed'
+            ? 'Falha de áudio'
+            : displayedClassification === 'repeat'
+              ? 'Repetição conhecida'
+              : 'Com apoio textual';
+
   return (
     <div>
       <div className="row-between" style={{ marginBottom: 14 }}>
         <div>
           <h2 style={{ fontSize: 22 }}>Laboratório de Compreensão Auditiva ({LISTENING_ACTIVITIES.length} atividades A1→C1)</h2>
           <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
-            Ouça primeiro sem texto (Passada 1) para registrar <b>escuta independente</b>. Só revele transcrição EN ou tradução PT quando precisar conferir.
+            Reproduza o áudio até o fim sem abrir transcrição ou tradução para registrar <b>escuta independente</b>. Questões respondidas sem áudio nunca contam como evidência auditiva independente.
           </p>
         </div>
         <div className="row-gap">
-          <span className="badge b-ok" title="Atividades respondidas sem abrir transcrição nem tradução">
+          <span className="badge b-ok" title="Atividades concluídas após áudio completo, sem transcrição, sem tradução e inéditas">
             <Headphones size={13} /> Independentes: {listeningStats.independentCount}
             {listeningStats.avgIndep !== null ? ` (${listeningStats.avgIndep}%)` : ''}
           </span>
-          <span className="badge b-neutral">Com apoio: {listeningStats.withSupportCount}</span>
+          <span className="badge b-neutral">Com apoio/parcial: {listeningStats.assistedCount}</span>
+          {listeningStats.noAudioCount > 0 && (
+            <span className="badge b-exam">Sem áudio: {listeningStats.noAudioCount}</span>
+          )}
         </div>
       </div>
 
@@ -338,7 +564,7 @@ export function ListeningLabModule({
           </div>
         </div>
 
-        {/* CONTROLES DE PASSADA (1: ÁUDIO PURO / 2: TRANSCRIÇÃO EN / 3: TRADUÇÃO PT) */}
+        {/* CONTROLES DE PASSADA + ESTADO REAL DO ÁUDIO */}
         <div className="row-between" style={{ marginBottom: 14 }}>
           <div className="row-gap">
             <button className={`chip ${passMode === 1 ? 'active' : ''}`} onClick={() => switchPass(1)}>
@@ -353,11 +579,18 @@ export function ListeningLabModule({
           </div>
           <div className="row-gap" style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
             <span>
-              Tempo real: <b style={{ fontFamily: 'var(--font-mono)' }}>{Math.floor(elapsedSec / 60)}:{String(elapsedSec % 60).padStart(2, '0')}</b>
+              Tempo ativo: <b style={{ fontFamily: 'var(--font-mono)' }}>{Math.floor(elapsedSec / 60)}:{String(elapsedSec % 60).padStart(2, '0')}</b>
             </span>
-            <span className={`badge ${!usedTranscript && !usedTranslation ? 'b-ok' : 'b-neutral'}`}>
-              {!usedTranscript && !usedTranslation ? 'Escuta independente' : 'Com apoio textual'}
+            <span className={`badge ${AUDIO_STATE_LABELS[audioState].cls}`}>
+              {AUDIO_STATE_LABELS[audioState].label}
+              {audioProgressPct > 0 && audioState !== 'completed' ? ` (${audioProgressPct}%)` : ''}
             </span>
+            {isRepeatActivity && <span className="badge b-game">Repetição</span>}
+            {(everUsedTranscript || everUsedTranslation) && (
+              <span className="badge b-neutral">
+                {everUsedTranslation ? 'Com apoio PT' : 'Com transcrição EN'}
+              </span>
+            )}
           </div>
         </div>
 
@@ -414,9 +647,18 @@ export function ListeningLabModule({
           {localAudioUrl && (
             <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed var(--border)' }}>
               <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginBottom: 4 }}>
-                Áudio local carregado: <b>{localAudioName}</b>
+                Áudio local carregado: <b>{localAudioName}</b> ({audioProgressPct}%)
               </div>
-              <audio ref={audioElRef} controls src={localAudioUrl} style={{ width: '100%' }} />
+              <audio
+                ref={audioElRef}
+                controls
+                src={localAudioUrl}
+                onPlay={handleLocalAudioPlay}
+                onTimeUpdate={handleLocalAudioTimeUpdate}
+                onEnded={handleLocalAudioEnded}
+                onError={handleLocalAudioError}
+                style={{ width: '100%' }}
+              />
             </div>
           )}
 
@@ -476,12 +718,17 @@ export function ListeningLabModule({
           <div className="row-between" style={{ marginBottom: 10 }}>
             <strong style={{ fontSize: 15 }}>Checagem de Compreensão Auditiva</strong>
             {allAnswered && (
-              <span className={`badge ${scorePct >= 75 ? 'b-ok' : 'b-exam'}`}>
-                <CheckCircle2 size={13} /> {scoreHits}/{shuffledQuestions.length} ({scorePct}%) ·{' '}
-                {!usedTranscript && !usedTranslation ? 'Validado sem texto' : 'Com apoio textual'}
+              <span className={`badge ${displayedClassification === 'independent' && scorePct >= 75 ? 'b-ok' : 'b-exam'}`}>
+                <CheckCircle2 size={13} /> {scoreHits}/{shuffledQuestions.length} ({scorePct}%) · {evidenceBadgeText}
               </span>
             )}
           </div>
+
+          {audioState === 'not_started' && !allAnswered && (
+            <div style={{ fontSize: 12.5, color: 'var(--gold)', marginBottom: 10 }}>
+              Clique em <b>Ouvir trecho</b> (ou reproduza um áudio local) antes de responder para que a sessão conte como evidência auditiva independente.
+            </div>
+          )}
 
           <div className="flat-list">
             {shuffledQuestions.map((q, qi) => {

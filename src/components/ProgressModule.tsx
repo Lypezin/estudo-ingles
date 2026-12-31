@@ -130,20 +130,24 @@ export function ProgressModule({
       cutoffPrev = new Date(todayDate.getTime() - windowDays * 2 * 86400000);
     }
 
+    // Seção 2 & 7: state.activity já preserva TODOS os dias (inclusive dias com eventos arquivados via archivedDailyByDate).
+    // NUNCA somar rollup.archivedStudyMin / archivedImmersionMin / archivedReviews sobre state.activity (evita dupla contagem!).
     const rollup = state.historicalRollup;
-    let totalStudyMin = rollup?.archivedStudyMin || 0;
-    let totalTimedMin = 0;
-    let totalManualMin = 0;
-    let totalIndependentMin = 0;
-    let totalPlannedMin = 0;
-    let totalImmersionMin = rollup?.archivedImmersionMin || 0;
-    let totalReviews = rollup?.archivedReviews || 0;
+    let totalStudyMin = 0;
+    let totalImmersionMin = 0;
+    let totalReviews = 0;
     let activeDays = 0;
 
     let periodStudyMin = 0;
+    let periodTimedMin = 0;
+    let periodManualMin = 0;
+    let periodIndependentMin = 0;
+    let periodPlannedMin = 0;
     let prevPeriodStudyMin = 0;
     let periodImmersionMin = 0;
     let periodReviews = 0;
+    let periodActiveDays = 0;
+    let periodWordsRead = 0;
 
     Object.entries(state.activity || {}).forEach(([day, a]) => {
       const sMin = a?.studyMin || 0;
@@ -153,20 +157,24 @@ export function ProgressModule({
       const pMin = a?.plannedMin || 0;
       const iMin = a?.immersionMin || 0;
       const rev = a?.reviews || 0;
+      const wRead = a?.wordsRead || 0;
       totalStudyMin += sMin;
-      totalTimedMin += tMin;
-      totalManualMin += mMin;
-      totalIndependentMin += indMin;
-      totalPlannedMin += pMin;
       totalImmersionMin += iMin;
       totalReviews += rev;
-      if (sMin > 0 || iMin > 0 || rev > 0 || (a?.exercisesDone || 0) > 0) activeDays++;
+      const isDayActive = sMin > 0 || iMin > 0 || rev > 0 || (a?.exercisesDone || 0) > 0;
+      if (isDayActive) activeDays++;
 
       const dt = new Date(`${day}T12:00:00-03:00`);
       if (dt >= cutoffCurrent && dt <= cutoffEnd) {
         periodStudyMin += sMin;
+        periodTimedMin += tMin;
+        periodManualMin += mMin;
+        periodIndependentMin += indMin;
+        periodPlannedMin += pMin;
         periodImmersionMin += iMin;
         periodReviews += rev;
+        periodWordsRead += wRead;
+        if (isDayActive) periodActiveDays++;
       } else if (dt >= cutoffPrev && dt < cutoffCurrent) {
         prevPeriodStudyMin += sMin;
       }
@@ -174,32 +182,58 @@ export function ProgressModule({
 
     const hoursTotal = Number(((totalStudyMin + totalImmersionMin) / 60).toFixed(1));
     const doneSessions = SESSIONS.filter((s) => state.done[s.id]).length;
+    const periodDoneSessions = Object.values(state.sessionRecords || {}).filter((r) => {
+      if (!state.done[r.sessionId] || !r.creditedDay) return false;
+      const dt = new Date(`${r.creditedDay}T12:00:00-03:00`);
+      return dt >= cutoffCurrent && dt <= cutoffEnd;
+    }).length;
     const streak = computeStudyStreak(state.activity, state.settings.restDays, new Date(), state.pausePeriods || []);
 
-    // Desempenho real em exercícios (incluindo tentativas arquivadas no historicalRollup)
-    const attempts = state.exerciseAttempts || [];
-    const totalAttempts = attempts.length + (rollup?.archivedAttempts || 0);
-    const correctAttempts =
-      attempts.filter((a) => a.correct && !a.revealedBeforeAnswer).length + (rollup?.archivedAttemptsCorrect || 0);
-    const exerciseAccPct = totalAttempts ? Math.round((correctAttempts / totalAttempts) * 100) : null;
-    const firstTryList = attempts.filter((a) => a.firstAttempt);
+    // Desempenho real no PERÍODO SELECIONADO (nunca exibe acumulado como se fosse do período!)
+    const inPeriod = (iso: string) => {
+      const dt = new Date(iso);
+      return !Number.isNaN(dt.getTime()) && dt >= cutoffCurrent && dt <= cutoffEnd;
+    };
+
+    const allActiveAttempts = state.exerciseAttempts || [];
+    const periodAttempts = allActiveAttempts.filter((a) => inPeriod(a.at));
+    const totalAttemptsAllTime = allActiveAttempts.length + (rollup?.archivedAttempts || 0);
+    const periodAttemptsCount = periodAttempts.length;
+    const periodCorrectAttempts = periodAttempts.filter((a) => a.correct && !a.revealedBeforeAnswer).length;
+    const exerciseAccPct = periodAttemptsCount ? Math.round((periodCorrectAttempts / periodAttemptsCount) * 100) : null;
+    const firstTryList = periodAttempts.filter((a) => a.firstAttempt);
     const firstTryPct = firstTryList.length
       ? Math.round((firstTryList.filter((a) => a.correct && !a.revealedBeforeAnswer).length / firstTryList.length) * 100)
       : null;
-    const noHintPct = totalAttempts
-      ? Math.round((attempts.filter((a) => !a.usedHint).length / totalAttempts) * 100)
+    const noHintPct = periodAttemptsCount
+      ? Math.round((periodAttempts.filter((a) => !a.usedHint).length / periodAttemptsCount) * 100)
       : null;
 
-    // Compreensão em leituras e legendas
-    const testedReads = (state.readingHistory || []).filter((r) => r.comprehensionPct !== null);
-    const avgReadComp = testedReads.length
-      ? Math.round(testedReads.reduce((a, b) => a + (b.comprehensionPct || 0), 0) / testedReads.length)
+    // Compreensão em leituras, legendas e escuta no período selecionado
+    const periodReads = (state.readingHistory || []).filter((r) => inPeriod(r.at));
+    const testedReadsPeriod = periodReads.filter((r) => r.comprehensionPct !== null);
+    const avgReadComp = testedReadsPeriod.length
+      ? Math.round(testedReadsPeriod.reduce((a, b) => a + (b.comprehensionPct || 0), 0) / testedReadsPeriod.length)
       : null;
+
+    const testedReads = (state.readingHistory || []).filter((r) => r.comprehensionPct !== null);
     const verifiedReadsCount = testedReads.filter((r) => (r.comprehensionPct || 0) >= 75).length;
 
+    const periodSubs = (state.subtitleHistory || []).filter((s) => inPeriod(s.at));
+    const testedSubsPeriod = periodSubs.filter((s) => s.comprehensionPct !== null);
+    const avgSubComp = testedSubsPeriod.length
+      ? Math.round(testedSubsPeriod.reduce((a, b) => a + (b.comprehensionPct || 0), 0) / testedSubsPeriod.length)
+      : null;
+
     const testedSubs = (state.subtitleHistory || []).filter((s) => s.comprehensionPct !== null);
-    const avgSubComp = testedSubs.length
-      ? Math.round(testedSubs.reduce((a, b) => a + (b.comprehensionPct || 0), 0) / testedSubs.length)
+    const periodAssessments = (state.assessments || []).filter((a) => inPeriod(a.at));
+    const allListening = state.listeningHistory || [];
+    const independentListeningCount = allListening.filter((l) => l.independentListening).length;
+    const noAudioListeningCount = allListening.filter((l) => l.evidenceClassification === 'no_audio').length;
+    const noTranslationAttempts = allActiveAttempts.filter((a) => a.questionId.startsWith('nt-q-'));
+    const noTranslationIndependent = noTranslationAttempts.filter((a) => !a.usedTranslation);
+    const noTranslationIndepPct = noTranslationIndependent.length
+      ? Math.round((noTranslationIndependent.filter((a) => a.correct).length / noTranslationIndependent.length) * 100)
       : null;
 
     // Domínio real (habilidades + vocabulário + retenção)
@@ -309,8 +343,8 @@ export function ProgressModule({
       }
     }
     const passedAutonomy = Array.from(latestAutonomyById.values()).filter((c) => c.passed).length;
-    const autonomousReads = testedReads.filter((r) => (r.comprehensionPct || 0) >= 75 && r.lookupsCount <= 2).length;
-    const autonomousSubs = testedSubs.filter((s) => (s.comprehensionPct || 0) >= 75 && s.passNumber === 3).length;
+    const autonomousReads = testedReads.filter((r) => (r.comprehensionPct || 0) >= 75 && r.lookupsCount <= 2 && !r.usedTranslationSupport).length;
+    const autonomousSubs = testedSubs.filter((s) => (s.comprehensionPct || 0) >= 75 && s.passNumber === 3 && !s.usedTranslationSupport).length;
 
     const cutoff7d = new Date(todayDate.getTime() - 7 * 86400000);
     const cutoff14d = new Date(todayDate.getTime() - 14 * 86400000);
@@ -330,33 +364,42 @@ export function ProgressModule({
         prevWeekStudyMin += a?.studyMin || 0;
       }
     });
-    const weekAttempts = attempts.filter((a) => new Date(a.at) >= cutoff7d);
+    const weekAttempts = allActiveAttempts.filter((a) => new Date(a.at) >= cutoff7d);
     const weekAccPct = weekAttempts.length
       ? Math.round((weekAttempts.filter((a) => a.correct && !a.revealedBeforeAnswer).length / weekAttempts.length) * 100)
       : null;
 
     return {
       totalStudyMin,
-      totalTimedMin,
-      totalManualMin,
-      totalIndependentMin,
-      totalPlannedMin,
       totalImmersionMin,
       totalReviews,
       activeDays,
       periodStudyMin,
+      periodTimedMin,
+      periodManualMin,
+      periodIndependentMin,
+      periodPlannedMin,
+      periodActiveDays,
+      periodDoneSessions,
+      periodWordsRead,
       prevPeriodStudyMin,
       periodImmersionMin,
       periodReviews,
       hoursTotal,
       doneSessions,
       streak,
-      totalAttempts,
+      totalAttemptsAllTime,
+      periodAttemptsCount,
+      periodAssessmentsCount: periodAssessments.length,
       exerciseAccPct,
       firstTryPct,
       noHintPct,
       avgReadComp,
       avgSubComp,
+      independentListeningCount,
+      noAudioListeningCount,
+      noTranslationIndepCount: noTranslationIndependent.length,
+      noTranslationIndepPct,
       masteredSkills,
       consolidatingSkills,
       needsReviewSkills,
@@ -527,77 +570,79 @@ export function ProgressModule({
         </div>
         <div className="metric-strip">
           <div className="metric-cell">
-            <div className="kpi-label">Estudo real</div>
+            <div className="kpi-label">Estudo real ({periodLabel})</div>
             <div className="kpi-val">{metrics.periodStudyMin} min</div>
             <div className="kpi-sub">
-              Cronometrado: {metrics.totalTimedMin}m · Manual: {metrics.totalManualMin}m · Previsto: {metrics.totalPlannedMin}m
+              Cronom.: {metrics.periodTimedMin}m · Manual: {metrics.periodManualMin}m · Indep.: {metrics.periodIndependentMin}m · Prev.: {metrics.periodPlannedMin}m
             </div>
           </div>
           <div className="metric-cell">
-            <div className="kpi-label">Imersão externa</div>
+            <div className="kpi-label">Imersão ({periodLabel})</div>
             <div className="kpi-val">{metrics.periodImmersionMin} min</div>
-            <div className="kpi-sub">Total somado: {metrics.hoursTotal}h</div>
+            <div className="kpi-sub">Acumulado geral: {metrics.hoursTotal}h</div>
           </div>
           <div className="metric-cell">
-            <div className="kpi-label">Sessões e dias ativos</div>
-            <div className="kpi-val">{metrics.doneSessions}/313</div>
-            <div className="kpi-sub">{metrics.activeDays} dias · seq. {metrics.streak.current}d (rec. {metrics.streak.longest}d)</div>
+            <div className="kpi-label">Dias ativos ({periodLabel})</div>
+            <div className="kpi-val">{metrics.periodActiveDays}</div>
+            <div className="kpi-sub">{metrics.periodDoneSessions} sessão(ões) no período · {metrics.doneSessions}/313 no ano · seq. {metrics.streak.current}d</div>
           </div>
           <div className="metric-cell">
-            <div className="kpi-label">Revisões Anki</div>
+            <div className="kpi-label">Revisões Anki ({periodLabel})</div>
             <div className="kpi-val">{metrics.periodReviews}</div>
             <div className="kpi-sub">Acumulado: {metrics.totalReviews} revisões</div>
           </div>
         </div>
       </div>
 
-      {/* ==================== GRUPO 2: DESEMPENHO ==================== */}
+      {/* ==================== GRUPO 2: DESEMPENHO (NO PERÍODO SELECIONADO) ==================== */}
       <div className="card">
         <div className="row-between" style={{ marginBottom: 14 }}>
           <div className="row-gap">
             <TrendingUp size={17} color="var(--brand)" />
-            <h3 style={{ fontSize: 19 }}>Desempenho</h3>
+            <h3 style={{ fontSize: 19 }}>Desempenho ({periodLabel})</h3>
           </div>
-          <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>{metrics.totalAttempts} tentativas registradas</span>
+          <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+            {metrics.periodAttemptsCount} no período · {metrics.totalAttemptsAllTime} acumulado(s)
+          </span>
         </div>
         <div className="metric-strip">
           <div className="metric-cell">
-            <div className="kpi-label">Precisão em exercícios</div>
+            <div className="kpi-label">Precisão ({periodLabel})</div>
             <div className="kpi-val">{metrics.exerciseAccPct !== null ? `${metrics.exerciseAccPct}%` : '—'}</div>
             <div className="kpi-sub">
               1ª tentativa: {metrics.firstTryPct !== null ? `${metrics.firstTryPct}%` : '—'} · sem dica: {metrics.noHintPct !== null ? `${metrics.noHintPct}%` : '—'}
             </div>
           </div>
           <div className="metric-cell">
-            <div className="kpi-label">Compreensão textual</div>
+            <div className="kpi-label">Leitura ({periodLabel})</div>
             <div className="kpi-val">{metrics.avgReadComp !== null ? `${metrics.avgReadComp}%` : '—'}</div>
             <div className="kpi-sub">
-              {state.wordsReadTotal.toLocaleString('pt-BR')} palavras · WPM: {state.bestReadingWpm || '—'}
+              {metrics.periodWordsRead.toLocaleString('pt-BR')} palavras no período · recorde WPM: {state.bestReadingWpm || '—'}
             </div>
           </div>
           <div className="metric-cell">
-            <div className="kpi-label">Legendas e diálogos</div>
+            <div className="kpi-label">Legendas ({periodLabel})</div>
             <div className="kpi-val">{metrics.avgSubComp !== null ? `${metrics.avgSubComp}%` : '—'}</div>
-            <div className="kpi-sub">WPM validado: {state.bestWpm ? `${state.bestWpm} WPM` : '—'}</div>
+            <div className="kpi-sub">Recorde WPM validado: {state.bestWpm ? `${state.bestWpm} WPM` : '—'}</div>
           </div>
           <div className="metric-cell">
-            <div className="kpi-label">Avaliações</div>
-            <div className="kpi-val">{state.assessments?.length || 0}</div>
+            <div className="kpi-label">Avaliações ({periodLabel})</div>
+            <div className="kpi-val">{metrics.periodAssessmentsCount}</div>
             <div className="kpi-sub">
               {metrics.latestAssessment
-                ? `Última: ${metrics.latestAssessment.pct}% (${metrics.latestAssessment.estimatedLevel || 'Evidência insuf.'})`
+                ? `Última: ${metrics.latestAssessment.pct}% (${metrics.latestAssessment.estimatedLevel || 'Evidência insuf.'}) · Total: ${state.assessments?.length || 0}`
                 : 'Nenhuma realizada ainda'}
             </div>
           </div>
         </div>
       </div>
 
-      {/* ==================== GRUPO 3: DOMÍNIO ==================== */}
+      {/* ==================== GRUPO 3: DOMÍNIO (ACUMULADO ATUAL) ==================== */}
       <div className="card">
         <div className="row-between" style={{ marginBottom: 14 }}>
           <div className="row-gap">
             <ShieldCheck size={17} color="var(--ok)" />
-            <h3 style={{ fontSize: 19 }}>Domínio comprovado</h3>
+            <h3 style={{ fontSize: 19 }}>Domínio comprovado (acumulado)</h3>
           </div>
           <span style={{ fontSize: 12.5, color: 'var(--ok)', fontWeight: 600 }}>
             {metrics.masteredSkills} dominadas · {metrics.consolidatingSkills} em consolidação
@@ -696,14 +741,18 @@ export function ProgressModule({
             <div className="kpi-sub">Teste objetivo + autoavaliação</div>
           </div>
           <div className="metric-cell">
-            <div className="kpi-label">Leituras autônomas</div>
-            <div className="kpi-val">{metrics.autonomousReads}</div>
-            <div className="kpi-sub">≥75% com ≤2 consultas</div>
+            <div className="kpi-label">Escuta independente</div>
+            <div className="kpi-val">{metrics.independentListeningCount}</div>
+            <div className="kpi-sub">
+              Áudio completo sem texto{metrics.noAudioListeningCount > 0 ? ` · ${metrics.noAudioListeningCount} sem áudio` : ''}
+            </div>
           </div>
           <div className="metric-cell">
-            <div className="kpi-label">Legendas sem tradução</div>
-            <div className="kpi-val">{metrics.autonomousSubs}</div>
-            <div className="kpi-sub">≥75% com PT oculta</div>
+            <div className="kpi-label">Sem Tradução (EN direto)</div>
+            <div className="kpi-val">{metrics.noTranslationIndepPct !== null ? `${metrics.noTranslationIndepPct}%` : '—'}</div>
+            <div className="kpi-sub">
+              {metrics.noTranslationIndepCount} tentativa(s) sem apoio PT · {metrics.autonomousReads} leitura(s) · {metrics.autonomousSubs} legenda(s)
+            </div>
           </div>
           <div className="metric-cell">
             <div className="kpi-label">História contínua</div>

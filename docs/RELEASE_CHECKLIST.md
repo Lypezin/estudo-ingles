@@ -7,11 +7,11 @@ Checklist objetivo de verificação final antes do início oficial dos estudos e
 ## 1. Integridade Técnica, Build e E2E
 
 - [x] `npm run typecheck` passa com **0 erros TypeScript**.
-- [x] `npm test` passa com **78/78 testes verdes** em 7 arquivos (incluindo regressão P0 completa, validador editorial e simulação anual de 365 dias com 13 perfis).
-- [x] `npm run test:e2e` passa com **8/8 fluxos verdes em Chrome Headless isolado** (zero `console.error`, zero `pageerror`, zero overflow horizontal em Mobile `390×844`, zero acesso ao Supabase de produção).
-- [x] `npm run build` gera produção limpa em `< 1s` com **0 avisos de chunk >500 kB** (`index.js` `46.67 kB` gzip; `data-assessments` `62.48 kB` gzip; `data-listening` `27.15 kB` gzip).
-- [x] `package.json` e `package-lock.json` sincronizados (`0` vulnerabilidades).
-- [x] Service Worker atualizado para `ingles-2027-v11` (`public/sw.js`) invalidando caches antigos automaticamente.
+- [x] `npm test` passa com **89/89 testes verdes** em 8 arquivos (incluindo Final Release Quality Gate, regressão P0 completa, validador editorial e simulação anual de 365 dias com 13 perfis).
+- [x] `npm run test:e2e` passa com **8/8 fluxos comportamentais verdes** em navegador headless isolado (zero `console.error`, zero `pageerror`, zero overflow horizontal em Mobile `390×844`, zero acesso ao Supabase de produção).
+- [x] `npm run build` gera produção limpa em `< 1s` com **0 avisos de chunk >500 kB** (`index.js` ~`49.7 kB` gzip; `data-assessments` `62.48 kB` gzip; `data-listening` `27.15 kB` gzip).
+- [x] `package.json` e `package-lock.json` sincronizados (`npm ci` limpo, `0` vulnerabilidades).
+- [x] Service Worker atualizado para `ingles-2027-v12` (`public/sw.js`) invalidando caches antigos automaticamente.
 - [x] Zero credenciais, chaves privadas ou strings de conexão expostas no repositório (`git grep --cached` limpo).
 
 ---
@@ -38,7 +38,7 @@ Checklist objetivo de verificação final antes do início oficial dos estudos e
 - [x] **Treino Sem Tradução (30 drills em 5 modalidades):** métricas separadas com vs. sem apoio PT.
 - [x] **Trilha Tech & Dados expandida (8 → 20 módulos)** e **Laboratório de Jogos expandido (25 → 52 cenários)**.
 - [x] **Captura Inteligente (`Ctrl+Shift+C`):** cobertura lexical, palavras candidatas e sinais gramaticais instantâneos + OCR local sob demanda.
-- [x] **Guia prático `Como usar o site`** dentro de Configurações e filtros `Hoje` + `Personalizado` em Evolução.
+- [x] **Final Release Quality Gate (pós-auditoria `91f7080`):** concorrência CAS atômica (`expectedRev` + retry loop + `003_atomic_cas_sync.sql`), arquivamento somente após confirmação do IndexedDB (zero `.slice()` prévio, zero dupla contagem), tempo ativo por segmentos reais com divisão na meia-noite `America/Sao_Paulo`, evidência auditiva condicionada à reprodução real do áudio, retenção sem promoção por resposta revelada e harmonizada a 30/60/90d, apoio PT sticky em Sem Tradução / Leitor / Legendas e métricas filtradas por período real.
 
 ---
 

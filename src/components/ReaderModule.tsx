@@ -25,6 +25,7 @@ import {
   BookMarked
 } from 'lucide-react';
 import type {
+  ActiveTimeSegment,
   AppState,
   CefrLevel,
   DeckName,
@@ -286,17 +287,55 @@ export function ReaderModule({
     };
   }, []);
 
+  const readingSegmentsRef = useRef<ActiveTimeSegment[]>([]);
+  const openReadSegmentStartRef = useRef<string | null>(null);
+  const everUsedTranslationRef = useRef<boolean>(false);
+
+  const closeReadingSegment = () => {
+    if (!openReadSegmentStartRef.current) return;
+    const endedAt = new Date().toISOString();
+    const startMs = new Date(openReadSegmentStartRef.current).getTime();
+    const endMs = new Date(endedAt).getTime();
+    if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
+      readingSegmentsRef.current = [
+        ...readingSegmentsRef.current,
+        { startedAt: openReadSegmentStartRef.current, endedAt }
+      ];
+    }
+    openReadSegmentStartRef.current = null;
+  };
+
   useEffect(() => {
-    if (!readingTimerOn) return;
+    if (!readingTimerOn) {
+      closeReadingSegment();
+      return;
+    }
+    if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+      if (!openReadSegmentStartRef.current) openReadSegmentStartRef.current = new Date().toISOString();
+    }
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') closeReadingSegment();
+      else if (!openReadSegmentStartRef.current) openReadSegmentStartRef.current = new Date().toISOString();
+    };
+    document.addEventListener('visibilitychange', onVis);
     const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (!openReadSegmentStartRef.current) openReadSegmentStartRef.current = new Date().toISOString();
       setReadingElapsedSec((s) => s + 1);
     }, 1000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+      closeReadingSegment();
+    };
   }, [readingTimerOn]);
 
   const resetReadingSession = () => {
     window.speechSynthesis?.cancel();
     lookupAbortRef.current?.abort();
+    openReadSegmentStartRef.current = null;
+    readingSegmentsRef.current = [];
+    everUsedTranslationRef.current = false;
     setReadingAloud(false);
     setReadingTimerOn(false);
     setReadingElapsedSec(0);
@@ -492,6 +531,9 @@ export function ReaderModule({
     const reqId = ++lookupSeqRef.current;
 
     setLookupsCount((n) => n + 1);
+    if (!hideTranslations) {
+      everUsedTranslationRef.current = true;
+    }
     setSelectedWord(phraseOrWord);
     setIsPhraseSelection(isPhrase);
     setSelectedSentence(sentence);
@@ -625,8 +667,11 @@ export function ReaderModule({
   };
 
   const handleFinishReading = () => {
+    closeReadingSegment();
     setReadingTimerOn(false);
-    const elapsed = Math.max(15, readingElapsedSec || Math.round((wordCount / 120) * 60));
+    const segs = [...readingSegmentsRef.current];
+    // Nunca fabrica duração artificial se o cronômetro de leitura não foi iniciado!
+    const elapsed = readingElapsedSec;
     const presentationWpm = readingElapsedSec >= 10 && wordCount >= 30
       ? Math.round((wordCount / readingElapsedSec) * 60)
       : 0;
@@ -641,10 +686,12 @@ export function ReaderModule({
       level: validLevel,
       wordCount,
       elapsedSec: elapsed,
+      activeSegments: segs.length ? segs : undefined,
       presentationWpm,
       comprehensionPct: quizScore ? quizScore.pct : null,
       lookupsCount,
-      mode: readingMode
+      mode: readingMode,
+      usedTranslationSupport: everUsedTranslationRef.current || lookupsCount > 0 || !!sentencePt
     });
     setSessionRecorded(true);
 
