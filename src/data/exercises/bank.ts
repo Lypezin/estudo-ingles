@@ -903,6 +903,7 @@ export const EXERCISE_BY_ID: Record<string, ExerciseItem> = Object.fromEntries(
 );
 
 export {
+  FORM_B_RESERVED_BANK,
   RESERVED_ASSESSMENT_BANK,
   buildStructuredAssessment,
   classifyAssessmentPerformance

@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { classifyAssessmentPerformance } from '../data/exercises/assessmentBank';
+import { EXERCISE_BANK } from '../data/exercises/bank';
+import { SKILL_TREE } from '../data/skills';
 import { computeDailyBreakdownFromEvents, mergeOverlappingIntervalsSec, syncActivityWithEvents } from '../lib/activityLedger';
+import {
+  buildAdaptiveRecommendations,
+  buildCumulativeExerciseQueue,
+  DEFAULT_MASTERY_THRESHOLDS,
+  evaluateSkillProgress,
+  RETENTION_LADDER_DAYS
+} from '../lib/adaptive';
 import { scheduleCard } from '../lib/fsrs';
 import { SyncCoordinator, type CloudAdapter } from '../lib/syncController';
 import { buildBackupJson, mergeAppStates, parseAndPreviewBackup } from '../lib/syncMerge';
@@ -543,5 +552,115 @@ describe('P0 — Seção 7.7: Compactação de histórico com rollup sem descart
     expect(preview.format).toBe('ingles27_v7');
     expect(preview.archivedCount).toBe(1);
     expect(preview.archivedRecords?.length).toBe(1);
+  });
+});
+
+describe('P1 — Seção 11: Motor de Retenção Espaçada de Habilidades (1d → 90d)', () => {
+  const skill = SKILL_TREE[0];
+
+  it('progride pela escada 1d -> 3d -> 7d -> 14d -> 30d -> 60d -> 90d e distingue memória imediata, reconhecimento, retenção, transferência e sustentado', () => {
+    expect([...RETENTION_LADDER_DAYS]).toEqual([1, 3, 7, 14, 30, 60, 90]);
+
+    const mk = (id: string, qId: string, day: string, usedHint = false): ExerciseAttempt => ({
+      id,
+      questionId: qId,
+      skillId: skill.id,
+      level: 'A1',
+      pickedIndex: 0,
+      correct: true,
+      firstAttempt: true,
+      usedHint,
+      usedTranslation: false,
+      responseSec: 12,
+      at: `${day}T15:00:00.000Z`
+    });
+
+    // 1 acerto -> immediate / 1 dia
+    const p1 = evaluateSkillProgress(skill, [mk('a1', 'q1', '2027-01-01')], DEFAULT_MASTERY_THRESHOLDS, new Date('2027-01-01T16:00:00Z'));
+    expect(p1.retentionStage).toBe('immediate');
+    expect(p1.retentionIntervalDays).toBe(1);
+    expect(p1.dueForRetentionCheck).toBe(false);
+
+    // Após 2 dias sem revisar -> dueForRetentionCheck = true
+    const p1Due = evaluateSkillProgress(skill, [mk('a1', 'q1', '2027-01-01')], DEFAULT_MASTERY_THRESHOLDS, new Date('2027-01-03T16:00:00Z'));
+    expect(p1Due.dueForRetentionCheck).toBe(true);
+
+    // 2 acertos no mesmo dia -> recognition / 3 dias
+    const p2 = evaluateSkillProgress(
+      skill,
+      [mk('a1', 'q1', '2027-01-01'), mk('a2', 'q2', '2027-01-01')],
+      DEFAULT_MASTERY_THRESHOLDS,
+      new Date('2027-01-01T18:00:00Z')
+    );
+    expect(p2.retentionStage).toBe('recognition');
+    expect(p2.retentionIntervalDays).toBe(3);
+
+    // 2 dias distintos com 2 acertos -> retention / 7 dias
+    const p3 = evaluateSkillProgress(
+      skill,
+      [mk('a1', 'q1', '2027-01-01'), mk('a2', 'q2', '2027-01-04')],
+      DEFAULT_MASTERY_THRESHOLDS,
+      new Date('2027-01-05T12:00:00Z')
+    );
+    expect(p3.retentionStage).toBe('retention');
+    expect(p3.retentionIntervalDays).toBe(7);
+
+    // 3 inéditas em 2 dias distintos -> transfer / 30 dias
+    const p4 = evaluateSkillProgress(
+      skill,
+      [mk('a1', 'q1', '2027-01-01'), mk('a2', 'q2', '2027-01-04'), mk('a3', 'q3', '2027-01-04')],
+      DEFAULT_MASTERY_THRESHOLDS,
+      new Date('2027-01-05T12:00:00Z')
+    );
+    expect(p4.retentionStage).toBe('transfer');
+    expect(p4.retentionIntervalDays).toBe(30);
+
+    // 5 dias distintos ao longo de 50 dias -> sustained / 90 dias
+    const p5 = evaluateSkillProgress(
+      skill,
+      [
+        mk('a1', 'q1', '2027-01-01'),
+        mk('a2', 'q2', '2027-01-05'),
+        mk('a3', 'q3', '2027-01-15'),
+        mk('a4', 'q4', '2027-02-01'),
+        mk('a5', 'q5', '2027-02-20')
+      ],
+      DEFAULT_MASTERY_THRESHOLDS,
+      new Date('2027-02-22T12:00:00Z')
+    );
+    expect(p5.retentionStage).toBe('sustained');
+    expect(p5.retentionIntervalDays).toBe(90);
+
+    // Acertar apenas com dica (0 inéditas independentes) -> insufficient_evidence
+    const pHintOnly = evaluateSkillProgress(
+      skill,
+      [mk('h1', 'q1', '2027-01-01', true), mk('h2', 'q2', '2027-01-03', true)],
+      DEFAULT_MASTERY_THRESHOLDS,
+      new Date('2027-01-04T12:00:00Z')
+    );
+    expect(pHintOnly.status).toBe('insufficient_evidence');
+
+    // Habilidade com dueForRetentionCheck gera recomendação explicável e entra na fila com questão inédita
+    const st = createDefaultState();
+    const progMap = { [skill.id]: p1Due };
+    const recs = buildAdaptiveRecommendations({
+      state: st,
+      skills: [skill],
+      skillProgress: progMap,
+      currentLevel: 'A1'
+    });
+    expect(recs.some((r) => r.id === `rec-ret-${skill.id}`)).toBe(true);
+
+    const queue = buildCumulativeExerciseQueue({
+      bank: EXERCISE_BANK,
+      currentWeek: 6,
+      currentLevel: 'A2',
+      attempts: [mk('a1', EXERCISE_BANK.find((q) => q.skillId === skill.id)?.id || 'q1', '2027-01-01')],
+      errorSkillIds: [],
+      skillProgress: progMap,
+      count: 6,
+      seed: 3
+    });
+    expect(queue.length).toBe(6);
   });
 });

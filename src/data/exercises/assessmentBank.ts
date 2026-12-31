@@ -2,10 +2,11 @@ import type { AssessmentEvidenceStatus, CefrLevel } from '../../types';
 import {
   ASSESSMENT_MONTHS_1_TO_6,
   hydrateAssessmentItems,
-  type AssessmentArea,
   type ReservedAssessmentItem
 } from './assessmentMonthlyPart1';
 import { ASSESSMENT_MONTHS_7_TO_12 } from './assessmentMonthlyPart2';
+import { ASSESSMENT_FORM_B_MONTHS_1_TO_6 } from './assessmentFormBPart1';
+import { ASSESSMENT_FORM_B_MONTHS_7_TO_12_AND_QF } from './assessmentFormBPart2';
 
 // =============================================================================
 // AVALIAÇÕES TRIMESTRAIS (Q1..Q4 — 32 QUESTÕES INÉDITAS, 8 POR TRIMESTRE)
@@ -378,146 +379,17 @@ const FINAL_CAPSTONE_ITEMS: ReservedAssessmentItem[] = hydrateAssessmentItems([
   ]
 ]);
 
-// =============================================================================
-// FORMULÁRIO ALTERNATIVO (FORM B — 16 QUESTÕES RESERVADAS PARA RETOMADA/RETESTE)
-// =============================================================================
-const FORM_B_ITEMS: ReservedAssessmentItem[] = hydrateAssessmentItems([
-  [
-    'asmt-fb-01', 'form-b', 'Gramática receptiva', 'A1', 'a1-simple-present', 'Simple Present (Form B)',
-    'Interface: "Auto-sort groups potions by weight and places quest items at the top." O que o botão Auto-sort faz?',
-    ['Apaga itens de missão', 'Agrupa poções por peso e coloca itens de missão no topo', 'Vende poções automaticamente', 'Bloqueia o inventário'],
-    1,
-    'Verbos com -s ("groups", "places") indicam o efeito padrão da funcionalidade.',
-    'grammar'
-  ],
-  [
-    'asmt-fb-02', 'form-b', 'Vocabulário', 'A1', 'a1-quantities', 'Quantidades (Form B)',
-    'Guia: "Both doors lead to the courtyard, but only one has a torch nearby." Onde há uma tocha?',
-    ['Em nenhuma das portas', 'Perto de apenas uma das duas portas', 'Em todas as salas do castelo', 'Atrás das duas portas'],
-    1,
-    '"Both" = ambas; "only one" = apenas uma.',
-    'vocabulary'
-  ],
-  [
-    'asmt-fb-03', 'form-b', 'Leitura e interpretação', 'A2', 'a2-simple-past', 'Leitura curta (Form B)',
-    'Nota: "Lucas missed the early bus because his alarm failed, so he read two chapters on his phone while waiting for the next one." O que ele fez enquanto esperava?',
-    ['Voltou para casa dormir', 'Leu dois capítulos no celular', 'Comprou um novo alarme', 'Foi a pé para o trabalho'],
-    1,
-    '"Read two chapters on his phone while waiting" descreve a ação exata na espera.',
-    'interpretation'
-  ],
-  [
-    'asmt-fb-04', 'form-b', 'Jogos e diálogos', 'A2', 'a2-basic-modals', 'Prazos (Form B)',
-    'Evento: "Claim your festival cloak by Sunday night. The plaza decorations stay up until Wednesday." Até quando você pode resgatar a capa?',
-    ['Até quarta-feira', 'Até domingo à noite', 'Apenas na segunda', 'O evento já acabou'],
-    1,
-    '"By Sunday night" = prazo limite para resgatar; "until Wednesday" refere-se apenas à decoração.',
-    'condition_exception'
-  ],
-  [
-    'asmt-fb-05', 'form-b', 'Gramática receptiva', 'B1', 'b1-modals', 'Modais (Form B)',
-    'Regra: "Contributors don\'t have to write documentation in English first, though they mustn\'t merge untested code." O que é proibido?',
-    ['Escrever documentação em português', 'Fazer merge de código sem testes', 'Contribuir sem permissão', 'Abrir pull requests pequenos'],
-    1,
-    '"Mustn\'t merge untested code" = proibição explícita; "don\'t have to" = opcional.',
-    'condition_exception'
-  ],
-  [
-    'asmt-fb-06', 'form-b', 'Vocabulário', 'B1', 'b1-phrasal-verbs', 'Phrasal verb (Form B)',
-    'Série: "We thought the trail went cold, until a witness turned up at the precinct." O que aconteceu na delegacia?',
-    ['O caso foi arquivado de vez', 'Uma testemunha apareceu / surgiu inesperadamente', 'A testemunha fugiu', 'O telefone ficou mudo'],
-    1,
-    '"Turn up" = aparecer/surgir inesperadamente.',
-    'idiom'
-  ],
-  [
-    'asmt-fb-07', 'form-b', 'Leitura e interpretação', 'B1', 'b1-contrast-connectors', 'Contraste (Form B)',
-    'Texto: "In spite of modest graphics, the tactical RPG won praise for writing that treats players like adults." Por que o jogo foi elogiado?',
-    ['Pelos gráficos realistas', 'Pelo roteiro/escrita madura que respeita a inteligência do jogador', 'Pela curta duração', 'Pela ausência de diálogos'],
-    1,
-    '"In spite of modest graphics" concede a limitação visual para destacar o mérito do roteiro.',
-    'interpretation'
-  ],
-  [
-    'asmt-fb-08', 'form-b', 'Jogos e diálogos', 'B1', 'b1-conditionals', 'Exceção (Form B)',
-    'Tooltip: "Frost traps freeze approaching foes unless they wear insulated boots." Quem NÃO congela na armadilha?',
-    ['Qualquer inimigo rápido', 'Inimigos usando botas isoladas', 'Apenas chefes voadores', 'Todos congelam sem exceção'],
-    1,
-    '"Unless they wear insulated boots" cria a exceção exata.',
-    'condition_exception'
-  ],
-  [
-    'asmt-fb-09', 'form-b', 'Gramática receptiva', 'B2', 'b2-past-perfect', 'Past Perfect (Form B)',
-    'Relato: "When the auditor checked the log, someone had already purged the entries from Tuesday." O que aconteceu antes da chegada do auditor?',
-    ['O auditor apagou os logs', 'Alguém já havia eliminado os registros de terça-feira', 'Os registros foram restaurados', 'Nada havia mudado'],
-    1,
-    '"Had already purged" ocorreu antes de "checked".',
-    'verb_tense'
-  ],
-  [
-    'asmt-fb-10', 'form-b', 'Vocabulário', 'B2', 'b2-idioms', 'Expressão idiomática (Form B)',
-    'Diálogo: "Launching without a mobile layout could easily come back to bite us." Qual risco está sendo apontado?',
-    ['O layout desktop ficará mais bonito', 'A decisão pode se voltar contra eles e causar problemas depois', 'Ninguém usa celular', 'O custo vai cair'],
-    1,
-    '"Come back to bite someone" = voltar para assombrar / cobrar a conta mais tarde.',
-    'idiom'
-  ],
-  [
-    'asmt-fb-11', 'form-b', 'Leitura e interpretação', 'B2', 'b2-critical-reading', 'Dados (Form B)',
-    'Dashboard: "Page views doubled after the redesign, yet time-on-page fell by half because navigation became clearer rather than users leaving early." Como o analista interpreta a queda no tempo na página?',
-    ['Os usuários odiaram o redesign e saíram', 'Os usuários encontraram o que precisavam mais rápido graças à navegação mais clara', 'O contador quebrou', 'As visualizações caíram pela metade'],
-    1,
-    'O texto explica explicitamente que o menor tempo reflete eficiência de navegação, não abandono.',
-    'interpretation'
-  ],
-  [
-    'asmt-fb-12', 'form-b', 'Jogos e diálogos', 'B2', 'b2-semantic-nuances', 'Patch numérico (Form B)',
-    'Patch: "Boss shield regeneration was reduced from 500 to 300, whereas armor piercing increased by 10%." Qual é a nova regeneração do escudo?',
-    ['200', '300', '510', '800'],
-    1,
-    '"Reduced to 300" define o novo valor final exato (300).',
-    'detail_attention'
-  ],
-  [
-    'asmt-fb-13', 'form-b', 'Gramática receptiva', 'C1', 'c1-inversions', 'Inversão C1 (Form B)',
-    'Artigo: "Only after profiling real mobile devices did the studio uncover the shader stall." Quando o travamento de shader foi descoberto?',
-    ['Em simuladores desktop logo no início', 'Somente depois de fazer profiling em dispositivos móveis reais', 'Nunca foi descoberto', 'Antes de escrever os shaders'],
-    1,
-    '"Only after X did Y..." destaca condição temporal estrita com inversão auxiliar.',
-    'grammar'
-  ],
-  [
-    'asmt-fb-14', 'form-b', 'Vocabulário', 'C1', 'c1-collocations', 'Colocação C1 (Form B)',
-    'Crítica: "The documentary sheds much-needed light on how indie teams weather multi-year development cycles." O que significa "weather" como verbo aqui?',
-    ['Prever a chuva', 'Suportar / atravessar com resistência períodos difíceis', 'Encurtar o ciclo', 'Desistir no meio'],
-    1,
-    '"Weather a storm/cycle" (verbo) = resistir e atravessar uma fase difícil.',
-    'vocabulary'
-  ],
-  [
-    'asmt-fb-15', 'form-b', 'Leitura e interpretação', 'C1', 'c1-subtext', 'Subtexto (Form B)',
-    'E-mail: "While I admire the enthusiasm behind proposing a full rewrite two weeks before launch, perhaps we could channel that energy into closing the remaining blocker bugs." Qual é a resposta real?',
-    ['Aprovação imediata da reescrita completa', 'Rejeição firme e diplomática da reescrita, redirecionando o foco para os bugs bloqueadores', 'Adiamento do lançamento em seis meses', 'Pedido para ignorar os bugs'],
-    1,
-    '"While I admire..., perhaps we could..." é recusa executiva polida mas inequívoca.',
-    'interpretation'
-  ],
-  [
-    'asmt-fb-16', 'form-b', 'Jogos e diálogos', 'C1', 'c1-irony-sarcasm', 'Ironia (Form B)',
-    'NPC (após o jogador derrubar a única ponte da vila): "Splendid work — nothing says \'stealth mission\' quite like collapsing a stone bridge in broad daylight." Qual o tom do NPC?',
-    ['Elogio pela discrição do jogador', 'Sarcasmo evidente pela falha total na abordagem furtiva', 'Pedido para destruir outra ponte', 'Confusão sobre o horário do dia'],
-    1,
-    '"Splendid work — nothing says stealth quite like..." é ironia clássica de diálogo em RPG.',
-    'interpretation'
-  ]
-]);
+export const FORM_B_RESERVED_BANK: ReservedAssessmentItem[] = [
+  ...ASSESSMENT_FORM_B_MONTHS_1_TO_6,
+  ...ASSESSMENT_FORM_B_MONTHS_7_TO_12_AND_QF
+];
 
 export const RESERVED_ASSESSMENT_BANK: ReservedAssessmentItem[] = [
   ...ASSESSMENT_MONTHS_1_TO_6,
   ...ASSESSMENT_MONTHS_7_TO_12,
   ...QUARTERLY_ITEMS,
   ...FINAL_CAPSTONE_ITEMS,
-  ...FORM_B_ITEMS
+  ...FORM_B_RESERVED_BANK
 ];
 
 const LEVEL_ORDER: CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1'];
@@ -525,7 +397,7 @@ const LEVEL_ORDER: CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1'];
 /**
  * Monta avaliações mensais (1..12), trimestrais (1..4) ou avaliação final anual
  * EXCLUSIVAMENTE a partir do Banco Reservado de Avaliação (0% de sobreposição com EXERCISE_BANK!).
- * Suporta Form A (oficial) e Form B (formulário alternativo inédito para nova tentativa).
+ * Suporta Form A (140 questões exclusivas) e Form B (140 questões exclusivas de reteste, 0% de repetição entre meses/trimestres).
  */
 export function buildStructuredAssessment(
   kind: 'monthly' | 'quarterly' | 'final',
@@ -549,34 +421,11 @@ export function buildStructuredAssessment(
         ? monthLevels[safePeriod - 1]
         : qLevels[safePeriod - 1];
 
-  const slotKey = kind === 'final' ? 'final' : kind === 'monthly' ? `month-${safePeriod}` : `q-${safePeriod}`;
+  const baseSlot = kind === 'final' ? 'final' : kind === 'monthly' ? `month-${safePeriod}` : `q-${safePeriod}`;
+  const slotKey = form === 'B' ? `${baseSlot}-b` : baseSlot;
+  const items = RESERVED_ASSESSMENT_BANK.filter((q) => q.examSlot === slotKey);
 
-  let items: ReservedAssessmentItem[];
-  if (form === 'B') {
-    // Formulário alternativo: prioriza o banco Form B no nível alvo + vizinhos (0 overlap com Form A do mesmo período!)
-    const targetIdx = LEVEL_ORDER.indexOf(targetLevel);
-    const rankedFormB = [...FORM_B_ITEMS].sort(
-      (a, b) =>
-        Math.abs(LEVEL_ORDER.indexOf(a.level) - targetIdx) -
-        Math.abs(LEVEL_ORDER.indexOf(b.level) - targetIdx)
-    );
-    const areas: AssessmentArea[] = [
-      'Gramática receptiva',
-      'Vocabulário',
-      'Leitura e interpretação',
-      'Jogos e diálogos'
-    ];
-    const perArea = kind === 'final' ? 3 : 2;
-    items = [];
-    for (const area of areas) {
-      const pool = rankedFormB.filter((q) => q.area === area);
-      items.push(...pool.slice(0, perArea));
-    }
-  } else {
-    items = RESERVED_ASSESSMENT_BANK.filter((q) => q.examSlot === slotKey);
-  }
-
-  const formSuffix = form === 'B' ? ' · Formulário B (Reteste)' : '';
+  const formSuffix = form === 'B' ? ' · Formulário B (Reteste inédito)' : '';
   const title =
     kind === 'final'
       ? `Avaliação Final Anual 2027 (Capstone B2→C1)${formSuffix}`

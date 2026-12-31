@@ -60,11 +60,23 @@ Organização incremental seguindo a ordem obrigatória de prioridades (**P0 →
 
 ---
 
+## Fase Final (P0→P3 Master Spec Final — Schema v7)
+
+| Item | Entrega | Critério de Aceitação | Status |
+|---|---|---|---|
+| **7.1–7.8** | Confiabilidade P0 completa: classificação estritamente por evidências (`null` em 0% C1), undo Anki seguro pós-sync (`cardRev`), tombstones/LWW em todas as entidades, `SyncCoordinator` single-flight + alerta de cota local, cronômetro real em Legendas, **140 questões exclusivas de Formulário B**, arquivamento IndexedDB v2 + `historicalRollup` + Backup v7 | `p0Reliability.test.ts` (14/14) + `editorialQuality.test.ts` (3/3) 100% verdes | Concluído |
+| **11, 15, 17** | Escada de retenção espaçada de habilidades (`1→3→7→14→30→60→90d` + `insufficient_evidence`), reclassificação manual de 16 causas no Caderno de Erros e previsão Anki `7d/14d/30d` | Testes unitários + E2E validados | Concluído |
+| **19, 21, 22, 25, 26** | **Laboratório Auditivo** (32 atividades / 64q + transparência voz sintética + áudio local + `independentListening`), **Treino Sem Tradução** (30 drills em 5 modalidades), **Game Lab expandido (52 cenários)**, **Tech & Dados expandido (20 módulos)**, **Captura Inteligente** e filtros `Hoje`/`Personalizado` | `editorialQuality.test.ts` + `e2e/app.spec.ts` (8/8) 100% verdes | Concluído |
+| **39–42** | **Suíte Playwright E2E isolada** (`npm run test:e2e`, 8 fluxos em Chrome Headless sem tocar no Supabase), **13 perfis na simulação anual**, validador editorial com detector de quase-duplicatas, code-splitting sem warnings e docs atualizados | `npm run typecheck`, `npm test` (78/78), `npm run test:e2e` (8/8), `npm run build` verdes | Concluído |
+
+---
+
 ## Expansão Contínua de Acervo ao Longo de 2027 (Sem Preenchimento Artificial)
 
-Toda a engenharia, motores, bancos separados e módulos da Master Specification estão implementados e testados. O volume editorial continuará crescendo organicamente por lotes curados sem duplicatas:
+Toda a engenharia, confiabilidade P0, motores adaptativos/retenção e módulos da Master Specification Final estão implementados e testados. O volume editorial continuará crescendo organicamente por lotes curados sem duplicatas:
 
-- **Questões de prática:** 357 atuais (+ 24 multi-formato + 30 diagnóstico + 156 avaliações reservadas + 51 drills de jogos/radar/tech/autonomia = **618 itens avaliáveis originais**) → meta anual progressiva de 1.500 questões de prática.
+- **Itens avaliáveis originais:** **850 atuais** (384 prática + 280 avaliações reservadas Forma A/B + 64 auditivas + 30 sem tradução + 30 diagnóstico + 24 multi-formato + 20 Tech & Dados + 12 autonomia + 6 radar) → meta progressiva anual de 1.500 questões de prática.
 - **Textos graduados:** 36 textos graduados + 12 capítulos da História Contínua (**48 leituras internas**) + importador `.epub`/`.txt`/`.srt` offline → meta anual de 104 textos graduados.
-- **Cenas de legenda:** 34 cenas bilíngues (3 passadas) → meta anual de 52 cenas.
+- **Cenas de legenda & Escuta:** 34 cenas bilíngues (3 passadas) + 32 atividades auditivas graduadas (**66 atividades de escuta/legenda**) + Player Local → meta anual de 104 cenas/atividades.
+- **Laboratório de Jogos & Tech:** **52/52 cenários de jogos** (meta atingida!) e **20/20 módulos Tech & Dados** (meta atingida!).
 - **Vocabulário curado:** 272 cartões únicos (120 iniciais + 152 em 7 coleções) + minerações ilimitadas do estudante → meta anual de 1.500 cartões curados.

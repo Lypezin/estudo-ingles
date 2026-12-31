@@ -1,23 +1,27 @@
 import { useState } from 'react';
-import { BookOpen, Film, PlaySquare, Compass, BookMarked } from 'lucide-react';
+import { BookOpen, Film, PlaySquare, Compass, BookMarked, Headphones } from 'lucide-react';
 import type {
   AppState,
   CefrLevel,
   DeckName,
+  ErrorCause,
   ImmersionRecord,
   LexiconStatus,
+  ListeningHistoryEntry,
   ReadingHistoryEntry,
   SRSCard,
   SubtitleHistoryEntry
 } from '../types';
+import { LISTENING_ACTIVITIES } from '../data/listeningLab';
 import { ReaderModule } from './ReaderModule';
 import { SubtitleTrainer } from './SubtitleTrainer';
+import { ListeningLabModule } from './ListeningLabModule';
 import { MediaPlayerModule } from './MediaPlayerModule';
 import { MyImmersionModule } from './MyImmersionModule';
 import { ImmersionGuide } from './ImmersionGuide';
 import { StoryCampaignModule } from './StoryCampaignModule';
 
-export type ImmersionSubView = 'reader' | 'story' | 'subtitles' | 'media' | 'library';
+export type ImmersionSubView = 'reader' | 'story' | 'listening' | 'subtitles' | 'media' | 'library';
 
 interface Props {
   state: AppState;
@@ -32,6 +36,23 @@ interface Props {
   onSaveReadingPosition?: (textId: string, paragraphIndex: number, scrollPct: number) => void;
   onToggleReadingFavorite: (textId: string) => void;
   onRecordSubtitle: (p: Omit<SubtitleHistoryEntry, 'id' | 'at' | 'verifiedWpm'>) => void;
+  onRecordListening?: (p: Omit<ListeningHistoryEntry, 'id' | 'at'>) => void;
+  onRecordAttempt?: (p: {
+    questionId: string;
+    skillId: string;
+    topic: string;
+    level: CefrLevel;
+    prompt: string;
+    pickedIndex: number;
+    pickedText: string;
+    correctText: string;
+    correct: boolean;
+    usedHint: boolean;
+    usedTranslation: boolean;
+    responseSec: number;
+    probableCause: ErrorCause;
+    explanation: string;
+  }) => void;
   onRecordStoryChapter?: (chapterId: string, payload: { paragraphIndex?: number; choiceId?: string; completed?: boolean }) => void;
   onUpsertLexicon: (p: { word: string; status?: LexiconStatus; meaning?: string; phonetic?: string; partOfSpeech?: string; example?: { en: string; pt?: string; source: string }; incrementExposure?: boolean; silent?: boolean }) => void;
   onToggleKnownWord: (w: string) => void;
@@ -56,6 +77,8 @@ export function ImmersionHub({
   onSaveReadingPosition,
   onToggleReadingFavorite,
   onRecordSubtitle,
+  onRecordListening,
+  onRecordAttempt,
   onRecordStoryChapter,
   onUpsertLexicon,
   onToggleKnownWord,
@@ -88,6 +111,9 @@ export function ImmersionHub({
         </button>
         <button className={`subnav-tab ${subView === 'story' ? 'active' : ''}`} onClick={() => setSubView('story')}>
           <BookMarked size={14} /> História Contínua <span className="subnav-count">12</span>
+        </button>
+        <button className={`subnav-tab ${subView === 'listening' ? 'active' : ''}`} onClick={() => setSubView('listening')}>
+          <Headphones size={14} /> Escuta <span className="subnav-count">{LISTENING_ACTIVITIES.length}</span>
         </button>
         <button className={`subnav-tab ${subView === 'subtitles' ? 'active' : ''}`} onClick={() => setSubView('subtitles')}>
           <Film size={14} /> Legendas
@@ -122,6 +148,17 @@ export function ImmersionHub({
           initialChapterId={initialChapterId}
           onRecordStoryChapter={onRecordStoryChapter}
           onAddCard={onAddCard}
+        />
+      )}
+
+      {subView === 'listening' && onRecordListening && onRecordAttempt && (
+        <ListeningLabModule
+          state={state}
+          currentLevel={currentLevel}
+          onRecordListening={onRecordListening}
+          onRecordAttempt={onRecordAttempt}
+          onAddCard={onAddCard}
+          onNotify={onNotify}
         />
       )}
 

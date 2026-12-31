@@ -396,6 +396,16 @@ export function App() {
       case 'gamelab':
         openGameLab();
         break;
+      case 'notranslation':
+        setDeepLink((d) => ({ ...d, tick: d.tick + 1, practiceSub: 'notranslation' }));
+        setTab('practice');
+        goTop();
+        break;
+      case 'listening':
+        setDeepLink((d) => ({ ...d, tick: d.tick + 1, immersionSub: 'listening' }));
+        setTab('immersion');
+        goTop();
+        break;
       case 'story':
         setDeepLink((d) => ({ ...d, tick: d.tick + 1, immersionSub: 'story', immersionChapterId: target.chapterId }));
         setTab('immersion');
@@ -778,6 +788,8 @@ export function App() {
               onSaveReadingPosition={store.saveReadingPosition}
               onToggleReadingFavorite={store.toggleReadingFavorite}
               onRecordSubtitle={store.recordSubtitleSession}
+              onRecordListening={store.recordListeningSession}
+              onRecordAttempt={store.recordExerciseAttempt}
               onRecordStoryChapter={store.recordStoryChapter}
               onUpsertLexicon={store.upsertLexiconWord}
               onToggleKnownWord={store.toggleKnownWord}

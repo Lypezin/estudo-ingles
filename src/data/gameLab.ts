@@ -1,4 +1,5 @@
 import type { CefrLevel, ErrorCause } from '../types';
+import { GAME_LAB_EXTRA_SCENARIOS } from './gameLabExtra';
 
 export type GameScenarioKind =
   | 'Missão (Radar 5 Detalhes)'
@@ -24,7 +25,7 @@ export interface GameLabScenario {
   errorCause: ErrorCause;
 }
 
-export const GAME_LAB_SCENARIOS: GameLabScenario[] = [
+const GAME_LAB_BASE_SCENARIOS: GameLabScenario[] = [
   // ===================== A1 (5) =====================
   {
     id: 'gl-a1-1',
@@ -607,4 +608,9 @@ export const GAME_LAB_SCENARIOS: GameLabScenario[] = [
     explanation: '"No longer inherit critical multipliers" remove o crítico no sangramento; "capped at 60%" fixa o teto; "diminishing returns within 12 seconds" reduz o impacto de CC consecutivo.',
     errorCause: 'vocabulary'
   }
+];
+
+export const GAME_LAB_SCENARIOS: GameLabScenario[] = [
+  ...GAME_LAB_BASE_SCENARIOS,
+  ...GAME_LAB_EXTRA_SCENARIOS
 ];

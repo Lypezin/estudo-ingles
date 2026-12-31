@@ -1,44 +1,53 @@
 # Estratégia de Testes e Qualidade — Inglês 2027
 
-Toda regra crítica de negócio, integridade de conteúdo e jornada anual é verificada de forma automatizada com **Vitest** e **TypeScript (`tsc --noEmit`)**, complementada por inspeção visual ao vivo no navegador (desktop e mobile).
+Toda regra crítica de negócio, confiabilidade de sincronização, integridade editorial, simulação anual e jornada no navegador é verificada de forma automatizada com **TypeScript**, **Vitest** e **Playwright (Chrome Headless isolado)**.
 
 ---
 
 ## 1. Comandos Oficiais de Verificação
 
 ```bash
-# Instalar exatamente conforme package-lock.json
+# Instalar dependências exatas do lockfile
 npm ci
 
 # Checagem estrita de tipos TypeScript (zero erros tolerados)
 npm run typecheck
 
-# Suíte completa de testes unitários, integridade e simulação anual
+# Suíte completa unitária, P0, editorial e simulação anual (7 arquivos · 78 testes)
 npm test
 
-# Build de produção (TypeScript + Vite com code-splitting)
+# Suíte E2E isolada em Chrome Headless (sem tocar no Supabase de produção — 8 fluxos completos)
+npm run test:e2e
+
+# Build de produção (TypeScript + Vite com code-splitting sem avisos de chunk)
 npm run build
 ```
 
 ---
 
-## 2. Catálogo da Suíte Automatizada (5 Arquivos · 52 Testes)
+## 2. Catálogo da Suíte Vitest (7 Arquivos · 78 Testes)
 
 | Arquivo | Testes | O que valida |
-|---|---|---|
-| `src/tests/coreRules.test.ts` | **28** | Calendário 2027 (313 sessões, domingos livres, 12 check-ups, `.ics` com UIDs estáveis); cronômetro global por timestamps reais; FSRS (curva de retenção `R(t,S)`, controlador automático de carga diária, prioridade de atraso, suspensão); embaralhamento determinístico de alternativas; motor adaptativo (não domina com 1 acerto ou resposta revelada, ignora `revealedBeforeAnswer` em `distinctDays`, fila diária não zera dificuldades); livro-razão de tempo (5 etapas = 60m, sobreposição Timer+Leitor = 0 duplicação); sync multi-dispositivo idempotente (PC 20m + Celular 30m = 50m, tombstones de sessão desmarcada e revisão desfeita); hidratação de baralho intencionalmente vazio; validação estrita de backup JSON v6 (+ EPUBs); classificação de diagnóstico 3 níveis (nunca promove B1→B2 sem evidência B2); deduplicação lexical Anki+Dicionário; sentidos independentes; Decodificador livre; 4 modos de idioma da interface; papéis Seg→Sáb; parser SRT/VTT; sequência com domingo livre. |
-| `src/tests/contentIntegrity.test.ts` | **9** | Zero IDs duplicados em todos os bancos; zero `skillId` ou pré-requisitos quebrados; gabaritos válidos e sem alternativas repetidas; Diagnóstico 30q com distribuição equilibrada de índices; **53/53 aulas artesanais**; **17 comparações gramaticais**; **6 formatos interativos multi-formato**; **156 questões reservadas de avaliação com 0% de vazamento** para prática/diagnóstico e **96 questões mensais únicas** sem repetição entre meses; cobertura mínima em todas as 48 habilidades; zero termos duplicados nos 272 cartões; 36 textos com quiz; 12 capítulos de história e 12 desafios de autonomia; zero emojis e zero marca `"Lexis"` no conteúdo pedagógico. |
-| `src/tests/annualSimulation.test.ts` | **8** | **Simulação dos 365 dias de 2027 com 8 perfis de estudante:** (1) Consistente 60m (313 sessões, 52 domingos, 18.780m reais, 96 mensais + 32 trimestrais + 12 final únicas, domínio acumulado real); (2) Express 25m (7.825m exatos); (3) Dificuldade gramatical recorrente (`unless` → `needs_review` + priorização); (4) Backlog Anki 42 vencidos → controlador pausa novos; (5) Retorno após 10 dias de férias em julho sem empilhar horas; (6) Dois dispositivos (PC+Celular+Offline) com soma 50m idempotente e tombstones; (7) Aprendiz acelerado B1 com ajuste por feedback `too_easy`; (8) Revisão extra, sentidos independentes e round-trip de backup v6 com EPUB. |
-| `src/tests/day1Readiness.test.ts` | **3** | Prontidão exata para `01/01/2027` (Semana 0), `02/01` (preparação), `03/01` (domingo livre), `04/01` (Semana 1); primeiras 14 sessões completas com aula artesanal, fila cumulativa e leituras/cenas compatíveis; jornada ponta a ponta do Dia 1. |
-| `src/tests/epubAndDb.test.ts` | **4** | Parser `.epub` offline (ZIP sem compressão e Deflate, bloqueio de DRM, ordenação de capítulos, limpeza HTML e fallback de storage). |
+|---|---:|---|
+| `src/tests/coreRules.test.ts` | **32** | Calendário 2027 (313 sessões, 52 domingos livres, 12 check-ups, `.ics` determinístico); cronômetro global por timestamps; FSRS-5 (`R(t,S)`, controlador de carga, prioridade de atraso, suspensão); embaralhamento determinístico; motor adaptativo; livro-razão de tempo (5 etapas = 60m, deduplicação de sobreposição); sync multi-dispositivo idempotente; hidratação de baralho vazio; validação estrita de backup JSON v7 (+ EPUBs); diagnóstico 3 níveis; deduplicação lexical; sentidos independentes; Decodificador; 4 modos i18n; pausas planejadas; regressão de exclusão de eventos. |
+| `src/tests/p0Reliability.test.ts` | **14** | **Regressão completa da Master Spec Final (7.1–7.8 & Seção 11):** classificação estritamente baseada em evidências (0% em C1 nunca retorna B2; parcial <50%; multinível; irregular; reteste); desfazer revisão Anki consistente após sync multi-dispositivo (`cardRev` + `deletedReviewLogIds`); tombstones e LWW para pausas, caixa de entrada, textos próprios, etapas desmarcadas, notas limpas, quizzes resetados e `paragraphIndex`; `SyncCoordinator` single-flight (edições durante pull/push lentos, offline e `storage_error`); tempo real em Legendas sem fabricar 5m; compactação de histórico com `historicalRollup` + backup v7; motor de retenção espaçada de habilidades (`1→3→7→14→30→60→90d` + `insufficient_evidence`). |
+| `src/tests/annualSimulation.test.ts` | **13** | **Simulação Anual de 365 dias com 13 perfis realistas:** (1) Consistente 60m; (2) Express 25m; (3) Dificuldade gramatical (`unless`); (4) Sobrecarga Anki (42 vencidos); (5) Retorno após 10 dias de ausência; (6) Dois dispositivos PC+Celular+Offline; (7) Acelerado B1 + feedback `too_easy`; (8) Sentidos independentes + backup v7 + EPUB; (9) Irregular com pausas + reteste Forma B 100% inédito; (10) Dificuldade auditiva (independente vs. com transcrição); (11) Importador pesado e saturação de histórico via `historicalRollup`; (12) Focado em Jogos (52 cenários) + Sem Tradução (30) + transferência sustentada; (13) Focado em Leitura extensiva sem duplicação de tempo sobreposto. |
+| `src/tests/contentIntegrity.test.ts` | **9** | Zero IDs duplicados; zero `skillId` ou pré-requisitos quebrados; gabaritos válidos; Diagnóstico 30q equilibrado; 53/53 aulas artesanais; 17 comparações; 6 formatos interativos; 0% de vazamento das avaliações reservadas para prática; 0 emojis e 0 marca `"Lexis"` no conteúdo pedagógico. |
+| `src/tests/epubAndDb.test.ts` | **4** | Parser `.epub` offline (ZIP Store/Deflate, bloqueio DRM, ordenação de capítulos, limpeza HTML e fallback de storage). |
+| `src/tests/editorialQuality.test.ts` | **3** | Validador editorial completo: 140 questões exclusivas de Formulário B (96 mensais + 32 trimestrais + 12 final) com 0% de repetição e 0% de vazamento; balanceamento de `correctIndex`; detector de quase-duplicatas (Jaccard ≥ 0,88); integridade dos novos bancos (32 Escuta / 64q, 30 Sem Tradução, 52 Game Lab, 20 Tech & Dados); inventário editorial real. |
+| `src/tests/day1Readiness.test.ts` | **3** | Prontidão exata para `01/01/2027` (Semana 0), `02/01`, `03/01` (domingo livre), `04/01` (Semana 1) e primeiras 14 sessões. |
 
 ---
 
-## 3. Verificação Visual e Funcional no Navegador
+## 3. Suíte E2E Isolada em Navegador Real (`e2e/app.spec.ts` · 8 Fluxos)
 
-Antes de publicar cada marco, a build real (`npm run build && npm run preview`) é validada em navegador headless/interativo nos viewports **Desktop (1440×900)** e **Mobile (390×844)** checando:
+Executada contra servidor local isolado (`http://127.0.0.1:4179`) com `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` e `VITE_SYNC_SECRET` zerados — **nunca grava nem altera o estado pessoal em nuvem**:
 
-- Zero erros em `console.error` e `pageerror`;
-- Zero overflow horizontal (`scrollWidth <= innerWidth`) em todas as 6 abas principais;
-- Renderização e interatividade real dos módulos (Hoje, Aprender + Decodificador + Tech & Dados, Praticar + Multi-Formato + Provas Reservadas, Vocabulário + Explorador Lexical, Imersão + História Contínua + Player, Evolução + Autonomia + Histórico Editável, Captura Rápida + Configurações);
-- Contraste e integridade em Tema Claro e Tema Escuro sem tocar nos dados reais em nuvem.
+1. Primeiro acesso, zero `console.error`/`pageerror`, zero marca `"Lexis"` e navegação pelos 6 hubs.
+2. Fluxo Hoje: alternância Padrão/Express e Cronômetro Global persistente ao navegar entre módulos.
+3. Vocabulário: Anki FSRS (virar cartão, avaliar, desfazer revisão e alternar previsão `7d/14d/30d`).
+4. Praticar: Treino Sem Tradução, Laboratório de Jogos (52 cenários) e Avaliações Mensais Forma A → Forma B.
+5. Aprender: Árvore (48), Tech & Dados (20 módulos), Decodificador de Frases e Trilha 2027 (`.ics`).
+6. Imersão: Laboratório Auditivo (32 atividades + aviso de voz sintética + conclusão independente sem texto), Legendas com `Tempo real:` e História Contínua.
+7. Captura Inteligente (análise lexical + sinal `unless`), Busca Global (`Ctrl+K`), Configurações (Guia `Como usar o site`) e Tema Escuro (`html.night`).
+8. Responsividade Mobile (`390×844`): **zero overflow horizontal** (`scrollWidth <= innerWidth + 2`) em todos os 6 hubs.

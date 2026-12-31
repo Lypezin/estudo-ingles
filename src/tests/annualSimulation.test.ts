@@ -21,8 +21,11 @@ import {
 import { computeEffectiveDailyNewLimit, isCardDue, scheduleCard } from '../lib/fsrs';
 import { buildBackupJson, mergeAppStates, parseAndPreviewBackup } from '../lib/syncMerge';
 import { analyzeScheduleForToday } from '../lib/timezone';
-import { createDefaultState, hydrateState } from '../store/useLexisStore';
-import type { ExerciseAttempt, StudyActivityEvent } from '../types';
+import { createDefaultState, hydrateState, compactHistoryWithRollup } from '../store/useLexisStore';
+import { GAME_LAB_SCENARIOS } from '../data/gameLab';
+import { LISTENING_ACTIVITIES } from '../data/listeningLab';
+import { NO_TRANSLATION_DRILLS } from '../data/noTranslationDrills';
+import type { ExerciseAttempt, ListeningHistoryEntry, ReadingHistoryEntry, StudyActivityEvent } from '../types';
 
 function makeTimedStageEvent(
   date: string,
@@ -52,7 +55,7 @@ function makeTimedStageEvent(
   };
 }
 
-describe('Simulação Anual Completa de 2027 (365 Dias · 8 Perfis de Estudante — Seção 46)', () => {
+describe('Simulação Anual Completa de 2027 (365 Dias · 13 Perfis de Estudante — Seção 40)', () => {
   it('Perfil 1 (Consistente 60m): percorre todos os 365 dias de 2027, 313 sessões, 52 domingos livres e 17 provas sem repetição', () => {
     const state = createDefaultState();
     const events: StudyActivityEvent[] = [];
@@ -373,5 +376,186 @@ describe('Simulação Anual Completa de 2027 (365 Dias · 8 Perfis de Estudante 
     // "run" existe no Anki dominado E no dicionário -> deduplicado em 1 palavra única!
     expect(lexM.uniqueConsolidatedWords).toBe(1);
     expect(lexM.overlapCount).toBe(1);
+  });
+
+  it('Perfil 9 (Estudante Irregular com Pausas + Retestes Forma B): alterna semanas falhas, protege férias e faz reteste 100% inédito', () => {
+    const pauses = [
+      { id: 'p-feb', startDate: '2027-02-15', endDate: '2027-02-21', label: 'Carnaval / Viagem' },
+      { id: 'p-oct', startDate: '2027-10-10', endDate: '2027-10-17', label: 'Congresso' }
+    ];
+    const done: Record<string, boolean> = {};
+    // Estuda apenas seg/qua/sex nos 3 primeiros meses (~3 dias/semana)
+    for (const s of SESSIONS.slice(0, 78)) {
+      if ([1, 3, 5].includes(s.dow) && !(s.id >= '2027-02-15' && s.id <= '2027-02-21')) {
+        done[s.id] = true;
+      }
+    }
+    const snap = analyzeScheduleForToday(SESSIONS, done, [0], new Date('2027-03-01T15:00:00Z'), pauses);
+    expect(snap.delayedSessions.some((s) => s.id >= '2027-02-15' && s.id <= '2027-02-21')).toBe(false);
+
+    // Falha na Forma A do Mês 3 (25%) -> NÃO promove artificialmente -> faz Reteste Forma B (100% inédito)
+    const m3A = buildStructuredAssessment('monthly', 3, 'A');
+    const m3B = buildStructuredAssessment('monthly', 3, 'B');
+    const aIds = new Set(m3A.items.map((q) => q.id));
+    expect(m3B.items.every((q) => !aIds.has(q.id))).toBe(true);
+
+    const failA = classifyAssessmentPerformance('A2', 25, { answeredCount: 8, totalCount: 8, priorDemonstratedLevel: 'A1' });
+    expect(failA.demonstratedLevel).toBe('A1');
+    expect(failA.evidenceStatus).toBe('insufficient');
+
+    const passB = classifyAssessmentPerformance('A2', 88, { answeredCount: 8, totalCount: 8, priorDemonstratedLevel: 'A1', isRetest: true });
+    expect(passB.demonstratedLevel).toBe('A2');
+    expect(passB.evidenceStatus).toBe('sufficient');
+  });
+
+  it('Perfil 10 (Dificuldade Auditiva): distingue escuta independente de escuta com transcrição e envia erros auditivos ao motor', () => {
+    expect(LISTENING_ACTIVITIES.length).toBe(32);
+    const history: ListeningHistoryEntry[] = [
+      { id: 'l1', activityId: 'lst-a2-1', title: 'Test 1', level: 'A2', passNumber: 1, elapsedSec: 75, comprehensionPct: 50, independentListening: true, usedTranscript: false, usedTranslation: false, lookupsCount: 0, audioSource: 'synthetic', at: '2027-03-10T15:00:00Z' },
+      { id: 'l2', activityId: 'lst-a2-2', title: 'Test 2', level: 'A2', passNumber: 2, elapsedSec: 110, comprehensionPct: 100, independentListening: false, usedTranscript: true, usedTranslation: false, lookupsCount: 2, audioSource: 'synthetic', at: '2027-03-11T15:00:00Z' }
+    ];
+    const indepOnly = history.filter((h) => h.independentListening);
+    expect(indepOnly.length).toBe(1);
+    expect(indepOnly[0].comprehensionPct).toBe(50);
+
+    // Erro de escuta no skill a2-basic-modals marca needs_review
+    const attempts: ExerciseAttempt[] = [1, 2].map((n) => ({
+      id: `lst-err-${n}`,
+      questionId: `lst-q-${n}`,
+      skillId: 'a2-basic-modals',
+      level: 'A2',
+      pickedIndex: 0,
+      correct: false,
+      firstAttempt: true,
+      usedHint: false,
+      usedTranslation: false,
+      responseSec: 18,
+      at: `2027-03-1${n}T15:00:00Z`
+    }));
+    const prog = evaluateAllSkills(SKILL_TREE, attempts, DEFAULT_MASTERY_THRESHOLDS, new Date('2027-03-13T12:00:00Z'));
+    expect(prog['a2-basic-modals'].status).toBe('needs_review');
+  });
+
+  it('Perfil 11 (Importador Pesado de Textos & Saturação de Histórico): preserva 100% dos totais via historicalRollup sem perda silenciosa', () => {
+    const st = createDefaultState();
+    const readings: ReadingHistoryEntry[] = Array.from({ length: 540 }, (_, i) => ({
+      id: `heavy-rd-${i}`,
+      textId: `custom-${i % 30}`,
+      title: `Artigo Importado ${i}`,
+      level: 'B2',
+      wordCount: 450,
+      elapsedSec: 180,
+      presentationWpm: 150,
+      comprehensionPct: 85,
+      verifiedWpm: 150,
+      lookupsCount: 2,
+      mode: 'extensive',
+      at: '2027-06-01T15:00:00Z'
+    }));
+    const attempts: ExerciseAttempt[] = Array.from({ length: 5120 }, (_, i) => ({
+      id: `heavy-att-${i}`,
+      questionId: `q-${i % 200}`,
+      skillId: 'b2-inference',
+      level: 'B2',
+      pickedIndex: 0,
+      correct: i % 4 !== 0,
+      firstAttempt: true,
+      usedHint: false,
+      usedTranslation: false,
+      responseSec: 14,
+      at: '2027-06-01T15:00:00Z'
+    }));
+    const { state: compacted, archivedCount } = compactHistoryWithRollup({
+      ...st,
+      readingHistory: readings,
+      exerciseAttempts: attempts
+    });
+    expect(compacted.readingHistory.length).toBe(500);
+    expect(compacted.exerciseAttempts.length).toBe(5000);
+    expect(archivedCount).toBe(160);
+    expect(compacted.historicalRollup?.archivedReadings).toBe(40);
+    expect(compacted.historicalRollup?.archivedWordsRead).toBe(40 * 450);
+    expect(compacted.historicalRollup?.archivedAttempts).toBe(120);
+    expect(compacted.historicalRollup?.archivedAttemptsCorrect).toBe(90);
+  });
+
+  it('Perfil 12 (Focado em Jogos RPG & Sem Tradução): percorre 52 cenários de jogos + 30 drills sem PT e consolida transferência', () => {
+    expect(GAME_LAB_SCENARIOS.length).toBe(52);
+    expect(NO_TRANSLATION_DRILLS.length).toBe(30);
+
+    const attempts: ExerciseAttempt[] = [];
+    // Resolve 12 cenários de jogo em 3 dias diferentes + drills sem tradução
+    const b1Games = GAME_LAB_SCENARIOS.filter((g) => g.level === 'B1').slice(0, 6);
+    b1Games.forEach((g, idx) => {
+      attempts.push({
+        id: `gm-sim-${idx}`,
+        questionId: `gl-q-${g.id}`,
+        skillId: g.skillId,
+        level: g.level,
+        pickedIndex: g.correctIndex,
+        correct: true,
+        firstAttempt: true,
+        usedHint: false,
+        usedTranslation: false,
+        responseSec: 20,
+        at: `2027-05-0${(idx % 3) + 1}T18:00:00Z`
+      });
+    });
+    // Testa 4 questões inéditas no mesmo skill ao longo de 20 dias -> retenção >= transfer
+    const targetSkill = 'b1-conditionals';
+    const condAttempts: ExerciseAttempt[] = [1, 5, 12, 22].map((day, idx) => ({
+      id: `cond-tr-${idx}`,
+      questionId: `cond-unseen-${idx}`,
+      skillId: targetSkill,
+      level: 'B1',
+      pickedIndex: 0,
+      correct: true,
+      firstAttempt: true,
+      usedHint: false,
+      usedTranslation: false,
+      responseSec: 15,
+      at: `2027-05-${String(day).padStart(2, '0')}T18:00:00Z`
+    }));
+    const prog = evaluateAllSkills(SKILL_TREE, [...attempts, ...condAttempts], DEFAULT_MASTERY_THRESHOLDS, new Date('2027-05-24T12:00:00Z'));
+    expect(prog[targetSkill].status).toBe('mastered');
+    expect(prog[targetSkill].retentionStage).toBe('sustained');
+    expect(prog[targetSkill].retentionIntervalDays).toBeGreaterThanOrEqual(60);
+  });
+
+  it('Perfil 13 (Focado em Leitura Extensiva & Imersão): lê em ritmo crescente e nunca duplica tempo sobreposto com cronômetro', () => {
+    const events: StudyActivityEvent[] = [
+      makeTimedStageEvent('2027-08-10', 3, 20, 0, 20, '2027-08-10'), // Compreensão 20:00-20:20
+      {
+        id: 'rd-overlap-1',
+        kind: 'independent_reading',
+        date: '2027-08-10',
+        startedAt: '2027-08-10T20:05:00Z',
+        endedAt: '2027-08-10T20:18:00Z',
+        durationSec: 780,
+        durationMin: 13,
+        label: 'Leitura durante etapa cronometrada',
+        source: 'reader',
+        version: 1,
+        updatedAt: '2027-08-10T20:18:00Z'
+      },
+      {
+        id: 'rd-evening-2',
+        kind: 'independent_reading',
+        date: '2027-08-10',
+        startedAt: '2027-08-10T22:00:00Z',
+        endedAt: '2027-08-10T22:25:00Z',
+        durationSec: 1500,
+        durationMin: 25,
+        label: 'Leitura livre à noite',
+        source: 'reader',
+        version: 1,
+        updatedAt: '2027-08-10T22:25:00Z'
+      }
+    ];
+    const brk = computeDailyBreakdownFromEvents(events)['2027-08-10'];
+    // 20m (cronometrado, engole a leitura sobreposta de 13m) + 25m (leitura independente à noite) = 45m exatos!
+    expect(brk.studyMin).toBe(45);
+    expect(brk.timedMin).toBe(20);
+    expect(brk.independentMin).toBe(25);
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -13,7 +13,9 @@ import {
   BookA
 } from 'lucide-react';
 import type { AppState, DeckName, LexiconStatus, QuickInboxItem, SRSCard } from '../types';
-import { lookupEnglishWord, normalizeWord } from '../lib/utils';
+import { analyzeCustomSentence } from '../data/sentenceDecoder';
+import { isCardMastered } from '../lib/fsrs';
+import { getWordCandidates, lookupEnglishWord, normalizeWord } from '../lib/utils';
 
 interface Props {
   open: boolean;
@@ -93,6 +95,54 @@ export function QuickCaptureModal({
 
   const inboxItems = state.quickInbox || [];
   const pendingCount = inboxItems.filter((i) => !i.processed).length;
+
+  // Análise lexical + estrutural instantânea do texto capturado (Seção 26 — 100% local)
+  const smartAnalysis = useMemo(() => {
+    const raw = text.trim();
+    if (raw.length < 4) return null;
+    const tokens = (raw.match(/[A-Za-z]+(?:'[A-Za-z]+)?/g) || []).map((w) => w.toLowerCase());
+    if (!tokens.length) return null;
+
+    const knownSet = new Set<string>();
+    for (const w of state.knownWords || []) knownSet.add(w.toLowerCase());
+    for (const [k, entry] of Object.entries(state.lexicon || {})) {
+      if (entry.status === 'familiar' || entry.status === 'consolidated' || entry.status === 'ignored') {
+        knownSet.add(k.toLowerCase());
+      }
+    }
+    for (const c of state.cards || []) {
+      if (isCardMastered(c)) {
+        const w = normalizeWord(c.term);
+        if (w && !w.includes(' ')) knownSet.add(w);
+      }
+    }
+
+    const STOP = new Set([
+      'the', 'a', 'an', 'and', 'or', 'to', 'of', 'in', 'on', 'at', 'is', 'are', 'was', 'were',
+      'be', 'for', 'it', 'this', 'that', 'with', 'as', 'by', 'from', 'you', 'i', 'we', 'they', 'he', 'she'
+    ]);
+    let knownHits = 0;
+    const unknownUnique: string[] = [];
+    const seenUnknown = new Set<string>();
+    for (const tk of tokens) {
+      const cands = getWordCandidates(tk);
+      const isKnown = STOP.has(tk) || cands.some((c) => knownSet.has(c));
+      if (isKnown) {
+        knownHits++;
+      } else if (tk.length >= 3 && !seenUnknown.has(tk)) {
+        seenUnknown.add(tk);
+        unknownUnique.push(tk);
+      }
+    }
+    const coveragePct = Math.round((knownHits / tokens.length) * 100);
+    const decoded = raw.split(/\s+/).length >= 4 ? analyzeCustomSentence(raw) : null;
+    return {
+      wordCount: tokens.length,
+      coveragePct,
+      unknownWords: unknownUnique.slice(0, 8),
+      signals: decoded?.signals.slice(0, 4) || []
+    };
+  }, [text, state.knownWords, state.lexicon, state.cards]);
 
   const handleQuickLookup = async () => {
     const clean = normalizeWord(text);
@@ -276,6 +326,57 @@ export function QuickCaptureModal({
                   placeholder="Cole aqui (ou use Ctrl+V com uma captura de tela para abrir o OCR local)"
                 />
                 {lookupHint && <div style={{ fontSize: 12.5, color: 'var(--brand-ink)', marginTop: 4 }}>{lookupHint}</div>}
+
+                {smartAnalysis && (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      padding: '8px 10px',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--surface)',
+                      border: '1px solid var(--border)',
+                      fontSize: 12.5
+                    }}
+                  >
+                    <div className="row-between" style={{ marginBottom: smartAnalysis.unknownWords.length || smartAnalysis.signals.length ? 6 : 0 }}>
+                      <span>
+                        <b>Análise local:</b> {smartAnalysis.wordCount} palavra(s) · cobertura conhecida estimada:{' '}
+                        <b style={{ color: smartAnalysis.coveragePct >= 80 ? 'var(--ok)' : 'var(--gold)' }}>
+                          {smartAnalysis.coveragePct}%
+                        </b>
+                      </span>
+                      <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                        {smartAnalysis.unknownWords.length} desconhecida(s)
+                      </span>
+                    </div>
+                    {smartAnalysis.unknownWords.length > 0 && (
+                      <div className="row-gap" style={{ gap: 5, marginBottom: smartAnalysis.signals.length ? 6 : 0, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Candidatas ao Anki:</span>
+                        {smartAnalysis.unknownWords.map((w) => (
+                          <button
+                            key={w}
+                            type="button"
+                            className="chip"
+                            style={{ padding: '2px 7px', fontSize: 11.5 }}
+                            onClick={() => {
+                              setText(w);
+                              if (!context.trim()) setContext(text.trim());
+                            }}
+                            title="Usar esta palavra como termo principal mantendo a frase como contexto"
+                          >
+                            {w}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {smartAnalysis.signals.length > 0 && (
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
+                        <b>Marcadores estruturais:</b>{' '}
+                        {smartAnalysis.signals.map((sig) => `${sig.token} (${sig.category})`).join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="grid-even" style={{ marginBottom: 12 }}>

@@ -3,6 +3,7 @@ import type {
   CefrLevel,
   ExerciseAttempt,
   ExerciseItem,
+  RetentionStage,
   SkillNode,
   SkillProgress,
   SkillStatus,
@@ -16,6 +17,9 @@ export const DEFAULT_MASTERY_THRESHOLDS: UserSettings['masteryThresholds'] = {
   minDistinctDays: 2,
   minUnseenAttempts: 3
 };
+
+/** Escada de retenção espaçada para habilidades (Seção 11: 1d → 3d → 7d → 14d → 30d → 60d → 90d). */
+export const RETENTION_LADDER_DAYS = [1, 3, 7, 14, 30, 60, 90] as const;
 
 /**
  * Avalia o domínio de uma habilidade de forma determinística e transparente.
@@ -45,7 +49,10 @@ export function evaluateSkillProgress(
       unseenCorrect: 0,
       accuracyPct: 0,
       lastReviewedAt: null,
-      nextRecommendedAt: null
+      nextRecommendedAt: null,
+      retentionStage: 'none',
+      retentionIntervalDays: 0,
+      dueForRetentionCheck: false
     };
   }
 
@@ -58,19 +65,27 @@ export function evaluateSkillProgress(
   let weightedHits = 0;
   let totalWeight = 0;
   const distinctDaysSet = new Set<string>();
+  const distinctPassDaysSet = new Set<string>();
   const unseenCorrectQIds = new Set<string>();
   const seenQIds = new Set<string>();
   let correctCount = 0;
   let firstTryCorrect = 0;
+  let firstValidPassMs: number | null = null;
+  let lastValidPassMs: number | null = null;
 
   // Apenas tentativas válidas (sem revelar gabarito antes de responder) contam para distinctDays e domínio!
   for (const a of rel) {
     const isUnseen = !seenQIds.has(a.questionId);
     seenQIds.add(a.questionId);
     if (!a.revealedBeforeAnswer) {
-      distinctDaysSet.add(isoToSaoPauloDay(a.at));
+      const dayKey = isoToSaoPauloDay(a.at);
+      distinctDaysSet.add(dayKey);
       if (a.correct) {
         correctCount++;
+        distinctPassDaysSet.add(dayKey);
+        const ts = new Date(a.at).getTime();
+        if (firstValidPassMs === null || ts < firstValidPassMs) firstValidPassMs = ts;
+        if (lastValidPassMs === null || ts > lastValidPassMs) lastValidPassMs = ts;
         if (a.firstAttempt) firstTryCorrect++;
         if (isUnseen && !a.usedHint) unseenCorrectQIds.add(a.questionId);
       }
@@ -90,30 +105,83 @@ export function evaluateSkillProgress(
 
   const accuracyPct = totalWeight > 0 ? Math.round((weightedHits / totalWeight) * 100) : 0;
   const distinctDays = distinctDaysSet.size;
+  const distinctPassDays = distinctPassDaysSet.size;
   const unseenCorrect = unseenCorrectQIds.size;
   const lastReviewedAt = rel[rel.length - 1].at;
-  const daysSince = Math.floor((now.getTime() - new Date(lastReviewedAt).getTime()) / 86400000);
+  const daysSince = Math.max(0, Math.floor((now.getTime() - new Date(lastReviewedAt).getTime()) / 86400000));
+  const passSpanDays =
+    firstValidPassMs !== null && lastValidPassMs !== null
+      ? Math.max(0, Math.floor((lastValidPassMs - firstValidPassMs) / 86400000))
+      : 0;
+
+  // Estágio de retenção (Seção 11: distingue memória imediata, reconhecimento, retenção, transferência e domínio sustentado)
+  let retentionStage: RetentionStage = 'none';
+  if (correctCount === 0) {
+    retentionStage = 'none';
+  } else if (
+    accuracyPct >= thresholds.masteryFrom &&
+    unseenCorrect >= thresholds.minUnseenAttempts &&
+    distinctPassDays >= 4 &&
+    passSpanDays >= 14
+  ) {
+    retentionStage = 'sustained';
+  } else if (
+    accuracyPct >= thresholds.masteryFrom &&
+    unseenCorrect >= thresholds.minUnseenAttempts &&
+    distinctPassDays >= thresholds.minDistinctDays
+  ) {
+    retentionStage = 'transfer';
+  } else if (accuracyPct >= 75 && distinctPassDays >= 2) {
+    retentionStage = 'retention';
+  } else if (correctCount >= 2 || unseenCorrect >= 2) {
+    retentionStage = 'recognition';
+  } else {
+    retentionStage = 'immediate';
+  }
+
+  // Intervalo na escada progressiva [1, 3, 7, 14, 30, 60, 90] dias
+  let retentionIntervalDays: number;
+  if (accuracyPct < thresholds.reviewBelow) {
+    retentionIntervalDays = RETENTION_LADDER_DAYS[0]; // 1 dia
+  } else if (retentionStage === 'sustained') {
+    retentionIntervalDays = passSpanDays >= 45 && distinctPassDays >= 5 ? RETENTION_LADDER_DAYS[6] : RETENTION_LADDER_DAYS[5]; // 90d ou 60d
+  } else if (retentionStage === 'transfer') {
+    retentionIntervalDays = passSpanDays >= 21 && distinctPassDays >= 3 ? RETENTION_LADDER_DAYS[5] : RETENTION_LADDER_DAYS[4]; // 60d ou 30d
+  } else if (retentionStage === 'retention') {
+    retentionIntervalDays = passSpanDays >= 7 && distinctPassDays >= 3 ? RETENTION_LADDER_DAYS[3] : RETENTION_LADDER_DAYS[2]; // 14d ou 7d
+  } else if (retentionStage === 'recognition') {
+    retentionIntervalDays = RETENTION_LADDER_DAYS[1]; // 3 dias
+  } else {
+    retentionIntervalDays = RETENTION_LADDER_DAYS[0]; // 1 dia
+  }
 
   let status: SkillStatus;
   if (rel.length === 1 && accuracyPct >= thresholds.reviewBelow) {
     status = 'introduced';
   } else if (accuracyPct < thresholds.reviewBelow) {
     status = 'needs_review';
+  } else if (unseenCorrect === 0 && rel.length >= 2) {
+    // Acertou apenas repetindo questão já vista ou sempre com dica: evidência independente insuficiente!
+    status = 'insufficient_evidence';
   } else if (
     accuracyPct >= thresholds.masteryFrom &&
     distinctDays >= thresholds.minDistinctDays &&
     unseenCorrect >= thresholds.minUnseenAttempts
   ) {
-    status = daysSince >= 28 ? 'needs_review' : 'mastered';
+    status = daysSince >= Math.min(28, retentionIntervalDays) ? 'needs_review' : 'mastered';
   } else if (accuracyPct >= 75 && rel.length >= 3 && unseenCorrect >= 2) {
     status = daysSince >= 18 ? 'needs_review' : 'consolidating';
   } else {
     status = daysSince >= 14 ? 'needs_review' : 'learning';
   }
 
-  const intervalDays =
-    status === 'needs_review' ? 0 : status === 'mastered' ? 21 : status === 'consolidating' ? 7 : 2;
-  const nextRecommendedAt = new Date(new Date(lastReviewedAt).getTime() + intervalDays * 86400000).toISOString();
+  const dueForRetentionCheck =
+    status === 'needs_review' ||
+    (retentionIntervalDays > 0 && daysSince >= retentionIntervalDays);
+
+  const nextRecommendedAt = new Date(
+    new Date(lastReviewedAt).getTime() + (status === 'needs_review' ? 0 : retentionIntervalDays) * 86400000
+  ).toISOString();
 
   return {
     skillId: skill.id,
@@ -125,7 +193,10 @@ export function evaluateSkillProgress(
     unseenCorrect,
     accuracyPct,
     lastReviewedAt,
-    nextRecommendedAt
+    nextRecommendedAt,
+    retentionStage,
+    retentionIntervalDays,
+    dueForRetentionCheck
   };
 }
 
@@ -216,16 +287,29 @@ export function buildCumulativeExerciseQueue(params: {
   const weakSkillsSet = new Set<string>([
     ...errorSkillIds,
     ...Object.values(skillProgress)
-      .filter((p) => p.status === 'needs_review')
+      .filter((p) => p.status === 'needs_review' || p.status === 'insufficient_evidence')
       .map((p) => p.skillId)
   ]);
+
+  // Seção 11: habilidades com checagem espaçada vencida entram na fila com questões INÉDITAS (transferência)
+  const retentionDueSkillsSet = new Set<string>(
+    Object.values(skillProgress)
+      .filter((p) => p.dueForRetentionCheck && p.status !== 'not_started')
+      .map((p) => p.skillId)
+  );
 
   const currentPool = rankPool(
     bank.filter((q) => q.week === currentWeek || (q.week === undefined && q.level === currentLevel))
   );
-  const previousPool = rankPool(
-    bank.filter((q) => q.week !== undefined && q.week < currentWeek && q.week >= Math.max(0, currentWeek - 10))
+  const retentionUnseenPool = rankPool(
+    bank.filter((q) => retentionDueSkillsSet.has(q.skillId) && !attemptCountByQ.has(q.id))
   );
+  const previousPool = [
+    ...retentionUnseenPool,
+    ...rankPool(
+      bank.filter((q) => q.week !== undefined && q.week < currentWeek && q.week >= Math.max(0, currentWeek - 10))
+    )
+  ];
   const weaknessPool = rankPool(bank.filter((q) => weakSkillsSet.has(q.skillId)));
 
   let targetCurrent = Math.max(1, Math.round(count * 0.5));
@@ -348,6 +432,28 @@ export function buildAdaptiveRecommendations(params: {
       targetLevel: sk.level,
       actionTab: 'practice',
       targetId: sk.id
+    });
+  }
+
+  // 1b. Checagem de retenção espaçada vencida (Seção 11: 1d/3d/7d/14d/30d/60d/90d)
+  const dueRetention = skills.find(
+    (s) =>
+      skillProgress[s.id]?.dueForRetentionCheck &&
+      skillProgress[s.id]?.status !== 'needs_review' &&
+      skillProgress[s.id]?.status !== 'not_started' &&
+      !isDismissed(`rec-ret-${s.id}`)
+  );
+  if (dueRetention) {
+    const p = skillProgress[dueRetention.id];
+    const ivl = p.retentionIntervalDays || 7;
+    recs.push({
+      id: `rec-ret-${dueRetention.id}`,
+      kind: 'skill_review',
+      title: `Retenção (${ivl}d): ${dueRetention.name}`,
+      reason: `Esta habilidade atingiu o intervalo de ${ivl} dia(s) sem checagem em contexto inédito. Resolva questões novas para confirmar transferência.`,
+      targetLevel: dueRetention.level,
+      actionTab: 'practice',
+      targetId: dueRetention.id
     });
   }
 

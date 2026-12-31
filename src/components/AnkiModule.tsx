@@ -159,6 +159,7 @@ export function AnkiModule({
   const [recoveryHardMode, setRecoveryHardMode] = useState(false);
   const [extraNewAllowance, setExtraNewAllowance] = useState(0);
   const [onlyLeeches, setOnlyLeeches] = useState(false);
+  const [forecastDays, setForecastDays] = useState<7 | 14 | 30>(7);
   const [search, setSearch] = useState(initialSearch);
 
   // Clozemaster Pro state
@@ -384,20 +385,32 @@ export function AnkiModule({
     : 0;
 
   const forecast = useMemo(() => {
-    return Array.from({ length: 7 }, (_, i) => {
-      const d = new Date();
-      d.setHours(0, 0, 0, 0);
-      d.setDate(d.getDate() + i);
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const activeScheduled = state.cards.filter((c) => !c.suspended && c.state !== 0);
+    return Array.from({ length: forecastDays }, (_, i) => {
+      const d = new Date(startOfToday.getTime() + i * 86400000);
       const next = new Date(d.getTime() + 86400000);
-      const count = state.cards.filter((c) => {
-        if (c.suspended || c.state === 0) return false;
+      const count = activeScheduled.filter((c) => {
         const t = new Date(c.due).getTime();
         return i === 0 ? t < next.getTime() : t >= d.getTime() && t < next.getTime();
       }).length;
-      const lbl = i === 0 ? 'Hoje' : new Intl.DateTimeFormat('pt-BR', { weekday: 'short' }).format(d).slice(0, 3);
+      const lbl =
+        i === 0
+          ? 'Hoje'
+          : forecastDays === 7
+            ? new Intl.DateTimeFormat('pt-BR', { weekday: 'short' }).format(d).slice(0, 3)
+            : `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
       return { lbl, count };
     });
-  }, [state.cards]);
+  }, [state.cards, forecastDays]);
+
+  const forecastSummary = useMemo(() => {
+    const total = forecast.reduce((s, f) => s + f.count, 0);
+    const peak = Math.max(0, ...forecast.map((f) => f.count));
+    const avg = Math.round((total / Math.max(1, forecast.length)) * 10) / 10;
+    return { total, peak, avg };
+  }, [forecast]);
 
   const handleClozePick = (opt: string) => {
     if (!clozeRound || clozePicked) return;
@@ -837,25 +850,60 @@ export function AnkiModule({
 
             <div className="card-soft" style={{ marginTop: 14 }}>
               <div className="row-between" style={{ marginBottom: 10 }}>
-                <strong style={{ fontSize: 13.5 }}>Previsão de revisões (próximos 7 dias)</strong>
-                <span style={{ fontSize: 12, color: 'var(--ink-muted)', fontFamily: 'var(--font-mono)' }}>FSRS-5</span>
+                <div>
+                  <strong style={{ fontSize: 13.5 }}>Previsão de carga (próximos {forecastDays} dias)</strong>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                    Total agendado: <b>{forecastSummary.total}</b> · Média: <b>{forecastSummary.avg}/dia</b> · Pico: <b>{forecastSummary.peak}</b>
+                  </div>
+                </div>
+                <div className="row-gap" style={{ gap: 5 }}>
+                  {([7, 14, 30] as const).map((days) => (
+                    <button
+                      key={days}
+                      className={`chip ${forecastDays === days ? 'active' : ''}`}
+                      style={{ padding: '3px 9px', fontSize: 11.5 }}
+                      onClick={() => setForecastDays(days)}
+                    >
+                      {days}d
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 8, alignItems: 'end', height: 92 }}>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: `repeat(${forecast.length}, minmax(0, 1fr))`,
+                  gap: forecastDays === 30 ? 3 : 6,
+                  alignItems: 'end',
+                  height: 92
+                }}
+              >
                 {forecast.map((f, idx) => (
-                  <div key={idx} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink-soft)' }}>{f.count}</span>
+                  <div key={idx} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }} title={`${f.lbl}: ${f.count} revisão(ões)`}>
+                    {(forecastDays <= 14 || f.count > 0 || idx === 0) && (
+                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: forecastDays === 30 ? 9.5 : 11.5, color: 'var(--ink-soft)' }}>
+                        {f.count > 0 || forecastDays <= 14 ? f.count : ''}
+                      </span>
+                    )}
                     <div
                       style={{
                         width: '100%',
-                        maxWidth: 32,
+                        maxWidth: forecastDays === 30 ? 14 : 32,
                         height: `${Math.max(6, Math.round((f.count / maxForecast) * 56))}px`,
                         borderRadius: 6,
                         background: idx === 0 ? 'var(--accent)' : 'var(--brand)'
                       }}
                     />
-                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{f.lbl}</span>
+                    <span style={{ fontSize: forecastDays === 30 ? 9.5 : 11, color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>
+                      {forecastDays === 7 || idx === 0 || (forecastDays === 14 && idx % 2 === 0) || (forecastDays === 30 && idx % 5 === 0)
+                        ? f.lbl
+                        : ''}
+                    </span>
                   </div>
                 ))}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 8 }}>
+                Previsão baseada apenas nos cartões já agendados (FSRS-5); novos cartões e revisões futuras alteram esta curva.
               </div>
             </div>
           </div>

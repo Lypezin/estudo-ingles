@@ -1,4 +1,5 @@
 import type { CefrLevel, ErrorCause } from '../types';
+import { TECH_DATA_TRACK_EXTRA } from './techDataTrackExtra';
 
 export interface TechTrackModule {
   id: string;
@@ -20,7 +21,7 @@ export interface TechTrackModule {
   };
 }
 
-export const TECH_DATA_TRACK: TechTrackModule[] = [
+const TECH_DATA_TRACK_BASE: TechTrackModule[] = [
   {
     id: 'td-git-pr',
     area: 'Git & GitHub',
@@ -261,4 +262,9 @@ export const TECH_DATA_TRACK: TechTrackModule[] = [
       errorCause: 'interpretation'
     }
   }
+];
+
+export const TECH_DATA_TRACK: TechTrackModule[] = [
+  ...TECH_DATA_TRACK_BASE,
+  ...TECH_DATA_TRACK_EXTRA
 ];

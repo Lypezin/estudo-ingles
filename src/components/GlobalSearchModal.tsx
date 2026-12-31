@@ -33,6 +33,8 @@ import { STORY_CAMPAIGN } from '../data/storyCampaign';
 import { TECH_DATA_TRACK } from '../data/techDataTrack';
 import { CURATED_DECODED_SENTENCES } from '../data/sentenceDecoder';
 import { GAME_LAB_SCENARIOS } from '../data/gameLab';
+import { LISTENING_ACTIVITIES } from '../data/listeningLab';
+import { NO_TRANSLATION_DRILLS } from '../data/noTranslationDrills';
 import { CONFUSABLE_CLUSTERS, POLYSEMY_ENTRIES, WORD_FAMILIES } from '../data/lexicalExplorer';
 
 export type SearchJumpTarget =
@@ -42,6 +44,8 @@ export type SearchJumpTarget =
   | { kind: 'decoder'; sentence: string }
   | { kind: 'tech' }
   | { kind: 'gamelab' }
+  | { kind: 'notranslation' }
+  | { kind: 'listening' }
   | { kind: 'story'; chapterId: string }
   | { kind: 'reading'; textId: string }
   | { kind: 'subtitle'; sceneId: string }
@@ -290,6 +294,36 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
         });
         gameCount++;
         if (gameCount >= 3) break;
+      }
+    }
+
+    // 13b. Laboratório Auditivo (Escuta) e Treino Sem Tradução
+    let lstCount = 0;
+    for (const act of LISTENING_ACTIVITIES) {
+      if (`${act.title} ${act.category} ${act.speakerNotePt} ${act.transcriptEn}`.toLocaleLowerCase('pt-BR').includes(q)) {
+        out.push({
+          id: `lst-${act.id}`,
+          group: 'Escuta',
+          title: `${act.level} · ${act.title}`,
+          sub: `${act.category} — ${act.speakerNotePt}`,
+          target: { kind: 'listening' }
+        });
+        lstCount++;
+        if (lstCount >= 3) break;
+      }
+    }
+    let ntCount = 0;
+    for (const d of NO_TRANSLATION_DRILLS) {
+      if (`${d.topic} ${d.contextEn} ${d.promptEn}`.toLocaleLowerCase('pt-BR').includes(q)) {
+        out.push({
+          id: `nt-${d.id}`,
+          group: 'Sem Tradução',
+          title: `${d.level} · ${d.topic}`,
+          sub: d.contextEn.slice(0, 88),
+          target: { kind: 'notranslation' }
+        });
+        ntCount++;
+        if (ntCount >= 3) break;
       }
     }
 

@@ -9,7 +9,8 @@ import {
   CheckCircle2,
   BookOpen,
   Plus,
-  HelpCircle
+  HelpCircle,
+  Languages
 } from 'lucide-react';
 import type {
   AppState,
@@ -29,13 +30,15 @@ import {
 import { DIAGNOSTIC_QUESTIONS, evaluateDiagnostic } from '../data/exercises/diagnostic';
 import { INTERACTIVE_EXERCISES, type InteractiveExerciseKind } from '../data/exercises/interactiveLab';
 import { GAME_LAB_SCENARIOS } from '../data/gameLab';
+import { NO_TRANSLATION_DRILLS } from '../data/noTranslationDrills';
 import { SKILL_BY_ID } from '../data/skills';
 import { buildCumulativeExerciseQueue } from '../lib/adaptive';
 import { getUiCopy } from '../lib/i18n';
 import { shuffleOptionsWithAnswer } from '../lib/utils';
 import { InteractiveExerciseCard } from './InteractiveExerciseCard';
+import { NoTranslationModule } from './NoTranslationModule';
 
-export type PracticeSubView = 'exercises' | 'errors' | 'gamelab' | 'assessments';
+export type PracticeSubView = 'exercises' | 'notranslation' | 'errors' | 'gamelab' | 'assessments';
 export type AssessmentMode = 'diag30' | 'diag15' | 'monthly' | 'quarterly' | 'final';
 
 interface Props {
@@ -589,6 +592,9 @@ export function PracticeHub({
         <button className={`subnav-tab ${subView === 'exercises' ? 'active' : ''}`} onClick={() => setSubView('exercises')}>
           <Dumbbell size={14} /> Exercícios <span className="subnav-count">{EXERCISE_BANK.length}</span>
         </button>
+        <button className={`subnav-tab ${subView === 'notranslation' ? 'active' : ''}`} onClick={() => setSubView('notranslation')}>
+          <Languages size={14} /> Sem Tradução <span className="subnav-count">{NO_TRANSLATION_DRILLS.length}</span>
+        </button>
         <button className={`subnav-tab ${subView === 'errors' ? 'active' : ''}`} onClick={() => setSubView('errors')}>
           <AlertCircle size={14} /> Caderno de Erros <span className="subnav-count">{unresolvedErrors.length}</span>
         </button>
@@ -851,6 +857,17 @@ export function PracticeHub({
             </div>
           )}
         </div>
+      )}
+
+      {/* ==================== 1B. COMPREENSÃO SEM TRADUÇÃO (SEÇÃO 22) ==================== */}
+      {subView === 'notranslation' && (
+        <NoTranslationModule
+          currentLevel={currentLevel}
+          currentSessionId={currentSessionId}
+          audioRate={state.settings.audioRate}
+          audioVoiceName={state.settings.audioVoiceName}
+          onRecordAttempt={onRecordAttempt}
+        />
       )}
 
       {/* ==================== 2. CADERNO INTELIGENTE DE ERROS ==================== */}
