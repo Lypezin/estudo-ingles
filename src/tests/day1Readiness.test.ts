@@ -91,7 +91,10 @@ describe('Prontidão Completa para 01/01/2027 (Primeiras 14 Sessões e Fluxo Dia
       diagAnswers[q.id] = q.level === 'A1' || q.level === 'A2' ? q.correctIndex : (q.correctIndex + 1) % q.options.length;
     }
     const diag = evaluateDiagnostic(DIAGNOSTIC_QUESTIONS, diagAnswers);
-    expect(diag.level).toBe('B1');
+    // Seção 6.6: acertou apenas A1 e A2 → demonstrado é A2 e próximo recomendado é B1 (nunca promove sem evidência no nível!)
+    expect(diag.level).toBe('A2');
+    expect(diag.demonstratedLevel).toBe('A2');
+    expect(diag.recommendedNextLevel).toBe('B1');
     expect(diag.score).toBe(12);
     expect(diag.total).toBe(30);
 

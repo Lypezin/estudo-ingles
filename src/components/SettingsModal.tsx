@@ -26,8 +26,10 @@ import {
 import {
   clearOfflineLookupCache,
   getStorageStats,
+  listSavedEpubBooks,
   type OfflineStorageStats
 } from '../lib/localDb';
+import type { ParsedEpubBook } from '../lib/epubParser';
 import { downloadTextFile, speakEnglish } from '../lib/utils';
 
 interface Props {
@@ -35,10 +37,12 @@ interface Props {
   state: AppState;
   syncStatus: SyncStatus;
   lastSyncAt: string | null;
+  hasSafetyBackup?: boolean;
   onClose: () => void;
   onToggleTheme: () => void;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
-  onApplyBackupImport: (parsedState: Partial<AppState>, mode: 'merge' | 'replace') => void;
+  onApplyBackupImport: (parsedState: Partial<AppState>, mode: 'merge' | 'replace', epubBooks?: ParsedEpubBook[]) => void;
+  onRestorePreviousBackup?: () => void;
   onSyncNow: () => void;
   onNotify: (msg: string) => void;
 }
@@ -50,10 +54,12 @@ export function SettingsModal({
   state,
   syncStatus,
   lastSyncAt,
+  hasSafetyBackup,
   onClose,
   onToggleTheme,
   onUpdateSettings,
   onApplyBackupImport,
+  onRestorePreviousBackup,
   onSyncNow,
   onNotify
 }: Props) {
@@ -119,6 +125,20 @@ export function SettingsModal({
     downloadTextFile(json, `ingles-2027-backup-${dateTag}.json`, 'application/json;charset=utf-8');
     onNotify('Backup completo (.json) exportado.');
   };
+
+  const handleExportFullWithEpubs = async () => {
+    try {
+      const epubs = await listSavedEpubBooks();
+      const json = buildBackupJson(state, epubs);
+      const dateTag = saoPauloTodayISO();
+      downloadTextFile(json, `ingles-2027-backup-completo-epubs-${dateTag}.json`, 'application/json;charset=utf-8');
+      onNotify(`Backup completo exportado (+${epubs.length} livro(s) EPUB do IndexedDB).`);
+    } catch {
+      onNotify('Não foi possível ler os livros EPUB do IndexedDB.');
+    }
+  };
+
+  const notificationsSupported = typeof window !== 'undefined' && typeof Notification !== 'undefined';
 
   const handleExportCsv = () => {
     const csv = buildStatsCsv(state);
@@ -327,9 +347,15 @@ export function SettingsModal({
               </div>
               <div className="field" style={{ marginBottom: 0 }}>
                 <label>Notificações locais do navegador</label>
-                <button className="btn btn-soft btn-sm" style={{ width: '100%' }} onClick={() => void handleNotificationToggle()}>
-                  {s.notificationsEnabled ? 'Notificações: Ativadas' : 'Notificações: Desativadas'}
-                </button>
+                {notificationsSupported ? (
+                  <button className="btn btn-soft btn-sm" style={{ width: '100%' }} onClick={() => void handleNotificationToggle()}>
+                    {s.notificationsEnabled ? 'Notificações: Ativadas' : 'Notificações: Desativadas'}
+                  </button>
+                ) : (
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '6px 0' }}>
+                    Não suportado neste navegador (o alerta sonoro interno continua ativo).
+                  </div>
+                )}
               </div>
             </div>
 
@@ -395,6 +421,11 @@ export function SettingsModal({
               <button className="btn btn-primary btn-sm" onClick={handleExportJson}>
                 <Download size={14} /> Exportar Backup (.JSON)
               </button>
+              {storageStats.epubCount > 0 && (
+                <button className="btn btn-soft btn-sm" onClick={() => void handleExportFullWithEpubs()}>
+                  <Download size={14} /> Exportar Completo (+ {storageStats.epubCount} EPUB)
+                </button>
+              )}
               <label className="btn btn-soft btn-sm" style={{ cursor: 'pointer' }}>
                 <Upload size={14} /> Importar Backup (.JSON)
                 <input type="file" accept=".json" hidden onChange={handlePickImportFile} />
@@ -405,6 +436,11 @@ export function SettingsModal({
               <button className="btn btn-soft btn-sm" onClick={handleExportIcs}>
                 <Calendar size={14} /> Calendário (.ICS)
               </button>
+              {hasSafetyBackup && onRestorePreviousBackup && (
+                <button className="btn btn-ghost btn-sm" onClick={onRestorePreviousBackup} title="Restaura o snapshot salvo automaticamente antes da última importação">
+                  Recuperar backup anterior
+                </button>
+              )}
             </div>
 
             {backupError && (
@@ -424,13 +460,19 @@ export function SettingsModal({
                   </button>
                 </div>
                 <div style={{ fontSize: 13, color: 'var(--ink-soft)', marginBottom: 10 }}>
-                  Sessões concluídas: <b>{backupPreview.sessionsDone}</b> · Cartões Anki: <b>{backupPreview.cardsCount}</b> · Palavras no Dicionário: <b>{backupPreview.lexiconCount}</b> · Tentativas: <b>{backupPreview.attemptsCount}</b> · Erros: <b>{backupPreview.errorsCount}</b> · Minha Imersão: <b>{backupPreview.immersionCount}</b>
+                  Sessões concluídas: <b>{backupPreview.sessionsDone}</b> · Cartões Anki: <b>{backupPreview.cardsCount}</b> · Palavras no Dicionário: <b>{backupPreview.lexiconCount}</b> · Eventos de estudo: <b>{backupPreview.eventsCount}</b> · Tentativas: <b>{backupPreview.attemptsCount}</b> · Erros: <b>{backupPreview.errorsCount}</b> · Minha Imersão: <b>{backupPreview.immersionCount}</b>
+                  {backupPreview.epubBooksCount > 0 ? <> · Livros EPUB: <b>{backupPreview.epubBooksCount}</b></> : null}
                 </div>
+                {backupPreview.warnings.length > 0 && (
+                  <div style={{ fontSize: 12, color: 'var(--gold)', marginBottom: 10 }}>
+                    <b>Avisos de validação:</b> {backupPreview.warnings.join(' · ')}
+                  </div>
+                )}
                 <div className="row-gap">
                   <button
                     className="btn btn-ok btn-sm"
                     onClick={() => {
-                      onApplyBackupImport(backupPreview.parsedState, 'merge');
+                      onApplyBackupImport(backupPreview.parsedState, 'merge', backupPreview.epubBooks);
                       setBackupPreview(null);
                     }}
                   >
@@ -439,11 +481,11 @@ export function SettingsModal({
                   <button
                     className="btn btn-soft btn-sm"
                     onClick={() => {
-                      onApplyBackupImport(backupPreview.parsedState, 'replace');
+                      onApplyBackupImport(backupPreview.parsedState, 'replace', backupPreview.epubBooks);
                       setBackupPreview(null);
                     }}
                   >
-                    Substituir completamente
+                    Substituir completamente (salva cópia automática antes)
                   </button>
                 </div>
               </div>

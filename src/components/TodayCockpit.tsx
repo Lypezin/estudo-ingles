@@ -41,8 +41,10 @@ import { getDeepLessonForWeek } from '../data/lessons';
 import { EXERCISE_BANK, EXERCISE_BY_ID } from '../data/exercises/bank';
 import { GRADED_READINGS } from '../data/readings';
 import { SKILL_BY_ID, SKILL_TREE } from '../data/skills';
+import { getSessionTimedSeconds } from '../lib/activityLedger';
 import { buildAdaptiveRecommendations, buildCumulativeExerciseQueue } from '../lib/adaptive';
 import { isCardDue } from '../lib/fsrs';
+import { getUiCopy } from '../lib/i18n';
 import { analyzeScheduleForToday, formatSaoPauloLongDate } from '../lib/timezone';
 import { getTimerElapsedSec } from '../store/useLexisStore';
 import {
@@ -265,13 +267,17 @@ export function TodayCockpit({
     }
   }, [answeredDailyCount, dailyQuestions.length, session.id, state.stepDone, onSetStepValue]);
 
-  // Texto graduado contextual para o bloco de compreensão
+  // Texto graduado contextual para o bloco de compreensão (respeita difficultyBias das Configurações)
+  const uiCopy = useMemo(() => getUiCopy(state.settings.interfaceLang), [state.settings.interfaceLang]);
   const recommendedReading = useMemo(() => {
+    const order: CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1'];
+    const baseIdx = order.indexOf(week.tier);
+    const targetLevel = order[Math.min(order.length - 1, Math.max(0, baseIdx + (state.settings.difficultyBias || 0)))];
     const unreadSame = GRADED_READINGS.find(
-      (r) => r.level === week.tier && !state.readingBookmarks?.[r.id]?.completed
+      (r) => r.level === targetLevel && !state.readingBookmarks?.[r.id]?.completed
     );
-    return unreadSame || GRADED_READINGS.find((r) => r.level === week.tier) || GRADED_READINGS[0];
-  }, [week.tier, state.readingBookmarks]);
+    return unreadSame || GRADED_READINGS.find((r) => r.level === targetLevel) || GRADED_READINGS[0];
+  }, [week.tier, state.readingBookmarks, state.settings.difficultyBias]);
 
   const dueCardsCount = useMemo(
     () => state.cards.filter((c) => !c.suspended && c.state !== 0 && isCardDue(c)).length,
@@ -367,7 +373,10 @@ export function TodayCockpit({
   };
 
   const trackedMinutesForThisSession = Math.round(
-    ((state.sessionTrackedSec?.[session.id] || 0) +
+    (Math.max(
+      state.sessionTrackedSec?.[session.id] || 0,
+      getSessionTimedSeconds(state.activityEvents || [], session.id)
+    ) +
       (activeTimer && activeTimer.sessionId === session.id ? timerElapsedSec : 0)) /
       60
   );
@@ -544,7 +553,7 @@ export function TodayCockpit({
               onClick={() => setFocusMode((v) => !v)}
               title="Oculta cartões extras para focar apenas na sessão atual"
             >
-              <Focus size={14} /> {focusMode ? 'Sair do Foco' : 'Modo Focado'}
+              <Focus size={14} /> {focusMode ? uiCopy.focusModeOn : uiCopy.focusModeOff}
             </button>
             {idx > 0 && (
               <button className="btn btn-soft btn-sm" onClick={() => onSelectSession(SESSIONS[idx - 1].id)}>
@@ -560,7 +569,7 @@ export function TodayCockpit({
         </div>
 
         <span className="page-kicker">
-          HOJE REAL (SP): {formatSaoPauloLongDate(sched.realTodayIso).toUpperCase()} · DIA {idx + 1}/{SESSIONS.length} ·{' '}
+          {uiCopy.todayKickerPrefix}: {formatSaoPauloLongDate(sched.realTodayIso).toUpperCase()} · DIA {idx + 1}/{SESSIONS.length} ·{' '}
           {session.week === 0 ? 'PREPARAÇÃO' : `SEMANA ${pad(session.week)}`}
         </span>
         <h1 className="page-title">{longBrDate(session.id)}</h1>
@@ -1089,7 +1098,21 @@ export function TodayCockpit({
 
             <div className="grid-even" style={{ marginBottom: 12 }}>
               <div className="field" style={{ marginBottom: 0 }}>
-                <label>Tempo real estudado (min) — previsto: {totalPlannedMins} min</label>
+                <div className="row-between" style={{ marginBottom: 4 }}>
+                  <label style={{ marginBottom: 0 }}>
+                    Tempo manual adicional (min) — cronometrado: {trackedMinutesForThisSession}m · previsto: {totalPlannedMins}m
+                  </label>
+                  {trackedMinutesForThisSession === 0 && actualMinInput === '' && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: '2px 7px', fontSize: 11.5 }}
+                      onClick={() => setActualMinInput(String(totalPlannedMins))}
+                    >
+                      Usar previsto ({totalPlannedMins}m)
+                    </button>
+                  )}
+                </div>
                 <input
                   type="number"
                   min={0}
@@ -1099,8 +1122,8 @@ export function TodayCockpit({
                   onChange={(e) => setActualMinInput(e.target.value)}
                   placeholder={
                     trackedMinutesForThisSession > 0
-                      ? `Cronometrado: ${trackedMinutesForThisSession} min`
-                      : `Padrão previsto: ${totalPlannedMins} min`
+                      ? `Cronometrado real: ${trackedMinutesForThisSession} min (deixe vazio para manter)`
+                      : 'Deixe vazio para concluir sem inventar tempo, ou informe minutos reais'
                   }
                 />
               </div>
@@ -1118,9 +1141,7 @@ export function TodayCockpit({
             <div className="row-gap">
               <button className={`btn btn-lg ${isDone ? 'btn-soft' : 'btn-ok'}`} style={{ flex: 1 }} onClick={handleCompleteSession}>
                 <CheckCircle2 size={18} />
-                {isDone
-                  ? 'Desmarcar dia (estorna minutos sem duplicar)'
-                  : 'Concluir sessão e preparar próximo dia'}
+                {isDone ? uiCopy.unmarkSession : uiCopy.completeSession}
               </button>
             </div>
           </div>

@@ -20,15 +20,20 @@ import type {
   SRSCard,
   SkillProgress
 } from '../types';
-import { buildStructuredAssessment, EXERCISE_BANK } from '../data/exercises/bank';
+import {
+  buildStructuredAssessment,
+  classifyAssessmentPerformance,
+  EXERCISE_BANK
+} from '../data/exercises/bank';
 import { DIAGNOSTIC_QUESTIONS, evaluateDiagnostic } from '../data/exercises/diagnostic';
 import { GAME_LAB_SCENARIOS } from '../data/gameLab';
 import { SKILL_BY_ID } from '../data/skills';
 import { buildCumulativeExerciseQueue } from '../lib/adaptive';
+import { getUiCopy } from '../lib/i18n';
 import { shuffleOptionsWithAnswer } from '../lib/utils';
 
 export type PracticeSubView = 'exercises' | 'errors' | 'gamelab' | 'assessments';
-export type AssessmentMode = 'diag30' | 'diag15' | 'monthly' | 'quarterly';
+export type AssessmentMode = 'diag30' | 'diag15' | 'monthly' | 'quarterly' | 'final';
 
 interface Props {
   state: AppState;
@@ -62,6 +67,9 @@ interface Props {
   onToggleErrorResolved: (questionId: string) => void;
   onSavePlacement: (res: {
     level: CefrLevel;
+    demonstratedLevel?: CefrLevel;
+    consolidatingLevel?: CefrLevel;
+    recommendedNextLevel?: CefrLevel;
     score: number;
     total: number;
     byCategory?: Record<string, { correct: number; total: number }>;
@@ -69,12 +77,16 @@ interface Props {
     suggestedWeek?: number;
   }) => void;
   onSaveAssessment: (res: {
-    kind: 'diagnostic' | 'monthly' | 'quarterly';
+    kind: 'diagnostic' | 'monthly' | 'quarterly' | 'final';
     periodKey: string;
+    form?: 'A' | 'B';
     score: number;
     total: number;
     pct: number;
     estimatedLevel: CefrLevel;
+    demonstratedLevel?: CefrLevel;
+    consolidatingLevel?: CefrLevel;
+    recommendedNextLevel?: CefrLevel;
     byCategory: Record<string, { correct: number; total: number }>;
     weakSkills: string[];
     strongSkills: string[];
@@ -117,6 +129,13 @@ export function PracticeHub({
   onAddCard
 }: Props) {
   const [subView, setSubView] = useState<PracticeSubView>(initialSubView);
+  const uiCopy = useMemo(() => getUiCopy(state.settings.interfaceLang), [state.settings.interfaceLang]);
+
+  const biasedLevel = useMemo<CefrLevel>(() => {
+    const order: CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1'];
+    const idx = order.indexOf(currentLevel);
+    return order[Math.min(order.length - 1, Math.max(0, idx + (state.settings.difficultyBias || 0)))];
+  }, [currentLevel, state.settings.difficultyBias]);
 
   // ================= 1. CENTRAL DE EXERCÍCIOS =================
   const [practiceMode, setPracticeMode] = useState<'cumulative' | 'week' | 'skill' | 'level' | 'recovery'>(
@@ -124,7 +143,7 @@ export function PracticeHub({
   );
   const [filterSkill, setFilterSkill] = useState<string>(initialSkillFilter || '');
   const [filterWeek, setFilterWeek] = useState<number>(initialWeekFilter ?? currentWeek);
-  const [filterLevel, setFilterLevel] = useState<CefrLevel>(currentLevel);
+  const [filterLevel, setFilterLevel] = useState<CefrLevel>(biasedLevel);
   const [roundSeed, setRoundSeed] = useState(1);
   const [qIdx, setQIdx] = useState(0);
   const [pickedOpt, setPickedOpt] = useState<number | null>(null);
@@ -270,8 +289,9 @@ export function PracticeHub({
     [gameLevel]
   );
 
-  // ================= 4. DIAGNÓSTICO (30Q / 15Q) & AVALIAÇÕES MENSAIS/TRIMESTRAIS =================
+  // ================= 4. DIAGNÓSTICO (30Q / 15Q) & AVALIAÇÕES RESERVADAS (MENSAL/TRIMESTRAL/FINAL) =================
   const [asmtMode, setAsmtMode] = useState<AssessmentMode>(initialAsmtMode);
+  const [asmtForm, setAsmtForm] = useState<'A' | 'B'>('A');
   const [asmtPeriod, setAsmtPeriod] = useState<number>(
     initialAsmtMode === 'quarterly' ? Math.min(4, Math.max(1, initialAsmtPeriod)) : Math.min(12, Math.max(1, initialAsmtPeriod))
   );
@@ -284,6 +304,9 @@ export function PracticeHub({
     total: number;
     pct: number;
     level: CefrLevel;
+    demonstratedLevel: CefrLevel;
+    consolidatingLevel: CefrLevel;
+    recommendedNextLevel: CefrLevel;
     byCategory: Record<string, { correct: number; total: number }>;
     weakItems: string[];
     suggestedWeek: number;
@@ -302,10 +325,11 @@ export function PracticeHub({
   const safeAsmtPeriod = asmtMode === 'quarterly' ? Math.min(4, Math.max(1, asmtPeriod)) : Math.min(12, Math.max(1, asmtPeriod));
 
   const structuredAsmt = useMemo(() => {
-    if (asmtMode === 'monthly') return buildStructuredAssessment('monthly', safeAsmtPeriod);
-    if (asmtMode === 'quarterly') return buildStructuredAssessment('quarterly', safeAsmtPeriod);
+    if (asmtMode === 'monthly') return buildStructuredAssessment('monthly', safeAsmtPeriod, asmtForm);
+    if (asmtMode === 'quarterly') return buildStructuredAssessment('quarterly', safeAsmtPeriod, asmtForm);
+    if (asmtMode === 'final') return buildStructuredAssessment('final', 1, 'A');
     return null;
-  }, [asmtMode, safeAsmtPeriod]);
+  }, [asmtMode, safeAsmtPeriod, asmtForm]);
 
   const activeAsmtQuestions = useMemo(() => {
     const raw =
@@ -354,7 +378,10 @@ export function PracticeHub({
         score: res.score,
         total: res.total,
         pct: res.pct,
-        level: res.level,
+        level: res.demonstratedLevel,
+        demonstratedLevel: res.demonstratedLevel,
+        consolidatingLevel: res.consolidatingLevel,
+        recommendedNextLevel: res.recommendedNextLevel,
         byCategory: res.byCategory,
         weakItems: res.weakAreas,
         suggestedWeek: res.suggestedWeek,
@@ -362,7 +389,10 @@ export function PracticeHub({
         prevPct
       });
       onSavePlacement({
-        level: res.level,
+        level: res.demonstratedLevel,
+        demonstratedLevel: res.demonstratedLevel,
+        consolidatingLevel: res.consolidatingLevel,
+        recommendedNextLevel: res.recommendedNextLevel,
         score: res.score,
         total: res.total,
         byCategory: res.byCategory,
@@ -388,36 +418,44 @@ export function PracticeHub({
       }
       const total = activeAsmtQuestions.length || 1;
       const pct = Math.round((score / total) * 100);
-      const levels: CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1'];
-      const targetIdx = levels.indexOf(structuredAsmt.targetLevel);
-      const estIdx = pct >= 80 ? targetIdx : Math.max(0, targetIdx - 1);
+      const cls = classifyAssessmentPerformance(structuredAsmt.targetLevel, pct);
       const prevSameKind = (state.assessments || []).find((a) => a.kind === asmtMode);
-      const suggestedWeek = Math.max(0, (safeAsmtPeriod - 1) * (asmtMode === 'monthly' ? 4 : 13));
+      const suggestedWeek =
+        asmtMode === 'final'
+          ? 52
+          : Math.max(0, (safeAsmtPeriod - 1) * (asmtMode === 'monthly' ? 4 : 13));
       const weakNames = Array.from(weakSet).map((id) => SKILL_BY_ID[id]?.name || id);
       setLastSubmittedReport({
         title: structuredAsmt.title,
         score,
         total,
         pct,
-        level: levels[estIdx],
+        level: cls.demonstratedLevel,
+        demonstratedLevel: cls.demonstratedLevel,
+        consolidatingLevel: cls.consolidatingLevel,
+        recommendedNextLevel: cls.recommendedNextLevel,
         byCategory,
         weakItems: weakNames,
         suggestedWeek,
         summary:
           pct >= 80
-            ? `Ótimo domínio nas 4 áreas de ${structuredAsmt.targetLevel}! Pronto para consolidar o próximo bloco.`
+            ? `Domínio demonstrado em ${cls.demonstratedLevel} nas 4 áreas inéditas! Próximo alvo recomendado: ${cls.recommendedNextLevel}.`
             : pct >= 60
-              ? `Desempenho em consolidação (${pct}%). Reforce os assuntos destacados abaixo antes de acelerar.`
-              : `Desempenho abaixo de 60% — foque na recuperação das áreas fracas listadas abaixo.`,
+              ? `Em consolidação em ${cls.consolidatingLevel} (${pct}%). Reforce os pontos destacados antes de acelerar para ${cls.recommendedNextLevel}.`
+              : `Abaixo de 60% no bloco ${structuredAsmt.targetLevel} — nível demonstrado atual: ${cls.demonstratedLevel}. Reforce as habilidades sinalizadas abaixo.`,
         prevPct: prevSameKind ? prevSameKind.pct : null
       });
       onSaveAssessment({
         kind: asmtMode,
-        periodKey: `${asmtMode}-${safeAsmtPeriod}`,
+        periodKey: asmtMode === 'final' ? 'final-2027' : `${asmtMode}-${safeAsmtPeriod}`,
+        form: structuredAsmt.form,
         score,
         total,
         pct,
-        estimatedLevel: levels[estIdx],
+        estimatedLevel: cls.demonstratedLevel,
+        demonstratedLevel: cls.demonstratedLevel,
+        consolidatingLevel: cls.consolidatingLevel,
+        recommendedNextLevel: cls.recommendedNextLevel,
         byCategory,
         weakSkills: Array.from(weakSet),
         strongSkills: Array.from(strongSet).filter((s) => !weakSet.has(s)),
@@ -431,10 +469,8 @@ export function PracticeHub({
       <div className="page-intro">
         <div>
           <span className="page-kicker">PRATICAR · EXERCÍCIOS CUMULATIVOS, ERROS, JOGOS E AVALIAÇÕES</span>
-          <h1 className="page-title">Central de Prática</h1>
-          <p className="page-desc">
-            Resolva exercícios inéditos com revisão cumulativa (50% atual / 30% anterior / 20% dificuldades), revise seu caderno de erros e pratique cenários reais de jogos.
-          </p>
+          <h1 className="page-title">{uiCopy.practiceTitle}</h1>
+          <p className="page-desc">{uiCopy.practiceDesc}</p>
         </div>
       </div>
 
@@ -877,9 +913,37 @@ export function PracticeHub({
               >
                 Avaliação Trimestral
               </button>
+              <button
+                className={`chip ${asmtMode === 'final' ? 'active' : ''}`}
+                onClick={() => {
+                  setAsmtMode('final');
+                  setAsmtAnswers({});
+                  setAsmtSubmitted(false);
+                  setLastSubmittedReport(null);
+                }}
+              >
+                Avaliação Final 2027 (12q)
+              </button>
             </div>
 
             <div className="row-gap">
+              {(asmtMode === 'monthly' || asmtMode === 'quarterly') && (
+                <select
+                  className="select"
+                  style={{ width: 'auto', padding: '5px 10px' }}
+                  value={asmtForm}
+                  onChange={(e) => {
+                    setAsmtForm(e.target.value as 'A' | 'B');
+                    setAsmtAnswers({});
+                    setAsmtSubmitted(false);
+                    setLastSubmittedReport(null);
+                  }}
+                  title="Forma B usa questões alternativas inéditas para segunda tentativa"
+                >
+                  <option value="A">Forma A (Principal)</option>
+                  <option value="B">Forma B (Alternativa)</option>
+                </select>
+              )}
               {asmtMode === 'monthly' && (
                 <select
                   className="select"
@@ -1001,7 +1065,9 @@ export function PracticeHub({
                   </h3>
                 </div>
                 <div className="row-gap">
-                  <span className="badge b-ok">Estimativa: Nível {lastSubmittedReport.level}</span>
+                  <span className="badge b-ok">Demonstrado: {lastSubmittedReport.demonstratedLevel}</span>
+                  <span className="badge b-text">Consolidação: {lastSubmittedReport.consolidatingLevel}</span>
+                  <span className="badge b-neutral">Próximo alvo: {lastSubmittedReport.recommendedNextLevel}</span>
                   {lastSubmittedReport.prevPct !== null && lastSubmittedReport.prevPct !== undefined && (
                     <span className="badge b-neutral">
                       Vs. anterior: {lastSubmittedReport.pct - lastSubmittedReport.prevPct >= 0 ? '+' : ''}

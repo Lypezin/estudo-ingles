@@ -14,14 +14,17 @@ import {
   Play,
   WifiOff,
   Clock,
-  X
+  X,
+  AlertTriangle,
+  Calendar
 } from 'lucide-react';
 import type { CefrLevel, NavTab } from './types';
 import { SESSIONS, SESSION_BY_ID, WEEKS } from './data/curriculum';
 import { SKILL_TREE } from './data/skills';
 import { evaluateAllSkills } from './lib/adaptive';
 import { isCardDue } from './lib/fsrs';
-import { analyzeScheduleForToday } from './lib/timezone';
+import { getUiCopy } from './lib/i18n';
+import { analyzeScheduleForToday, saoPauloTodayISO } from './lib/timezone';
 import { formatClock, playGentleChime } from './lib/utils';
 import { getTimerElapsedSec, useLexisStore } from './store/useLexisStore';
 import { TodayCockpit } from './components/TodayCockpit';
@@ -64,9 +67,44 @@ export function App() {
   const store = useLexisStore();
   const { state } = store;
 
+  // Observa mudança real de dia em America/Sao_Paulo (virada da meia-noite, retorno à aba ou reconexão)
+  const [liveTodayIso, setLiveTodayIso] = useState<string>(() => saoPauloTodayISO());
+  const [dayChangedBanner, setDayChangedBanner] = useState<string | null>(null);
+  const initialTodayRef = useRef(liveTodayIso);
+
+  useEffect(() => {
+    const checkDayRollover = () => {
+      const nowIso = saoPauloTodayISO();
+      if (nowIso !== liveTodayIso) {
+        setLiveTodayIso(nowIso);
+        if (nowIso !== initialTodayRef.current) {
+          setDayChangedBanner(nowIso);
+        }
+      }
+    };
+    const intervalId = window.setInterval(checkDayRollover, 60_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        checkDayRollover();
+        void store.syncFromCloud(true);
+      }
+    };
+    const onFocus = () => checkDayRollover();
+    const onOnline = () => checkDayRollover();
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [liveTodayIso, store]);
+
   const sched = useMemo(
-    () => analyzeScheduleForToday(SESSIONS, state.done, state.settings.restDays),
-    [state.done, state.settings.restDays]
+    () => analyzeScheduleForToday(SESSIONS, state.done, state.settings.restDays, new Date(`${liveTodayIso}T12:00:00-03:00`)),
+    [state.done, state.settings.restDays, liveTodayIso]
   );
 
   const [tab, setTab] = useState<NavTab>('today');
@@ -342,35 +380,9 @@ export function App() {
     }
   };
 
-  // Progressão opcional de idioma da interface (Seção 30)
-  const lang = state.settings.interfaceLang;
-  const navLabels: Record<NavTab, { label: string; short: string }> =
-    lang === 'en_mostly' || lang === 'en_prompts'
-      ? {
-          today: { label: 'Today', short: 'Today' },
-          learn: { label: 'Learn', short: 'Learn' },
-          practice: { label: 'Practice', short: 'Practice' },
-          vocab: { label: lang === 'en_mostly' ? 'Vocabulary' : 'Vocab', short: 'Vocab' },
-          immersion: { label: 'Immersion', short: 'Media' },
-          progress: { label: 'Progress', short: 'Progress' }
-        }
-      : lang === 'pt_reduced'
-        ? {
-            today: { label: 'Hoje', short: 'Hoje' },
-            learn: { label: 'Trilha', short: 'Trilha' },
-            practice: { label: 'Treino', short: 'Treino' },
-            vocab: { label: 'Vocab', short: 'Vocab' },
-            immersion: { label: 'Mídia', short: 'Mídia' },
-            progress: { label: 'Painel', short: 'Painel' }
-          }
-        : {
-            today: { label: 'Hoje', short: 'Hoje' },
-            learn: { label: 'Aprender', short: 'Aprender' },
-            practice: { label: 'Praticar', short: 'Praticar' },
-            vocab: { label: 'Vocabulário', short: 'Vocab' },
-            immersion: { label: 'Imersão', short: 'Imersão' },
-            progress: { label: 'Evolução', short: 'Evolução' }
-          };
+  // Progressão opcional de idioma da interface (Seção 30 / 6.9)
+  const uiCopy = useMemo(() => getUiCopy(state.settings.interfaceLang), [state.settings.interfaceLang]);
+  const navLabels = uiCopy.nav;
 
   const navItems: { id: NavTab; label: string; short: string; icon: typeof Compass; pill?: string; hot?: boolean }[] = [
     { id: 'today', ...navLabels.today, icon: Compass },
@@ -457,7 +469,7 @@ export function App() {
               aria-label="Busca global"
             >
               <Search size={14} />
-              <span className="cmd-label">Buscar</span>
+              <span className="cmd-label">{uiCopy.searchLabel}</span>
               <kbd className="cmd-kbd">Ctrl K</kbd>
             </button>
 
@@ -497,6 +509,56 @@ export function App() {
         <div className="offline-banner" role="status">
           <WifiOff size={14} />
           <span>Modo offline ativo — aulas, Anki, exercícios, leituras e alterações ficam salvos localmente e sincronizam ao reconectar.</span>
+        </div>
+      )}
+
+      {/* BANNER DE RECUPERAÇÃO DE ESTADO LOCAL CORROMPIDO (SEÇÃO 6.3) */}
+      {store.corruptedBackupAvailable && (
+        <div className="offline-banner" role="alert" style={{ background: 'var(--err-soft)', borderColor: 'var(--err)', color: 'var(--ink)' }}>
+          <AlertTriangle size={14} color="var(--err)" />
+          <span>Detectamos dados locais corrompidos na abertura. Preservamos uma cópia recuperável antes de iniciar um estado limpo.</span>
+          <div className="row-gap" style={{ marginLeft: 'auto' }}>
+            <button className="btn btn-soft btn-sm" onClick={store.downloadCorruptedBackup}>
+              Baixar cópia anterior
+            </button>
+            <button className="btn btn-ghost btn-sm" onClick={store.dismissCorruptedWarning}>
+              Dispensar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* BANNER DE VIRADA DE DIA EM AMERICA/SAO_PAULO (SEÇÃO 6.10) */}
+      {dayChangedBanner && (
+        <div className="offline-banner" role="status" style={{ background: 'var(--brand-soft)', borderColor: 'var(--brand)', color: 'var(--ink)' }}>
+          <Calendar size={14} color="var(--brand)" />
+          <span>
+            Um novo dia começou em São Paulo ({dayChangedBanner}). Você pode continuar sua sessão atual ou atualizar para a sessão recomendada de hoje.
+          </span>
+          <div className="row-gap" style={{ marginLeft: 'auto' }}>
+            <button
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                userPickedSessionRef.current = false;
+                setSelectedSessionId(sched.recommendedSession.id);
+                setSelectedMonth(sched.recommendedSession.m);
+                initialTodayRef.current = dayChangedBanner;
+                setDayChangedBanner(null);
+                setTab('today');
+              }}
+            >
+              Ir para sessão de hoje
+            </button>
+            <button
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                initialTodayRef.current = dayChangedBanner;
+                setDayChangedBanner(null);
+              }}
+            >
+              Continuar aqui
+            </button>
+          </div>
         </div>
       )}
 
@@ -644,6 +706,9 @@ export function App() {
               state={state}
               skillProgress={skillProgress}
               onUpdateEval={store.updateEval}
+              onUpdateActivityEvent={store.updateActivityEvent}
+              onDeleteActivityEvent={store.deleteActivityEvent}
+              onAddManualStudyEvent={store.addManualStudyEvent}
               onOpenDiagnostic={openDiagnostic}
               onOpenMonthlyAssessment={openMonthlyAssessment}
               onOpenSkillPractice={openSkillPractice}
@@ -666,10 +731,12 @@ export function App() {
               state={state}
               syncStatus={store.syncStatus}
               lastSyncAt={store.lastSyncAt}
+              hasSafetyBackup={store.hasSafetyBackup}
               onClose={() => setSettingsOpen(false)}
               onToggleTheme={store.toggleTheme}
               onUpdateSettings={store.updateSettings}
               onApplyBackupImport={store.applyBackupImport}
+              onRestorePreviousBackup={store.restorePreviousBackup}
               onSyncNow={() => void store.syncFromCloud(false)}
               onNotify={store.notify}
             />

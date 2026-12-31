@@ -193,12 +193,22 @@ export type LexiconStatus =
   | 'needs_review'
   | 'ignored';
 
+export interface LexiconSense {
+  id: string;
+  meaning: string;
+  context?: string;
+  partOfSpeech?: string;
+  status: LexiconStatus;
+  updatedAt: string;
+}
+
 export interface LexiconEntry {
   word: string; // normalizada
   display: string;
   status: LexiconStatus;
   meaning: string;
   senses?: string[];
+  structuredSenses?: LexiconSense[];
   partOfSpeech?: string;
   phonetic?: string;
   exposures: number;
@@ -321,8 +331,39 @@ export interface SessionRecord {
   completedAt: string;
   plannedMin: number;
   actualMin: number;
+  timedMin?: number;
+  manualMin?: number;
+  completionMode?: 'timed' | 'manual' | 'check_only';
   pace: '60' | '25';
   creditedDay: string; // YYYY-MM-DD (America/Sao_Paulo)
+}
+
+export type StudyEventKind =
+  | 'timed_stage'
+  | 'manual_session'
+  | 'immersion'
+  | 'independent_reading'
+  | 'independent_subtitle'
+  | 'anki_review'
+  | 'exercise_block';
+
+export interface StudyActivityEvent {
+  id: string;
+  kind: StudyEventKind;
+  date: string; // YYYY-MM-DD (America/Sao_Paulo)
+  startedAt: string; // ISO timestamp
+  endedAt: string; // ISO timestamp
+  durationSec: number;
+  durationMin: number;
+  plannedMin?: number;
+  sessionId?: string;
+  stageId?: SessionStageId;
+  contentId?: string;
+  label?: string;
+  source: 'timer' | 'manual' | 'reader' | 'subtitle' | 'immersion' | 'anki' | 'exercise';
+  version: number;
+  deleted?: boolean;
+  updatedAt: string;
 }
 
 export interface GlobalTimerState {
@@ -332,6 +373,7 @@ export interface GlobalTimerState {
   durationSec: number;
   accumulatedSec: number;
   startedAt: string | null; // ISO timestamp quando rodando
+  segmentStartedAt?: string | null; // início do segmento contínuo atual para registrar intervalo sem sobreposição
 }
 
 export interface MonthEval {
@@ -344,12 +386,16 @@ export interface MonthEval {
 
 export interface StructuredAssessmentResult {
   id: string;
-  kind: 'diagnostic' | 'monthly' | 'quarterly';
-  periodKey: string; // ex: "diag-2027-01-01", "month-1", "q-1"
+  kind: 'diagnostic' | 'monthly' | 'quarterly' | 'final';
+  periodKey: string; // ex: "diag-2027-01-01", "month-1", "q-1", "final-2027"
+  form?: 'A' | 'B';
   score: number;
   total: number;
   pct: number;
-  estimatedLevel: CefrLevel;
+  estimatedLevel: CefrLevel; // alias compatível de demonstratedLevel
+  demonstratedLevel?: CefrLevel;
+  consolidatingLevel?: CefrLevel;
+  recommendedNextLevel?: CefrLevel;
   byCategory: Record<string, { correct: number; total: number }>;
   weakSkills: string[];
   strongSkills: string[];
@@ -359,6 +405,9 @@ export interface StructuredAssessmentResult {
 
 export interface DailyActivity {
   studyMin: number;
+  timedMin?: number;
+  manualMin?: number;
+  independentMin?: number;
   plannedMin?: number;
   immersionMin: number;
   reviews: number;
@@ -367,11 +416,15 @@ export interface DailyActivity {
 }
 
 export interface PlacementResult {
-  level: CefrLevel;
+  level: CefrLevel; // alias compatível de demonstratedLevel
+  demonstratedLevel?: CefrLevel;
+  consolidatingLevel?: CefrLevel;
+  recommendedNextLevel?: CefrLevel;
   score: number;
   total: number;
   byCategory?: Record<string, { correct: number; total: number }>;
   weakAreas?: string[];
+  strongAreas?: string[];
   suggestedWeek?: number;
   at: string;
 }
@@ -400,13 +453,42 @@ export interface UserSettings {
   };
 }
 
+export interface QuickInboxItem {
+  id: string;
+  text: string;
+  context?: string;
+  meaning?: string;
+  source?: string;
+  category?: 'Palavra' | 'Expressão' | 'Fala' | 'Jogo' | 'Documentação' | 'Parágrafo';
+  createdAt: string;
+  processed?: boolean;
+}
+
+export interface AutonomyChallengeRecord {
+  id: string;
+  challengeId: string;
+  month: number;
+  perceivedDifficulty: 1 | 2 | 3 | 4 | 5;
+  lookupsCount: number;
+  supportUsed: 'none' | 'en_only' | 'pt_blur' | 'pt_full';
+  durationMin: number;
+  objectiveScorePct: number | null;
+  selfAssessmentPct: number;
+  passed: boolean;
+  notes?: string;
+  at: string;
+}
+
 export interface AppState {
   version: number;
+  rev?: number;
   updatedAt: string;
+  cardsInitialized?: boolean;
   pace: '60' | '25';
   theme: 'day' | 'night';
   autoSpeak: boolean;
   done: Record<string, boolean>;
+  sessionDoneTombstones?: Record<string, string>;
   sessionRecords: Record<string, SessionRecord>;
   stepDone: Record<string, boolean>;
   notes: Record<string, string>;
@@ -416,7 +498,9 @@ export interface AppState {
   deletedCardIds: string[];
   deletedLexiconWords?: string[];
   deletedImmersionIds?: string[];
+  deletedReviewLogIds?: string[];
   sessionTrackedSec?: Record<string, number>;
+  activityEvents?: StudyActivityEvent[];
   reviewLogs: ReviewRecord[];
   activity: Record<string, DailyActivity>; // key = YYYY-MM-DD (America/Sao_Paulo)
   bestWpm: number;
@@ -431,10 +515,14 @@ export interface AppState {
   errorNotebook: Record<string, ErrorNotebookEntry>;
   readingHistory: ReadingHistoryEntry[];
   subtitleHistory: SubtitleHistoryEntry[];
-  readingBookmarks: Record<string, { scrollPct: number; favorite: boolean; completed: boolean; updatedAt: string }>;
+  readingBookmarks: Record<string, { scrollPct: number; paragraphIndex?: number; favorite: boolean; completed: boolean; updatedAt: string }>;
   immersionLog: ImmersionRecord[];
-  mediaPositions: Record<string, { timeSec: number; delaySec: number; bookmarks: { timeSec: number; label: string }[]; updatedAt: string }>;
+  mediaPositions: Record<string, { timeSec: number; delaySec: number; ptDelaySec?: number; bookmarks: { timeSec: number; label: string }[]; updatedAt: string }>;
   recommendationFeedback: Record<string, { rating: RecFeedbackRating; at: string }>;
+  quickInbox?: QuickInboxItem[];
+  autonomyChallenges?: AutonomyChallengeRecord[];
+  storyProgress?: Record<string, { completed: boolean; choiceId?: string; completedAt: string }>;
+  pausePeriods?: { id: string; startDate: string; endDate: string; label: string }[];
   activeTimer: GlobalTimerState | null;
   settings: UserSettings;
   savedTexts: { id: string; title: string; level: string; content: string; createdAt: string }[];

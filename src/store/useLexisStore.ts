@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AppState,
+  AutonomyChallengeRecord,
   DeckName,
   ErrorCause,
   ErrorNotebookEntry,
@@ -8,29 +9,40 @@ import type {
   GlobalTimerState,
   ImmersionRecord,
   LexiconEntry,
+  LexiconSense,
   LexiconStatus,
   MonthEval,
   PlacementResult,
+  QuickInboxItem,
   Rating,
   RecFeedbackRating,
   ReadingHistoryEntry,
   SRSCard,
   SessionStageId,
   StructuredAssessmentResult,
+  StudyActivityEvent,
   SubtitleHistoryEntry,
   SyncStatus,
   UserSettings
 } from '../types';
+import type { ParsedEpubBook } from '../lib/epubParser';
 import { buildStarterCards } from '../data/starterDecks';
 import { scheduleCard } from '../lib/fsrs';
 import { DEFAULT_MASTERY_THRESHOLDS } from '../lib/adaptive';
-import { mergeAppStates } from '../lib/syncMerge';
+import { getSessionTimedSeconds, syncActivityWithEvents } from '../lib/activityLedger';
+import { saveEpubBook } from '../lib/localDb';
+import {
+  loadPreRestoreSafetyBackup,
+  mergeAppStates,
+  savePreRestoreSafetyBackup
+} from '../lib/syncMerge';
 import { getSupabaseClient, pullPersonalCloud, pushPersonalCloud } from '../lib/supabase';
 import { saoPauloTodayISO } from '../lib/timezone';
-import { normalizeWord, plural } from '../lib/utils';
+import { downloadTextFile, normalizeWord, plural } from '../lib/utils';
 
 const LOCAL_KEY = 'lexis2027_cloud_state_v1';
 const PENDING_SYNC_KEY = 'ingles2027_pending_sync_v1';
+const CORRUPTED_BACKUP_KEY = 'ingles2027_corrupted_state_backup_v1';
 
 export function createDefaultSettings(): UserSettings {
   return {
@@ -89,12 +101,15 @@ function reconcileStarterCards(existing: SRSCard[]): SRSCard[] {
 
 export function createDefaultState(): AppState {
   return {
-    version: 5,
+    version: 6,
+    rev: 1,
     updatedAt: '1970-01-01T00:00:00.000Z',
+    cardsInitialized: true,
     pace: '60',
     theme: 'day',
     autoSpeak: false,
     done: {},
+    sessionDoneTombstones: {},
     sessionRecords: {},
     stepDone: {},
     notes: {},
@@ -104,7 +119,9 @@ export function createDefaultState(): AppState {
     deletedCardIds: [],
     deletedLexiconWords: [],
     deletedImmersionIds: [],
+    deletedReviewLogIds: [],
     sessionTrackedSec: {},
+    activityEvents: [],
     reviewLogs: [],
     activity: {},
     bestWpm: 0,
@@ -122,6 +139,10 @@ export function createDefaultState(): AppState {
     immersionLog: [],
     mediaPositions: {},
     recommendationFeedback: {},
+    quickInbox: [],
+    autonomyChallenges: [],
+    storyProgress: {},
+    pausePeriods: [],
     activeTimer: null,
     settings: createDefaultSettings(),
     savedTexts: [],
@@ -131,18 +152,29 @@ export function createDefaultState(): AppState {
 
 export function hydrateState(parsed: Partial<AppState>): AppState {
   const base = createDefaultState();
-  const cards =
-    Array.isArray(parsed.cards) && parsed.cards.length > 0
-      ? reconcileStarterCards(parsed.cards)
-      : base.cards;
+  const hasCardsArray = Array.isArray(parsed.cards);
+  const cardsInitialized =
+    parsed.cardsInitialized === true ||
+    (hasCardsArray &&
+      ((parsed.cards?.length || 0) > 0 || (parsed.deletedCardIds?.length || 0) > 0));
+
+  // Diferencia estado inexistente/legado de um baralho esvaziado intencionalmente pelo usuário!
+  const cards = hasCardsArray
+    ? parsed.cards!.length > 0
+      ? reconcileStarterCards(parsed.cards!)
+      : cardsInitialized
+        ? []
+        : base.cards
+    : base.cards;
   const knownWords = Array.isArray(parsed.knownWords) ? parsed.knownWords : [];
 
   // Migração transparente: garante que knownWords antigos entrem no dicionário pessoal unificado
   const lexicon: Record<string, LexiconEntry> = { ...(parsed.lexicon || {}) };
+  const deletedLexSet = new Set(parsed.deletedLexiconWords || []);
   const nowIso = new Date().toISOString();
   for (const raw of knownWords) {
     const w = normalizeWord(raw);
-    if (w.length >= 2 && !lexicon[w]) {
+    if (w.length >= 2 && !lexicon[w] && !deletedLexSet.has(w)) {
       lexicon[w] = {
         word: w,
         display: w,
@@ -170,15 +202,24 @@ export function hydrateState(parsed: Partial<AppState>): AppState {
     masteryThresholds: { ...base.settings.masteryThresholds, ...(parsed.settings?.masteryThresholds || {}) }
   };
 
+  const activityEvents = Array.isArray(parsed.activityEvents) ? parsed.activityEvents : [];
+  const activity = syncActivityWithEvents(parsed.activity || {}, activityEvents);
+
   return {
     ...base,
     ...parsed,
     version: Math.max(base.version, parsed.version || 0),
+    rev: parsed.rev || 1,
+    cardsInitialized: true,
     cards,
     deletedCardIds: Array.isArray(parsed.deletedCardIds) ? parsed.deletedCardIds : [],
     deletedLexiconWords: Array.isArray(parsed.deletedLexiconWords) ? parsed.deletedLexiconWords : [],
     deletedImmersionIds: Array.isArray(parsed.deletedImmersionIds) ? parsed.deletedImmersionIds : [],
+    deletedReviewLogIds: Array.isArray(parsed.deletedReviewLogIds) ? parsed.deletedReviewLogIds : [],
+    sessionDoneTombstones: parsed.sessionDoneTombstones || {},
     sessionTrackedSec: parsed.sessionTrackedSec || {},
+    activityEvents,
+    activity,
     knownWords,
     lexicon,
     sessionRecords: parsed.sessionRecords || {},
@@ -192,22 +233,79 @@ export function hydrateState(parsed: Partial<AppState>): AppState {
     immersionLog: Array.isArray(parsed.immersionLog) ? parsed.immersionLog : [],
     mediaPositions: parsed.mediaPositions || {},
     recommendationFeedback: parsed.recommendationFeedback || {},
+    quickInbox: Array.isArray(parsed.quickInbox) ? parsed.quickInbox : [],
+    autonomyChallenges: Array.isArray(parsed.autonomyChallenges) ? parsed.autonomyChallenges : [],
+    storyProgress: parsed.storyProgress || {},
+    pausePeriods: Array.isArray(parsed.pausePeriods) ? parsed.pausePeriods : [],
     activeTimer: parsed.activeTimer || null,
     settings,
     savedTexts: Array.isArray(parsed.savedTexts) ? parsed.savedTexts : []
   };
 }
 
-function loadLocalState(): AppState {
+function loadLocalStateWithRecovery(): { state: AppState; corruptedRaw: string | null } {
   try {
     const raw = localStorage.getItem(LOCAL_KEY);
-    if (raw) {
-      return hydrateState(JSON.parse(raw) as Partial<AppState>);
+    if (!raw) return { state: createDefaultState(), corruptedRaw: null };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Estrutura local inválida');
     }
+    return { state: hydrateState(parsed as Partial<AppState>), corruptedRaw: null };
   } catch {
-    // ignore
+    try {
+      const raw = localStorage.getItem(LOCAL_KEY);
+      if (raw) localStorage.setItem(CORRUPTED_BACKUP_KEY, raw);
+      return { state: createDefaultState(), corruptedRaw: raw || 'invalid' };
+    } catch {
+      return { state: createDefaultState(), corruptedRaw: 'invalid' };
+    }
   }
-  return createDefaultState();
+}
+
+/**
+ * Converte o segmento ativo do cronômetro em um evento imutável no livro-razão,
+ * preservando cada segundo real estudado sem dupla contagem.
+ */
+function flushActiveTimerSegment(s: AppState, now = new Date()): { events: StudyActivityEvent[]; activity: AppState['activity']; trackedSec: Record<string, number> } {
+  const events = [...(s.activityEvents || [])];
+  const trackedSec = { ...(s.sessionTrackedSec || {}) };
+  const cur = s.activeTimer;
+  if (!cur || !cur.startedAt) {
+    return { events, activity: s.activity, trackedSec };
+  }
+
+  const startMs = new Date(cur.startedAt).getTime();
+  const endMs = now.getTime();
+  const segSec = Number.isNaN(startMs) ? 0 : Math.max(0, Math.floor((endMs - startMs) / 1000));
+  if (segSec >= 5) {
+    const nowIso = now.toISOString();
+    const ev: StudyActivityEvent = {
+      id: `ev-timer-${cur.sessionId}-${cur.stageId}-${startMs}`,
+      kind: 'timed_stage',
+      date: saoPauloTodayISO(now),
+      startedAt: cur.startedAt,
+      endedAt: nowIso,
+      durationSec: segSec,
+      durationMin: Math.max(0, Math.round(segSec / 60)),
+      sessionId: cur.sessionId,
+      stageId: cur.stageId,
+      label: cur.label,
+      source: 'timer',
+      version: 1,
+      updatedAt: nowIso
+    };
+    const idx = events.findIndex((e) => e.id === ev.id);
+    if (idx >= 0) events[idx] = { ...ev, version: (events[idx].version || 1) + 1 };
+    else events.unshift(ev);
+    trackedSec[cur.sessionId] = (trackedSec[cur.sessionId] || 0) + segSec;
+  }
+
+  return {
+    events: events.slice(0, 4000),
+    activity: syncActivityWithEvents(s.activity, events),
+    trackedSec
+  };
 }
 
 export function getTimerElapsedSec(timer: GlobalTimerState | null, nowMs = Date.now()): number {
@@ -245,7 +343,14 @@ interface ReviewUndoSnapshot {
 }
 
 export function useLexisStore() {
-  const [state, setState] = useState<AppState>(() => loadLocalState());
+  const initialBootRef = useRef<{ state: AppState; corruptedRaw: string | null } | null>(null);
+  if (!initialBootRef.current) initialBootRef.current = loadLocalStateWithRecovery();
+
+  const [state, setState] = useState<AppState>(() => initialBootRef.current!.state);
+  const [corruptedBackupAvailable, setCorruptedBackupAvailable] = useState<boolean>(
+    () => Boolean(initialBootRef.current!.corruptedRaw)
+  );
+  const [hasSafetyBackup, setHasSafetyBackup] = useState<boolean>(() => Boolean(loadPreRestoreSafetyBackup()));
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
     return getSupabaseClient() ? 'connecting' : 'local';
@@ -259,6 +364,7 @@ export function useLexisStore() {
 
   const pushTimer = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const lastRemoteUpdatedAtRef = useRef<string | null>(null);
   const skipNextPush = useRef(true);
   const readyForPush = useRef(false);
   const stateRef = useRef(state);
@@ -295,7 +401,7 @@ export function useLexisStore() {
       pushTimer.current = null;
     }
     try {
-      const { payload: cloud } = await pullPersonalCloud();
+      const { payload: cloud, updatedAt: remoteTs } = await pullPersonalCloud();
       const local = stateRef.current;
 
       if (cloud) {
@@ -310,16 +416,19 @@ export function useLexisStore() {
 
         if (localDiffersFromRemote || hasPendingOffline) {
           await pushPersonalCloud(merged);
+          lastRemoteUpdatedAtRef.current = merged.updatedAt;
           localStorage.removeItem(PENDING_SYNC_KEY);
           if (!silent) notify('Alterações reconciliadas e salvas na nuvem.');
-        } else if (!silent) {
-          notify('Progresso atualizado da nuvem.');
+        } else {
+          lastRemoteUpdatedAtRef.current = remoteTs || hydratedRemote.updatedAt;
+          if (!silent) notify('Progresso atualizado da nuvem.');
         }
       } else {
         const initial: AppState = { ...local, updatedAt: new Date().toISOString() };
         skipNextPush.current = true;
         setState(initial);
         await pushPersonalCloud(initial);
+        lastRemoteUpdatedAtRef.current = initial.updatedAt;
         localStorage.removeItem(PENDING_SYNC_KEY);
       }
 
@@ -386,7 +495,23 @@ export function useLexisStore() {
     if (pushTimer.current) window.clearTimeout(pushTimer.current);
     pushTimer.current = window.setTimeout(async () => {
       try {
-        await pushPersonalCloud(stateRef.current);
+        let toPush = stateRef.current;
+        // Verificação otimista de concorrência: se outro dispositivo gravou no intervalo, reconcilia antes de gravar
+        const remoteSnap = await pullPersonalCloud();
+        if (
+          remoteSnap.payload &&
+          remoteSnap.updatedAt &&
+          lastRemoteUpdatedAtRef.current &&
+          remoteSnap.updatedAt > lastRemoteUpdatedAtRef.current
+        ) {
+          const reconciled = mergeAppStates(toPush, hydrateState(remoteSnap.payload));
+          skipNextPush.current = true;
+          setState(reconciled);
+          stateRef.current = reconciled;
+          toPush = reconciled;
+        }
+        await pushPersonalCloud(toPush);
+        lastRemoteUpdatedAtRef.current = toPush.updatedAt;
         localStorage.removeItem(PENDING_SYNC_KEY);
         setSyncStatus('synced');
         setLastSyncAt(new Date().toISOString());
@@ -404,38 +529,40 @@ export function useLexisStore() {
   const mutate = useCallback((updater: (prev: AppState) => AppState) => {
     setState((prev) => {
       const next = updater(prev);
-      return { ...next, updatedAt: new Date().toISOString() };
+      return {
+        ...next,
+        rev: (prev.rev || 0) + 1,
+        updatedAt: new Date().toISOString()
+      };
     });
   }, []);
 
-  // ================= CRONÔMETRO GLOBAL PERSISTENTE =================
+  // ================= CRONÔMETRO GLOBAL PERSISTENTE + EVENTOS DE TEMPO =================
   const startGlobalTimer = useCallback(
     (sessionId: string, stageId: SessionStageId, label: string, durationSec: number) => {
       mutate((s) => {
-        const nowIso = new Date().toISOString();
+        const now = new Date();
+        const nowIso = now.toISOString();
         const cur = s.activeTimer;
         if (cur && cur.sessionId === sessionId && cur.stageId === stageId && cur.durationSec === durationSec) {
           if (cur.startedAt) return s;
-          return { ...s, activeTimer: { ...cur, startedAt: nowIso } };
+          return { ...s, activeTimer: { ...cur, startedAt: nowIso, segmentStartedAt: nowIso } };
         }
-        // Preserva o tempo já cronometrado na etapa anterior antes de trocar de etapa
-        const nextTracked = { ...(s.sessionTrackedSec || {}) };
-        if (cur) {
-          const prevElapsed = getTimerElapsedSec(cur);
-          if (prevElapsed > 0) {
-            nextTracked[cur.sessionId] = (nextTracked[cur.sessionId] || 0) + prevElapsed;
-          }
-        }
+        // Grava o segmento anterior como evento imutável antes de trocar de etapa
+        const flushed = flushActiveTimerSegment(s, now);
         return {
           ...s,
-          sessionTrackedSec: nextTracked,
+          activityEvents: flushed.events,
+          activity: flushed.activity,
+          sessionTrackedSec: flushed.trackedSec,
           activeTimer: {
             sessionId,
             stageId,
             label,
             durationSec,
             accumulatedSec: 0,
-            startedAt: nowIso
+            startedAt: nowIso,
+            segmentStartedAt: nowIso
           }
         };
       });
@@ -446,13 +573,19 @@ export function useLexisStore() {
   const pauseGlobalTimer = useCallback(() => {
     mutate((s) => {
       if (!s.activeTimer || !s.activeTimer.startedAt) return s;
-      const elapsed = getTimerElapsedSec(s.activeTimer);
+      const now = new Date();
+      const elapsed = getTimerElapsedSec(s.activeTimer, now.getTime());
+      const flushed = flushActiveTimerSegment(s, now);
       return {
         ...s,
+        activityEvents: flushed.events,
+        activity: flushed.activity,
+        sessionTrackedSec: flushed.trackedSec,
         activeTimer: {
           ...s.activeTimer,
           accumulatedSec: elapsed,
-          startedAt: null
+          startedAt: null,
+          segmentStartedAt: null
         }
       };
     });
@@ -461,11 +594,13 @@ export function useLexisStore() {
   const resumeGlobalTimer = useCallback(() => {
     mutate((s) => {
       if (!s.activeTimer || s.activeTimer.startedAt) return s;
+      const nowIso = new Date().toISOString();
       return {
         ...s,
         activeTimer: {
           ...s.activeTimer,
-          startedAt: new Date().toISOString()
+          startedAt: nowIso,
+          segmentStartedAt: nowIso
         }
       };
     });
@@ -473,22 +608,25 @@ export function useLexisStore() {
 
   const resetGlobalTimer = useCallback(() => {
     mutate((s) => {
-      const nextTracked = { ...(s.sessionTrackedSec || {}) };
-      if (s.activeTimer) {
-        const prevElapsed = getTimerElapsedSec(s.activeTimer);
-        if (prevElapsed > 0) {
-          nextTracked[s.activeTimer.sessionId] = (nextTracked[s.activeTimer.sessionId] || 0) + prevElapsed;
-        }
-      }
-      return { ...s, sessionTrackedSec: nextTracked, activeTimer: null };
+      const flushed = flushActiveTimerSegment(s, new Date());
+      return {
+        ...s,
+        activityEvents: flushed.events,
+        activity: flushed.activity,
+        sessionTrackedSec: flushed.trackedSec,
+        activeTimer: null
+      };
     });
   }, [mutate]);
 
-  // ================= SESSÕES (SEM DUPLICAÇÃO DE MINUTOS!) =================
+  // ================= SESSÕES (HONESTIDADE TOTAL: PLANEJADO != REAL + TOMBSTONE) =================
   const toggleSessionDone = useCallback(
     (sessionId: string, actualMinOverride?: number) => {
       mutate((s) => {
+        const now = new Date();
+        const nowIso = now.toISOString();
         const nextDone = { ...s.done };
+        const nextTombstones = { ...(s.sessionDoneTombstones || {}) };
         const nextRecords = { ...(s.sessionRecords || {}) };
         const wasDone = !!nextDone[sessionId];
         const durations = s.pace === '25' ? s.settings.expressDurations : s.settings.standardDurations;
@@ -496,49 +634,186 @@ export function useLexisStore() {
 
         if (wasDone) {
           delete nextDone[sessionId];
-          const prevRec = nextRecords[sessionId];
+          nextTombstones[sessionId] = nowIso;
           delete nextRecords[sessionId];
-          const nextActivity = prevRec
-            ? bumpActivity(s.activity, { studyMin: -prevRec.actualMin, plannedMin: -prevRec.plannedMin }, prevRec.creditedDay)
-            : s.activity;
-          return { ...s, done: nextDone, sessionRecords: nextRecords, activity: nextActivity };
+          // Marca eventos manuais dessa sessão como removidos (preservando segmentos cronometrados reais)
+          const nextEvents = (s.activityEvents || []).map((ev) =>
+            ev.sessionId === sessionId && ev.kind === 'manual_session' && !ev.deleted
+              ? { ...ev, deleted: true, version: (ev.version || 1) + 1, updatedAt: nowIso }
+              : ev
+          );
+          return {
+            ...s,
+            done: nextDone,
+            sessionDoneTombstones: nextTombstones,
+            sessionRecords: nextRecords,
+            activityEvents: nextEvents,
+            activity: syncActivityWithEvents(s.activity, nextEvents)
+          };
         }
 
-        // Soma todas as etapas já cronometradas nesta sessão + etapa atual rodando (sem perder minutos ao trocar etapa)
-        const currentTimerSec =
-          s.activeTimer && s.activeTimer.sessionId === sessionId ? getTimerElapsedSec(s.activeTimer) : 0;
-        const totalTimerSec = (s.sessionTrackedSec?.[sessionId] || 0) + currentTimerSec;
-        const trackedMin = Math.round(totalTimerSec / 60);
-        const actualMin =
-          typeof actualMinOverride === 'number' && Number.isFinite(actualMinOverride)
-            ? Math.max(0, Math.round(actualMinOverride))
-            : trackedMin > 0
-              ? trackedMin
-              : plannedMin;
+        // Fecha segmento ativo do timer caso pertença a esta sessão
+        const flushed =
+          s.activeTimer?.sessionId === sessionId
+            ? flushActiveTimerSegment(s, now)
+            : { events: [...(s.activityEvents || [])], activity: s.activity, trackedSec: { ...(s.sessionTrackedSec || {}) } };
 
-        const creditedDay = saoPauloTodayISO();
+        const timedSec = Math.max(
+          getSessionTimedSeconds(flushed.events, sessionId),
+          flushed.trackedSec[sessionId] || 0
+        );
+        const timedMin = Math.round(timedSec / 60);
+        const creditedDay = saoPauloTodayISO(now);
+        const hasManualOverride =
+          typeof actualMinOverride === 'number' && Number.isFinite(actualMinOverride) && actualMinOverride >= 0;
+
+        let manualMin = 0;
+        let actualMin = timedMin;
+        let completionMode: 'timed' | 'manual' | 'check_only' = timedMin > 0 ? 'timed' : 'check_only';
+        const nextEvents = [...flushed.events];
+
+        if (hasManualOverride) {
+          actualMin = Math.round(actualMinOverride);
+          manualMin = Math.max(0, actualMin - timedMin);
+          completionMode = 'manual';
+          if (manualMin > 0) {
+            nextEvents.unshift({
+              id: `ev-manual-${sessionId}-${now.getTime()}`,
+              kind: 'manual_session',
+              date: creditedDay,
+              startedAt: nowIso,
+              endedAt: nowIso,
+              durationSec: manualMin * 60,
+              durationMin: manualMin,
+              plannedMin,
+              sessionId,
+              label: `Sessão ${sessionId} (tempo informado manualmente)`,
+              source: 'manual',
+              version: 1,
+              updatedAt: nowIso
+            });
+          }
+        }
+
+        delete nextTombstones[sessionId];
         nextDone[sessionId] = true;
         nextRecords[sessionId] = {
           sessionId,
-          completedAt: new Date().toISOString(),
+          completedAt: nowIso,
           plannedMin,
           actualMin,
+          timedMin,
+          manualMin,
+          completionMode,
           pace: s.pace,
           creditedDay
         };
-        const nextTracked = { ...(s.sessionTrackedSec || {}) };
-        delete nextTracked[sessionId];
+        const syncedActivity = syncActivityWithEvents(
+          bumpActivity(flushed.activity, { plannedMin }, creditedDay),
+          nextEvents
+        );
         return {
           ...s,
           done: nextDone,
+          sessionDoneTombstones: nextTombstones,
           sessionRecords: nextRecords,
-          sessionTrackedSec: nextTracked,
+          sessionTrackedSec: flushed.trackedSec,
+          activityEvents: nextEvents.slice(0, 4000),
           activeTimer: s.activeTimer?.sessionId === sessionId ? null : s.activeTimer,
-          activity: bumpActivity(s.activity, { studyMin: actualMin, plannedMin }, creditedDay)
+          activity: syncedActivity
         };
       });
     },
     [mutate]
+  );
+
+  // ================= HISTÓRICO EDITÁVEL DE EVENTOS DE ESTUDO =================
+  const updateActivityEvent = useCallback(
+    (eventId: string, patch: { durationMin?: number; label?: string }) => {
+      const nowIso = new Date().toISOString();
+      mutate((s) => {
+        const nextEvents = (s.activityEvents || []).map((ev) => {
+          if (ev.id !== eventId) return ev;
+          const nextMin =
+            patch.durationMin !== undefined && Number.isFinite(patch.durationMin)
+              ? Math.max(0, Math.round(patch.durationMin))
+              : ev.durationMin;
+          const nextSec = nextMin * 60;
+          const endMs = new Date(ev.endedAt).getTime();
+          const newStartedAt =
+            ev.kind === 'timed_stage' && Number.isFinite(endMs)
+              ? new Date(endMs - nextSec * 1000).toISOString()
+              : ev.startedAt;
+          return {
+            ...ev,
+            durationMin: nextMin,
+            durationSec: nextSec,
+            startedAt: newStartedAt,
+            label: patch.label !== undefined ? patch.label.trim() : ev.label,
+            version: (ev.version || 1) + 1,
+            updatedAt: nowIso
+          };
+        });
+        return {
+          ...s,
+          activityEvents: nextEvents,
+          activity: syncActivityWithEvents(s.activity, nextEvents)
+        };
+      });
+      notify('Registro de estudo atualizado.');
+    },
+    [mutate, notify]
+  );
+
+  const deleteActivityEvent = useCallback(
+    (eventId: string) => {
+      const nowIso = new Date().toISOString();
+      mutate((s) => {
+        const nextEvents = (s.activityEvents || []).map((ev) =>
+          ev.id === eventId ? { ...ev, deleted: true, version: (ev.version || 1) + 1, updatedAt: nowIso } : ev
+        );
+        return {
+          ...s,
+          activityEvents: nextEvents,
+          activity: syncActivityWithEvents(s.activity, nextEvents)
+        };
+      });
+      notify('Registro removido do histórico.');
+    },
+    [mutate, notify]
+  );
+
+  const addManualStudyEvent = useCallback(
+    (payload: { date?: string; durationMin: number; kind: 'manual_session' | 'immersion'; label: string; sessionId?: string }) => {
+      const min = Math.max(1, Math.round(payload.durationMin));
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const day = payload.date || saoPauloTodayISO(now);
+      const ev: StudyActivityEvent = {
+        id: `ev-${payload.kind}-${now.getTime()}-${Math.random().toString(36).slice(2, 5)}`,
+        kind: payload.kind,
+        date: day,
+        startedAt: nowIso,
+        endedAt: nowIso,
+        durationSec: min * 60,
+        durationMin: min,
+        sessionId: payload.sessionId,
+        label: payload.label.trim() || (payload.kind === 'immersion' ? 'Imersão livre' : 'Estudo manual'),
+        source: payload.kind === 'immersion' ? 'immersion' : 'manual',
+        version: 1,
+        updatedAt: nowIso
+      };
+      mutate((s) => {
+        const nextEvents = [ev, ...(s.activityEvents || [])].slice(0, 4000);
+        return {
+          ...s,
+          activityEvents: nextEvents,
+          activity: syncActivityWithEvents(s.activity, nextEvents)
+        };
+      });
+      notify(`+${min} min registrados (${ev.label}).`);
+    },
+    [mutate, notify]
   );
 
   const toggleTheme = useCallback(() => {
@@ -573,10 +848,30 @@ export function useLexisStore() {
   }, [mutate]);
 
   const logImmersion = useCallback((minutes: number, label: string) => {
-    mutate((s) => ({
-      ...s,
-      activity: bumpActivity(s.activity, { immersionMin: minutes })
-    }));
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const day = saoPauloTodayISO(now);
+    const ev: StudyActivityEvent = {
+      id: `ev-imm-${now.getTime()}-${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'immersion',
+      date: day,
+      startedAt: nowIso,
+      endedAt: nowIso,
+      durationSec: minutes * 60,
+      durationMin: minutes,
+      label,
+      source: 'immersion',
+      version: 1,
+      updatedAt: nowIso
+    };
+    mutate((s) => {
+      const nextEvents = [ev, ...(s.activityEvents || [])].slice(0, 4000);
+      return {
+        ...s,
+        activityEvents: nextEvents,
+        activity: syncActivityWithEvents(s.activity, nextEvents)
+      };
+    });
     notify(`+${minutes} min de imersão (${label}) registrados.`);
   }, [mutate, notify]);
 
@@ -725,6 +1020,7 @@ export function useLexisStore() {
       ...s,
       cards: s.cards.map((c) => (c.id === snap.card.id ? snap.card : c)),
       reviewLogs: s.reviewLogs.filter((l) => l.id !== snap.logId),
+      deletedReviewLogIds: Array.from(new Set([...(s.deletedReviewLogIds || []), snap.logId])).slice(-500),
       activity: bumpActivity(s.activity, { reviews: -1 }, snap.day)
     }));
     setLastReviewUndo(null);
@@ -1015,35 +1311,56 @@ export function useLexisStore() {
   // ================= LEITURA, LEGENDAS (COM WPM VERIFICADO!), MÍDIA & IMERSÃO =================
   const recordReadingSession = useCallback(
     (payload: Omit<ReadingHistoryEntry, 'id' | 'at' | 'verifiedWpm'>) => {
+      const now = new Date();
+      const nowIso = now.toISOString();
       const verifiedWpm =
         payload.comprehensionPct !== null && payload.comprehensionPct >= 75 && payload.presentationWpm >= 30 && payload.presentationWpm <= 500
           ? Math.round(payload.presentationWpm)
           : null;
       const entry: ReadingHistoryEntry = {
         ...payload,
-        id: `rd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: `rd-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
         verifiedWpm,
-        at: new Date().toISOString()
+        at: nowIso
       };
-      mutate((s) => ({
-        ...s,
-        wordsReadTotal: s.wordsReadTotal + payload.wordCount,
-        bestReadingWpm: verifiedWpm ? Math.max(s.bestReadingWpm || 0, verifiedWpm) : s.bestReadingWpm,
-        readingHistory: [entry, ...(s.readingHistory || [])].slice(0, 500),
-        readingBookmarks: {
-          ...(s.readingBookmarks || {}),
-          [payload.textId]: {
-            scrollPct: 100,
-            favorite: s.readingBookmarks?.[payload.textId]?.favorite || false,
-            completed: true,
-            updatedAt: entry.at
-          }
-        },
-        activity: bumpActivity(s.activity, {
-          wordsRead: payload.wordCount,
-          studyMin: Math.max(1, Math.round(payload.elapsedSec / 60))
-        })
-      }));
+      const durSec = Math.max(15, Math.round(payload.elapsedSec));
+      const readEvent: StudyActivityEvent = {
+        id: `ev-read-${entry.id}`,
+        kind: 'independent_reading',
+        date: saoPauloTodayISO(now),
+        startedAt: new Date(now.getTime() - durSec * 1000).toISOString(),
+        endedAt: nowIso,
+        durationSec: durSec,
+        durationMin: Math.max(1, Math.round(durSec / 60)),
+        contentId: payload.textId,
+        label: `Leitura: ${payload.title}`,
+        source: 'reader',
+        version: 1,
+        updatedAt: nowIso
+      };
+      mutate((s) => {
+        // Se o cronômetro global está rodando agora, o intervalo se sobrepõe e syncActivityWithEvents impede dupla contagem!
+        const nextEvents = [readEvent, ...(s.activityEvents || [])].slice(0, 4000);
+        const withWords = bumpActivity(s.activity, { wordsRead: payload.wordCount }, saoPauloTodayISO(now));
+        return {
+          ...s,
+          wordsReadTotal: s.wordsReadTotal + payload.wordCount,
+          bestReadingWpm: verifiedWpm ? Math.max(s.bestReadingWpm || 0, verifiedWpm) : s.bestReadingWpm,
+          readingHistory: [entry, ...(s.readingHistory || [])].slice(0, 500),
+          readingBookmarks: {
+            ...(s.readingBookmarks || {}),
+            [payload.textId]: {
+              scrollPct: 100,
+              paragraphIndex: s.readingBookmarks?.[payload.textId]?.paragraphIndex,
+              favorite: s.readingBookmarks?.[payload.textId]?.favorite || false,
+              completed: true,
+              updatedAt: entry.at
+            }
+          },
+          activityEvents: nextEvents,
+          activity: syncActivityWithEvents(withWords, nextEvents)
+        };
+      });
       notify(
         verifiedWpm
           ? `Leitura concluída com compreensão validada (${payload.comprehensionPct}% · ${verifiedWpm} WPM).`
@@ -1054,6 +1371,25 @@ export function useLexisStore() {
     },
     [mutate, notify]
   );
+
+  const saveReadingPosition = useCallback((textId: string, paragraphIndex: number, scrollPct: number) => {
+    mutate((s) => {
+      const prev = s.readingBookmarks?.[textId];
+      return {
+        ...s,
+        readingBookmarks: {
+          ...(s.readingBookmarks || {}),
+          [textId]: {
+            scrollPct: Math.max(0, Math.min(100, Math.round(scrollPct))),
+            paragraphIndex: Math.max(0, paragraphIndex),
+            favorite: prev?.favorite || false,
+            completed: prev?.completed || false,
+            updatedAt: new Date().toISOString()
+          }
+        }
+      };
+    });
+  }, [mutate]);
 
   const toggleReadingFavorite = useCallback((textId: string) => {
     mutate((s) => {
@@ -1075,22 +1411,42 @@ export function useLexisStore() {
 
   const recordSubtitleSession = useCallback(
     (payload: Omit<SubtitleHistoryEntry, 'id' | 'at' | 'verifiedWpm'>) => {
+      const now = new Date();
+      const nowIso = now.toISOString();
       const verifiedWpm =
         payload.comprehensionPct !== null && payload.comprehensionPct >= 75
           ? payload.presentationWpm
           : null;
       const entry: SubtitleHistoryEntry = {
         ...payload,
-        id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: `sub-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
         verifiedWpm,
-        at: new Date().toISOString()
+        at: nowIso
       };
-      mutate((s) => ({
-        ...s,
-        bestWpm: verifiedWpm ? Math.max(s.bestWpm || 0, verifiedWpm) : s.bestWpm,
-        subtitleHistory: [entry, ...(s.subtitleHistory || [])].slice(0, 500),
-        activity: bumpActivity(s.activity, { immersionMin: 5 })
-      }));
+      const subEvent: StudyActivityEvent = {
+        id: `ev-sub-${entry.id}`,
+        kind: 'immersion',
+        date: saoPauloTodayISO(now),
+        startedAt: new Date(now.getTime() - 300000).toISOString(),
+        endedAt: nowIso,
+        durationSec: 300,
+        durationMin: 5,
+        contentId: payload.sceneId,
+        label: `Legendas: ${payload.title} (Passada ${payload.passNumber})`,
+        source: 'subtitle',
+        version: 1,
+        updatedAt: nowIso
+      };
+      mutate((s) => {
+        const nextEvents = [subEvent, ...(s.activityEvents || [])].slice(0, 4000);
+        return {
+          ...s,
+          bestWpm: verifiedWpm ? Math.max(s.bestWpm || 0, verifiedWpm) : s.bestWpm,
+          subtitleHistory: [entry, ...(s.subtitleHistory || [])].slice(0, 500),
+          activityEvents: nextEvents,
+          activity: syncActivityWithEvents(s.activity, nextEvents)
+        };
+      });
     },
     [mutate]
   );
@@ -1117,10 +1473,28 @@ export function useLexisStore() {
         const nextLog = exists
           ? s.immersionLog.map((x) => (x.id === id ? full : x))
           : [full, ...s.immersionLog];
+        const nextEvents = [...(s.activityEvents || [])];
+        if (deltaMin > 0) {
+          nextEvents.unshift({
+            id: `ev-myimm-${id}-${Date.now()}`,
+            kind: 'immersion',
+            date: saoPauloTodayISO(),
+            startedAt: nowIso,
+            endedAt: nowIso,
+            durationSec: deltaMin * 60,
+            durationMin: deltaMin,
+            contentId: id,
+            label: `${full.category}: ${full.title}`,
+            source: 'immersion',
+            version: 1,
+            updatedAt: nowIso
+          });
+        }
         return {
           ...s,
           immersionLog: nextLog,
-          activity: deltaMin > 0 ? bumpActivity(s.activity, { immersionMin: deltaMin }) : s.activity
+          activityEvents: nextEvents.slice(0, 4000),
+          activity: deltaMin > 0 ? syncActivityWithEvents(s.activity, nextEvents) : s.activity
         };
       });
       notify(`"${full.title}" salvo em Minha Imersão.`);
@@ -1138,7 +1512,7 @@ export function useLexisStore() {
   }, [mutate, notify]);
 
   const saveMediaPosition = useCallback(
-    (mediaKey: string, data: { timeSec: number; delaySec: number; bookmarks: { timeSec: number; label: string }[] }) => {
+    (mediaKey: string, data: { timeSec: number; delaySec: number; ptDelaySec?: number; bookmarks: { timeSec: number; label: string }[] }) => {
       mutate((s) => ({
         ...s,
         mediaPositions: {
@@ -1149,6 +1523,123 @@ export function useLexisStore() {
     },
     [mutate]
   );
+
+  // ================= SENTIDOS LEXICAIS, CAPTURA RÁPIDA, HISTÓRIA, AUTONOMIA & PAUSAS =================
+  const upsertLexiconSense = useCallback(
+    (rawWord: string, sense: Omit<LexiconSense, 'updatedAt'>) => {
+      const norm = normalizeWord(rawWord);
+      if (!norm || norm.length < 2) return;
+      const nowIso = new Date().toISOString();
+      mutate((s) => {
+        const prev = s.lexicon[norm];
+        const prevSenses = prev?.structuredSenses || [];
+        const exists = prevSenses.some((x) => x.id === sense.id);
+        const nextSenses: LexiconSense[] = exists
+          ? prevSenses.map((x) => (x.id === sense.id ? { ...sense, updatedAt: nowIso } : x))
+          : [...prevSenses, { ...sense, updatedAt: nowIso }];
+        const anyKnown = nextSenses.some((x) => x.status === 'familiar' || x.status === 'consolidated');
+        const entry: LexiconEntry = {
+          word: norm,
+          display: prev?.display || rawWord.trim(),
+          status: anyKnown ? 'familiar' : prev?.status || 'learning',
+          meaning: prev?.meaning || nextSenses.map((x) => x.meaning).join(' / '),
+          structuredSenses: nextSenses,
+          exposures: (prev?.exposures || 0) + 1,
+          examples: prev?.examples || [],
+          firstSeenAt: prev?.firstSeenAt || nowIso,
+          updatedAt: nowIso
+        };
+        const knownSet = new Set(s.knownWords || []);
+        if (anyKnown) knownSet.add(norm);
+        else knownSet.delete(norm);
+        return {
+          ...s,
+          lexicon: { ...s.lexicon, [norm]: entry },
+          knownWords: Array.from(knownSet),
+          deletedLexiconWords: (s.deletedLexiconWords || []).filter((w) => w !== norm)
+        };
+      });
+    },
+    [mutate]
+  );
+
+  const addQuickInboxItem = useCallback(
+    (payload: Omit<QuickInboxItem, 'id' | 'createdAt' | 'processed'>) => {
+      const item: QuickInboxItem = {
+        ...payload,
+        id: `qcap-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        text: payload.text.trim(),
+        createdAt: new Date().toISOString(),
+        processed: false
+      };
+      if (!item.text) return;
+      mutate((s) => ({
+        ...s,
+        quickInbox: [item, ...(s.quickInbox || [])].slice(0, 300)
+      }));
+      notify('Capturado na Caixa de Entrada de Vocabulário.');
+    },
+    [mutate, notify]
+  );
+
+  const toggleQuickInboxProcessed = useCallback((id: string) => {
+    mutate((s) => ({
+      ...s,
+      quickInbox: (s.quickInbox || []).map((x) => (x.id === id ? { ...x, processed: !x.processed } : x))
+    }));
+  }, [mutate]);
+
+  const deleteQuickInboxItem = useCallback((id: string) => {
+    mutate((s) => ({
+      ...s,
+      quickInbox: (s.quickInbox || []).filter((x) => x.id !== id)
+    }));
+  }, [mutate]);
+
+  const recordStoryChapter = useCallback((chapterId: string, choiceId?: string) => {
+    mutate((s) => ({
+      ...s,
+      storyProgress: {
+        ...(s.storyProgress || {}),
+        [chapterId]: { completed: true, choiceId, completedAt: new Date().toISOString() }
+      }
+    }));
+    notify('Progresso salvo na História Contínua.');
+  }, [mutate, notify]);
+
+  const recordAutonomyChallenge = useCallback(
+    (rec: Omit<AutonomyChallengeRecord, 'id' | 'at'>) => {
+      const full: AutonomyChallengeRecord = {
+        ...rec,
+        id: `auto-${Date.now()}`,
+        at: new Date().toISOString()
+      };
+      mutate((s) => ({
+        ...s,
+        autonomyChallenges: [full, ...(s.autonomyChallenges || [])].slice(0, 200)
+      }));
+      notify(`Desafio de Autonomia registrado (${rec.passed ? 'Aprovado' : 'Em evolução'}).`);
+    },
+    [mutate, notify]
+  );
+
+  const addPausePeriod = useCallback((startDate: string, endDate: string, label: string) => {
+    mutate((s) => ({
+      ...s,
+      pausePeriods: [
+        ...(s.pausePeriods || []),
+        { id: `pause-${Date.now()}`, startDate, endDate, label: label.trim() || 'Pausa programada' }
+      ]
+    }));
+    notify('Período de pausa/férias registrado no cronograma.');
+  }, [mutate, notify]);
+
+  const deletePausePeriod = useCallback((id: string) => {
+    mutate((s) => ({
+      ...s,
+      pausePeriods: (s.pausePeriods || []).filter((p) => p.id !== id)
+    }));
+  }, [mutate]);
 
   // ================= DIAGNÓSTICO, AVALIAÇÕES, FEEDBACK & CONFIGURAÇÕES =================
   const savePlacement = useCallback((result: Omit<PlacementResult, 'at'>) => {
@@ -1209,13 +1700,57 @@ export function useLexisStore() {
   }, [mutate]);
 
   const applyBackupImport = useCallback(
-    (parsedState: Partial<AppState>, mode: 'merge' | 'replace') => {
+    (parsedState: Partial<AppState>, mode: 'merge' | 'replace', epubBooks?: ParsedEpubBook[]) => {
+      // Salva cópia automática de segurança antes de qualquer restauração
+      savePreRestoreSafetyBackup(stateRef.current);
+      setHasSafetyBackup(true);
       const hydrated = hydrateState(parsedState);
       mutate((current) => (mode === 'replace' ? hydrated : mergeAppStates(current, hydrated)));
-      notify(mode === 'replace' ? 'Backup restaurado completamente.' : 'Backup mesclado preservando dados locais.');
+      if (epubBooks && epubBooks.length > 0) {
+        void Promise.all(epubBooks.map((b) => saveEpubBook(b)));
+      }
+      notify(
+        mode === 'replace'
+          ? `Backup restaurado completamente${epubBooks?.length ? ` (+${epubBooks.length} EPUBs)` : ''}.`
+          : `Backup mesclado preservando dados locais${epubBooks?.length ? ` (+${epubBooks.length} EPUBs)` : ''}.`
+      );
     },
     [mutate, notify]
   );
+
+  const restorePreviousBackup = useCallback(() => {
+    const prev = loadPreRestoreSafetyBackup();
+    if (!prev) {
+      notify('Nenhum backup automático anterior encontrado.');
+      return;
+    }
+    const hydrated = hydrateState(prev.state);
+    mutate(() => hydrated);
+    notify('Estado anterior à última importação restaurado com sucesso.');
+  }, [mutate, notify]);
+
+  const downloadCorruptedBackup = useCallback(() => {
+    try {
+      const raw = localStorage.getItem(CORRUPTED_BACKUP_KEY);
+      if (!raw) {
+        notify('Nenhuma cópia corrompida disponível.');
+        return;
+      }
+      downloadTextFile(raw, `ingles-2027-estado-recuperavel-${saoPauloTodayISO()}.json`, 'application/json;charset=utf-8');
+      notify('Cópia do arquivo local anterior baixada para inspeção.');
+    } catch {
+      notify('Não foi possível exportar a cópia anterior.');
+    }
+  }, [notify]);
+
+  const dismissCorruptedWarning = useCallback(() => {
+    setCorruptedBackupAvailable(false);
+    try {
+      localStorage.removeItem(CORRUPTED_BACKUP_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   return {
     state,
@@ -1224,6 +1759,8 @@ export function useLexisStore() {
     isOnline,
     toast,
     canUndoReview: !!lastReviewUndo,
+    corruptedBackupAvailable,
+    hasSafetyBackup,
     notify,
     toggleTheme,
     setPace,
@@ -1233,6 +1770,9 @@ export function useLexisStore() {
     resumeGlobalTimer,
     resetGlobalTimer,
     toggleSessionDone,
+    updateActivityEvent,
+    deleteActivityEvent,
+    addManualStudyEvent,
     toggleStepDone,
     setStepDoneValue,
     saveSessionNote,
@@ -1251,22 +1791,34 @@ export function useLexisStore() {
     toggleSuspendCard,
     batchUpdateCards,
     upsertLexiconWord,
+    upsertLexiconSense,
     deleteLexiconWord,
     toggleKnownWord,
     markWordsBatchStatus,
     recordReadingSession,
+    saveReadingPosition,
     toggleReadingFavorite,
     recordSubtitleSession,
     saveCustomText,
     upsertImmersionRecord,
     deleteImmersionRecord,
     saveMediaPosition,
+    addQuickInboxItem,
+    toggleQuickInboxProcessed,
+    deleteQuickInboxItem,
+    recordStoryChapter,
+    recordAutonomyChallenge,
+    addPausePeriod,
+    deletePausePeriod,
     savePlacement,
     saveAssessmentResult,
     setRecommendationFeedback,
     updateSettings,
     completeOnboarding,
     applyBackupImport,
+    restorePreviousBackup,
+    downloadCorruptedBackup,
+    dismissCorruptedWarning,
     syncFromCloud
   };
 }

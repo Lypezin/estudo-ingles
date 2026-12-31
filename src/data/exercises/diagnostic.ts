@@ -524,6 +524,10 @@ export function evaluateDiagnostic(
   total: number;
   pct: number;
   level: CefrLevel;
+  demonstratedLevel: CefrLevel;
+  consolidatingLevel: CefrLevel;
+  recommendedNextLevel: CefrLevel;
+  byLevel: Record<CefrLevel, { correct: number; total: number }>;
   byCategory: Record<string, { correct: number; total: number }>;
   weakAreas: string[];
   strongAreas: string[];
@@ -553,13 +557,45 @@ export function evaluateDiagnostic(
   const total = questions.length || 1;
   const pct = Math.round((score / total) * 100);
 
-  // Classificação por domínio progressivo por nível (mais honesta que nota bruta isolada)
+  // Classificação rigorosa (Seção 6.6): nunca promove para o nível N sem evidência real (>=65%) no próprio nível N!
   const rate = (lv: CefrLevel) => (byLevel[lv].total ? byLevel[lv].correct / byLevel[lv].total : 0);
-  let level: CefrLevel = 'A1';
-  if (rate('A1') >= 0.65) level = 'A2';
-  if (level === 'A2' && rate('A2') >= 0.65) level = 'B1';
-  if (level === 'B1' && rate('B1') >= 0.65) level = 'B2';
-  if (level === 'B2' && rate('B2') >= 0.65 && rate('C1') >= 0.65) level = 'C1';
+  const passedA1 = byLevel.A1.total > 0 && rate('A1') >= 0.65;
+  const passedA2 = passedA1 && byLevel.A2.total > 0 && rate('A2') >= 0.65;
+  const passedB1 = passedA2 && byLevel.B1.total > 0 && rate('B1') >= 0.65;
+  const passedB2 = passedB1 && byLevel.B2.total > 0 && rate('B2') >= 0.65;
+  const passedC1 = passedB2 && byLevel.C1.total > 0 && rate('C1') >= 0.65;
+
+  let demonstratedLevel: CefrLevel = 'A1';
+  let consolidatingLevel: CefrLevel = 'A1';
+  let recommendedNextLevel: CefrLevel = 'A1';
+
+  if (passedC1) {
+    demonstratedLevel = 'C1';
+    consolidatingLevel = 'C1';
+    recommendedNextLevel = 'C1';
+  } else if (passedB2) {
+    demonstratedLevel = 'B2';
+    consolidatingLevel = 'B2';
+    recommendedNextLevel = 'C1';
+  } else if (passedB1) {
+    demonstratedLevel = 'B1';
+    consolidatingLevel = 'B1';
+    recommendedNextLevel = 'B2';
+  } else if (passedA2) {
+    demonstratedLevel = 'A2';
+    consolidatingLevel = 'A2';
+    recommendedNextLevel = 'B1';
+  } else if (passedA1) {
+    demonstratedLevel = 'A1';
+    consolidatingLevel = 'A2';
+    recommendedNextLevel = 'A2';
+  } else {
+    demonstratedLevel = 'A1';
+    consolidatingLevel = 'A1';
+    recommendedNextLevel = 'A1';
+  }
+
+  const level = demonstratedLevel;
 
   const weakAreas = Object.entries(byCategory)
     .filter(([, v]) => v.total > 0 && v.correct / v.total < 0.65)
@@ -569,18 +605,34 @@ export function evaluateDiagnostic(
     .map(([k]) => k);
 
   const suggestedWeek =
-    level === 'A1' ? 0 : level === 'A2' ? 4 : level === 'B1' ? 12 : level === 'B2' ? 27 : 43;
+    !passedA1 ? 0 : demonstratedLevel === 'A1' ? 4 : demonstratedLevel === 'A2' ? 12 : demonstratedLevel === 'B1' ? 27 : demonstratedLevel === 'B2' ? 43 : 48;
 
   const summary =
-    level === 'A1'
-      ? 'Ponto de partida ideal: comece tranquilo em 01/01 na Semana 0 e 1, consolidando sujeitos, negações e descrições de itens.'
-      : level === 'A2'
-        ? 'Boa base A1! Você pode seguir desde janeiro em ritmo normal (ou fazer revisão rápida da Semana 1–3) para blindar passado, prazos e contrastes.'
-        : level === 'B1'
-          ? 'Base sólida até A2/B1! Você pode acompanhar desde janeiro em revisão acelerada ou focar a partir da Semana 12 (modais, Present Perfect, condicionais e phrasal verbs).'
-          : level === 'B2'
-            ? 'Excelente leitura receptiva! Você pode revisar rapidamente as armadilhas iniciais ou focar no Acelerador B2→C1 (Semana 27 em diante).'
-            : 'Nível avançado em compreensão! Foque em velocidade de legendas (175–190 WPM), subtexto, inglês britânico e leitura longa C1 (Semana 43+).';
+    !passedA1
+      ? 'Ponto de partida ideal: comece tranquilo em 01/01 na Semana 0 e 1, consolidando sujeitos, negações e descrições de itens (A1).'
+      : demonstratedLevel === 'A1'
+        ? 'Você demonstrou domínio A1 e está pronto para consolidar A2. Siga desde janeiro em ritmo normal (ou revisão rápida das Semanas 1–3) para blindar passado, prazos e contrastes.'
+        : demonstratedLevel === 'A2'
+          ? 'Você demonstrou base sólida em A2! Próximo degrau recomendado: B1 (modais, Present Perfect, condicionais e phrasal verbs a partir da Semana 12).'
+          : demonstratedLevel === 'B1'
+            ? 'Você demonstrou compreensão receptiva B1! Próximo degrau recomendado: B2 (inferência, idioms, leitura crítica e legendas rápidas a partir da Semana 27).'
+            : demonstratedLevel === 'B2'
+              ? 'Você demonstrou compreensão B2 consistente! Próximo degrau recomendado: C1 (inversões, subtexto, ironia, inglês britânico e textos longos a partir da Semana 43).'
+              : 'Você demonstrou compreensão avançada C1 em todas as faixas avaliadas! Foque em velocidade de legendas (175–190 WPM), nuances estilísticas e leitura extensiva.';
 
-  return { score, total, pct, level, byCategory, weakAreas, strongAreas, suggestedWeek, summary };
+  return {
+    score,
+    total,
+    pct,
+    level,
+    demonstratedLevel,
+    consolidatingLevel,
+    recommendedNextLevel,
+    byLevel,
+    byCategory,
+    weakAreas,
+    strongAreas,
+    suggestedWeek,
+    summary
+  };
 }

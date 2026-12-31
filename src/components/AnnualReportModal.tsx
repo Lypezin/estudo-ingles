@@ -3,7 +3,7 @@ import { X, Download, ShieldCheck, CheckCircle2, FileText, TrendingUp, AlertCirc
 import type { AppState, CefrLevel, SkillProgress } from '../types';
 import { SESSIONS } from '../data/curriculum';
 import { SKILL_TREE } from '../data/skills';
-import { isCardMastered } from '../lib/fsrs';
+import { computeLexicalMetrics } from '../lib/activityLedger';
 import { isoToSaoPauloDay, saoPauloTodayISO } from '../lib/timezone';
 import { brDate, computeStudyStreak, downloadTextFile, plural } from '../lib/utils';
 
@@ -63,15 +63,19 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
     const placementIsNewerThanInitial =
       !!latestPlacement && (!initialPlacement || latestPlacement.at !== initialPlacement.at);
 
+    const getAsmtLabel = (kind: string) =>
+      kind === 'final'
+        ? 'Avaliação Final Anual'
+        : kind === 'quarterly'
+          ? 'Avaliação Trimestral'
+          : kind === 'monthly'
+            ? 'Avaliação Mensal'
+            : 'Avaliação Diagnóstica';
+
     if (latestAssessment && placementIsNewerThanInitial && latestPlacement) {
       if (latestAssessment.at >= latestPlacement.at) {
         latestSnapshot = {
-          sourceLabel:
-            latestAssessment.kind === 'quarterly'
-              ? 'Avaliação Trimestral'
-              : latestAssessment.kind === 'monthly'
-                ? 'Avaliação Mensal'
-                : 'Avaliação Diagnóstica',
+          sourceLabel: getAsmtLabel(latestAssessment.kind),
           level: latestAssessment.estimatedLevel,
           score: latestAssessment.score,
           total: latestAssessment.total,
@@ -92,12 +96,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
       }
     } else if (latestAssessment) {
       latestSnapshot = {
-        sourceLabel:
-          latestAssessment.kind === 'quarterly'
-            ? 'Avaliação Trimestral'
-            : latestAssessment.kind === 'monthly'
-              ? 'Avaliação Mensal'
-              : 'Avaliação Diagnóstica',
+        sourceLabel: getAsmtLabel(latestAssessment.kind),
         level: latestAssessment.estimatedLevel,
         score: latestAssessment.score,
         total: latestAssessment.total,
@@ -187,11 +186,9 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
     const totalMasteredSkills = levelBreakdown.reduce((sum, r) => sum + r.mastered, 0);
     const totalConsolidatingSkills = levelBreakdown.reduce((sum, r) => sum + r.consolidating, 0);
 
-    const masteredCards = state.cards.filter(isCardMastered).length;
-    const lexiconConsolidated = Object.values(state.lexicon || {}).filter(
-      (e) => e.status === 'familiar' || e.status === 'consolidated'
-    ).length;
-    const consolidatedVocab = Math.max(lexiconConsolidated, (state.knownWords || []).length) + masteredCards;
+    const lexMetrics = computeLexicalMetrics(state);
+    const masteredCards = lexMetrics.masteredAnkiCards;
+    const consolidatedVocab = lexMetrics.uniqueConsolidatedWords;
 
     const bestReadingWpm = state.bestReadingWpm || 0;
     const bestSubtitleWpm = state.bestWpm || 0;

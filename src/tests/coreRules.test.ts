@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { MONTHS, SESSIONS, WEEKS } from '../data/curriculum';
 import { EXERCISE_BANK } from '../data/exercises/bank';
+import { DIAGNOSTIC_QUESTIONS, evaluateDiagnostic } from '../data/exercises/diagnostic';
 import { SKILL_BY_ID, SKILL_TREE } from '../data/skills';
+import {
+  computeDailyBreakdownFromEvents,
+  computeLexicalMetrics,
+  mergeActivityEvents,
+  mergeOverlappingIntervalsSec,
+  syncActivityWithEvents
+} from '../lib/activityLedger';
 import {
   buildCumulativeExerciseQueue,
   DEFAULT_MASTERY_THRESHOLDS,
@@ -9,6 +17,7 @@ import {
   findWeakPrerequisites
 } from '../lib/adaptive';
 import { formatIntervalLabel, getOverduePriority, isCardDue, isCardMastered, scheduleCard } from '../lib/fsrs';
+import { getUiCopy } from '../lib/i18n';
 import {
   buildBackupJson,
   buildStatsCsv,
@@ -18,7 +27,7 @@ import {
 import { analyzeScheduleForToday, buildScheduleIcs } from '../lib/timezone';
 import { computeStudyStreak, parseTimedSubtitles, plural, shuffleOptionsWithAnswer } from '../lib/utils';
 import { createDefaultState, getTimerElapsedSec, hydrateState } from '../store/useLexisStore';
-import type { ExerciseAttempt, GlobalTimerState, SRSCard } from '../types';
+import type { ExerciseAttempt, GlobalTimerState, SRSCard, StudyActivityEvent } from '../types';
 
 function makeCard(overrides: Partial<SRSCard> = {}): SRSCard {
   const now = '2027-01-01T12:00:00.000Z';
@@ -476,12 +485,12 @@ describe('Sincronização Multi-Dispositivo, Migração Legada e Backups', () =>
 
     const json = buildBackupJson(state);
     const preview = parseAndPreviewBackup(json);
-    expect(preview.format).toBe('ingles27_v5');
+    expect(preview.format).toBe('ingles27_v6');
     expect(preview.sessionsDone).toBe(1);
     expect(preview.cardsCount).toBe(state.cards.length);
 
     const csv = buildStatsCsv(state);
-    expect(csv).toContain('2027-01-01,60,30,15,400,5');
+    expect(csv).toContain('2027-01-01,60,0,0,0,0,30,15,400,5');
 
     const legacyHydrated = hydrateState({
       knownWords: ['stagger', 'however'],
@@ -490,6 +499,232 @@ describe('Sincronização Multi-Dispositivo, Migração Legada e Backups', () =>
     expect(legacyHydrated.lexicon['stagger']?.status).toBe('familiar');
     expect(legacyHydrated.placementHistory.length).toBe(1);
     expect(() => parseAndPreviewBackup('{"broken": true}')).toThrow();
+  });
+});
+
+describe('Master Spec P0 (Seções 6.1 a 6.10): Livro-Razão, Sync Idempotente, Hidratação, Backups, Diagnóstico e Métricas', () => {
+  it('6.1: soma exatamente 60 min nas 5 etapas da sessão e elimina sobreposição com o Leitor', () => {
+    const events: StudyActivityEvent[] = [
+      { id: 'ev-1', kind: 'timed_stage', date: '2027-01-04', startedAt: '2027-01-04T12:00:00Z', endedAt: '2027-01-04T12:10:00Z', durationSec: 600, durationMin: 10, sessionId: '2027-01-04', stageId: 'vocab', label: 'Vocabulário', source: 'timer', version: 1, updatedAt: '2027-01-04T12:10:00Z' },
+      { id: 'ev-2', kind: 'timed_stage', date: '2027-01-04', startedAt: '2027-01-04T12:10:00Z', endedAt: '2027-01-04T12:20:00Z', durationSec: 600, durationMin: 10, sessionId: '2027-01-04', stageId: 'lesson', label: 'Aula', source: 'timer', version: 1, updatedAt: '2027-01-04T12:20:00Z' },
+      { id: 'ev-3', kind: 'timed_stage', date: '2027-01-04', startedAt: '2027-01-04T12:20:00Z', endedAt: '2027-01-04T12:35:00Z', durationSec: 900, durationMin: 15, sessionId: '2027-01-04', stageId: 'exercises', label: 'Exercícios', source: 'timer', version: 1, updatedAt: '2027-01-04T12:35:00Z' },
+      { id: 'ev-4', kind: 'timed_stage', date: '2027-01-04', startedAt: '2027-01-04T12:35:00Z', endedAt: '2027-01-04T12:55:00Z', durationSec: 1200, durationMin: 20, sessionId: '2027-01-04', stageId: 'comprehension', label: 'Compreensão', source: 'timer', version: 1, updatedAt: '2027-01-04T12:55:00Z' },
+      // Leitor rodou dentro da janela de compreensão (sobreposto!): NÃO deve duplicar!
+      { id: 'ev-read-overlap', kind: 'independent_reading', date: '2027-01-04', startedAt: '2027-01-04T12:38:00Z', endedAt: '2027-01-04T12:50:00Z', durationSec: 720, durationMin: 12, contentId: 'a1-t1', label: 'Leitura sobreposta', source: 'reader', version: 1, updatedAt: '2027-01-04T12:50:00Z' },
+      { id: 'ev-5', kind: 'timed_stage', date: '2027-01-04', startedAt: '2027-01-04T12:55:00Z', endedAt: '2027-01-04T13:00:00Z', durationSec: 300, durationMin: 5, sessionId: '2027-01-04', stageId: 'review', label: 'Fechamento', source: 'timer', version: 1, updatedAt: '2027-01-04T13:00:00Z' }
+    ];
+
+    expect(
+      mergeOverlappingIntervalsSec(
+        events.map((e) => ({ startMs: new Date(e.startedAt).getTime(), endMs: new Date(e.endedAt).getTime() }))
+      )
+    ).toBe(3600);
+    const breakdown = computeDailyBreakdownFromEvents(events)['2027-01-04'];
+    expect(breakdown.studyMin).toBe(60);
+    expect(breakdown.timedMin).toBe(60);
+    expect(breakdown.independentMin).toBe(0);
+  });
+
+  it('6.2: soma PC 20m + Celular 30m = 50m de forma idempotente e preserva tombstones de sessão desmarcada e revisão desfeita', () => {
+    const base = createDefaultState();
+    const evPc: StudyActivityEvent = {
+      id: 'ev-pc-1',
+      kind: 'timed_stage',
+      date: '2027-01-12',
+      startedAt: '2027-01-12T10:00:00Z',
+      endedAt: '2027-01-12T10:20:00Z',
+      durationSec: 1200,
+      durationMin: 20,
+      sessionId: '2027-01-12',
+      stageId: 'vocab',
+      label: 'Estudo no PC',
+      source: 'timer',
+      version: 1,
+      updatedAt: '2027-01-12T10:20:00Z'
+    };
+    const evPhone: StudyActivityEvent = {
+      id: 'ev-phone-1',
+      kind: 'independent_reading',
+      date: '2027-01-12',
+      startedAt: '2027-01-12T19:00:00Z',
+      endedAt: '2027-01-12T19:30:00Z',
+      durationSec: 1800,
+      durationMin: 30,
+      label: 'Leitura no celular',
+      source: 'reader',
+      version: 1,
+      updatedAt: '2027-01-12T19:30:00Z'
+    };
+
+    const pcState = {
+      ...base,
+      updatedAt: '2027-01-12T10:25:00Z',
+      done: {},
+      sessionDoneTombstones: { '2027-01-11': '2027-01-12T10:24:00Z' },
+      deletedReviewLogIds: ['rev-undone-1'],
+      reviewLogs: [],
+      activityEvents: [evPc],
+      activity: syncActivityWithEvents({}, [evPc])
+    };
+    const phoneState = {
+      ...base,
+      updatedAt: '2027-01-12T19:35:00Z',
+      done: { '2027-01-11': true },
+      sessionRecords: {
+        '2027-01-11': {
+          sessionId: '2027-01-11',
+          plannedMin: 60,
+          actualMin: 60,
+          completedAt: '2027-01-11T18:00:00Z',
+          creditedDay: '2027-01-11',
+          pace: '60' as const
+        }
+      },
+      reviewLogs: [{ id: 'rev-undone-1', cardId: 'c1', rating: 3 as const, at: '2027-01-12T09:00:00Z' }],
+      activityEvents: [evPhone],
+      activity: syncActivityWithEvents({}, [evPhone])
+    };
+
+    const mergedOnce = mergeAppStates(pcState, phoneState);
+    expect(mergedOnce.activity['2027-01-12'].studyMin).toBe(50);
+    // Sessão desmarcada no PC (tombstone mais novo que completedAt) permanece desmarcada!
+    expect(mergedOnce.done['2027-01-11']).toBeUndefined();
+    // Revisão Anki desfeita permanece removida!
+    expect(mergedOnce.reviewLogs.some((l) => l.id === 'rev-undone-1')).toBe(false);
+
+    // Idempotência: mesclar de novo o mesmo evento não altera o total!
+    const mergedTwice = mergeAppStates(mergedOnce, phoneState);
+    expect(mergedTwice.activity['2027-01-12'].studyMin).toBe(50);
+    expect(mergeActivityEvents([evPc, evPhone], [evPhone]).length).toBe(2);
+  });
+
+  it('6.3: diferencia baralho intencionalmente vazio de estado não inicializado na hidratação', () => {
+    const emptyIntentional = hydrateState({ cardsInitialized: true, cards: [] });
+    expect(emptyIntentional.cards.length).toBe(0);
+    expect(emptyIntentional.cardsInitialized).toBe(true);
+
+    const legacyUninitialized = hydrateState({ done: { '2027-01-01': true } });
+    expect(legacyUninitialized.cards.length).toBeGreaterThan(0);
+    expect(legacyUninitialized.cardsInitialized).toBe(true);
+  });
+
+  it('6.4: validação estrita de backup rejeita cartões/datas/configurações inválidas e suporta epubBooks', () => {
+    const validState = createDefaultState();
+    const withEpub = buildBackupJson(validState, [
+      {
+        id: 'epub-1',
+        title: 'Sample Book',
+        author: 'Author',
+        chapters: [{ id: 'ch-1', title: 'Ch 1', content: 'Once upon a time.', wordCount: 4 }],
+        createdAt: '2027-01-01T12:00:00Z'
+      }
+    ]);
+    const preview = parseAndPreviewBackup(withEpub);
+    expect(preview.epubBooksCount).toBe(1);
+
+    // Rejeita estado FSRS inválido
+    const badCardJson = JSON.stringify({
+      format: 'ingles27_v6',
+      state: { cards: [{ id: 'bad1', term: 'test', state: 99 }] }
+    });
+    expect(() => parseAndPreviewBackup(badCardJson)).toThrow();
+
+    // Rejeita data inválida em activity
+    const badDateJson = JSON.stringify({
+      format: 'ingles27_v6',
+      state: { activity: { 'not-a-date': { studyMin: 10, immersionMin: 0, reviews: 0, wordsRead: 0 } } }
+    });
+    expect(() => parseAndPreviewBackup(badDateJson)).toThrow();
+
+    // Rejeita fontScale fora de faixa
+    const badSettingsJson = JSON.stringify({
+      format: 'ingles27_v6',
+      state: { settings: { fontScale: 999 } }
+    });
+    expect(() => parseAndPreviewBackup(badSettingsJson)).toThrow();
+  });
+
+  it('6.6: diagnóstico nunca promove para B2 quem demonstrou conhecimento apenas até B1', () => {
+    const answersOnlyUpToB1: Record<string, number> = {};
+    for (const q of DIAGNOSTIC_QUESTIONS) {
+      if (q.level === 'A1' || q.level === 'A2' || q.level === 'B1') {
+        answersOnlyUpToB1[q.id] = q.correctIndex;
+      } else {
+        answersOnlyUpToB1[q.id] = (q.correctIndex + 1) % q.options.length;
+      }
+    }
+    const res = evaluateDiagnostic(DIAGNOSTIC_QUESTIONS, answersOnlyUpToB1);
+    expect(res.demonstratedLevel).toBe('B1');
+    expect(res.consolidatingLevel).toBe('B1');
+    expect(res.recommendedNextLevel).toBe('B2');
+    expect(res.level).toBe('B1');
+  });
+
+  it('6.7: revealedBeforeAnswer não conta em distinctDays e fila diária de 2-3 questões não zera dificuldades', () => {
+    const sk = SKILL_TREE[0];
+    const mixed: ExerciseAttempt[] = [
+      { id: 'r1', questionId: 'q1', skillId: sk.id, level: 'A1', pickedIndex: 0, correct: true, firstAttempt: true, usedHint: false, usedTranslation: false, revealedBeforeAnswer: true, responseSec: 5, at: '2027-01-01T15:00:00Z' },
+      { id: 'r2', questionId: 'q2', skillId: sk.id, level: 'A1', pickedIndex: 0, correct: true, firstAttempt: true, usedHint: false, usedTranslation: false, responseSec: 12, at: '2027-01-02T15:00:00Z' },
+      { id: 'r3', questionId: 'q3', skillId: sk.id, level: 'A1', pickedIndex: 0, correct: true, firstAttempt: true, usedHint: false, usedTranslation: false, responseSec: 12, at: '2027-01-02T16:00:00Z' },
+      { id: 'r4', questionId: 'q4', skillId: sk.id, level: 'A1', pickedIndex: 0, correct: true, firstAttempt: true, usedHint: false, usedTranslation: false, responseSec: 12, at: '2027-01-02T17:00:00Z' }
+    ];
+    const prog = evaluateSkillProgress(sk, mixed, DEFAULT_MASTERY_THRESHOLDS, new Date('2027-01-03T12:00:00Z'));
+    // Apenas o dia 2027-01-02 teve tentativas válidas! Não pode ser mastered com apenas 1 dia válido!
+    expect(prog.distinctDays).toBe(1);
+    expect(prog.status).not.toBe('mastered');
+
+    // Fila de 3 questões com erro aberto em a1-negatives deve incluir fraqueza!
+    const smallQueue = buildCumulativeExerciseQueue({
+      bank: EXERCISE_BANK,
+      currentWeek: 5,
+      currentLevel: 'A2',
+      attempts: [],
+      errorSkillIds: ['a1-negatives'],
+      skillProgress: {},
+      count: 3,
+      seed: 10
+    });
+    expect(smallQueue.some((q) => q.skillId === 'a1-negatives')).toBe(true);
+  });
+
+  it('6.8 & 6.9: deduplica vocabulário entre Dicionário e Anki e fornece 4 modos reais de idioma da interface', () => {
+    const st = createDefaultState();
+    st.cards = [
+      makeCard({ id: 'm1', term: 'stagger', state: 2, scheduledDays: 21 }),
+      makeCard({ id: 'm2', term: 'unique_anki', state: 2, scheduledDays: 21 })
+    ];
+    st.lexicon = {
+      stagger: {
+        word: 'stagger',
+        display: 'stagger',
+        status: 'consolidated',
+        meaning: 'atordoar',
+        exposures: 5,
+        examples: [],
+        firstSeenAt: '2027-01-01T12:00:00Z',
+        updatedAt: '2027-01-10T12:00:00Z'
+      },
+      dict_only: {
+        word: 'dict_only',
+        display: 'dict_only',
+        status: 'familiar',
+        meaning: 'só no dicionário',
+        exposures: 3,
+        examples: [],
+        firstSeenAt: '2027-01-01T12:00:00Z',
+        updatedAt: '2027-01-10T12:00:00Z'
+      }
+    };
+    const lexM = computeLexicalMetrics(st);
+    expect(lexM.uniqueConsolidatedWords).toBe(3); // stagger (deduplicada!) + unique_anki + dict_only
+    expect(lexM.overlapCount).toBe(1);
+    expect(lexM.masteredAnkiCards).toBe(2);
+
+    const ptFull = getUiCopy('pt_full');
+    const enMostly = getUiCopy('en_mostly');
+    expect(ptFull.nav.vocab.label).toBe('Vocabulário');
+    expect(enMostly.nav.vocab.label).toBe('Vocabulary');
+    expect(enMostly.startStudying).not.toBe(ptFull.startStudying);
   });
 });
 

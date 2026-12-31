@@ -63,14 +63,17 @@ export function evaluateSkillProgress(
   let correctCount = 0;
   let firstTryCorrect = 0;
 
+  // Apenas tentativas válidas (sem revelar gabarito antes de responder) contam para distinctDays e domínio!
   for (const a of rel) {
-    distinctDaysSet.add(isoToSaoPauloDay(a.at));
     const isUnseen = !seenQIds.has(a.questionId);
     seenQIds.add(a.questionId);
-    if (a.correct && !a.revealedBeforeAnswer) {
-      correctCount++;
-      if (a.firstAttempt) firstTryCorrect++;
-      if (isUnseen && !a.usedHint) unseenCorrectQIds.add(a.questionId);
+    if (!a.revealedBeforeAnswer) {
+      distinctDaysSet.add(isoToSaoPauloDay(a.at));
+      if (a.correct) {
+        correctCount++;
+        if (a.firstAttempt) firstTryCorrect++;
+        if (isUnseen && !a.usedHint) unseenCorrectQIds.add(a.questionId);
+      }
     }
   }
 
@@ -216,9 +219,28 @@ export function buildCumulativeExerciseQueue(params: {
   );
   const weaknessPool = rankPool(bank.filter((q) => weakSkillsSet.has(q.skillId)));
 
-  const targetCurrent = Math.max(1, Math.round(count * 0.5));
-  const targetPrev = Math.round(count * 0.3);
-  const targetWeak = Math.max(0, count - targetCurrent - targetPrev);
+  let targetCurrent = Math.max(1, Math.round(count * 0.5));
+  let targetPrev = Math.round(count * 0.3);
+  let targetWeak = Math.max(0, count - targetCurrent - targetPrev);
+
+  // Seção 6.7: em sessões pequenas (2–3 questões), evita que dificuldades fiquem sempre zeradas usando rotação semanal
+  if (weaknessPool.length > 0 && targetWeak === 0 && count >= 2) {
+    if (count === 3) {
+      // 1 atual, 1 anterior, 1 dificuldade (ou 2 atual + 1 dificuldade em dias pares)
+      targetWeak = 1;
+      if (seed % 2 === 0) {
+        targetCurrent = 2;
+        targetPrev = 0;
+      } else {
+        targetCurrent = 1;
+        targetPrev = 1;
+      }
+    } else if (count === 2 && seed % 2 === 0) {
+      targetCurrent = 1;
+      targetPrev = 0;
+      targetWeak = 1;
+    }
+  }
 
   const selected: ExerciseItem[] = [];
   const usedIds = new Set<string>();
@@ -275,15 +297,31 @@ export function buildAdaptiveRecommendations(params: {
   const levelOrder: CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1'];
   const curIdx = levelOrder.indexOf(currentLevel);
 
-  // Ajusta nível sugerido com base no viés configurado ou desempenho recente de leitura
+  // Ajusta nível sugerido com base no viés configurado, feedbacks recentes (too_easy/too_hard) e desempenho de leitura
   const recentReads = (state.readingHistory || []).slice(0, 3).filter((r) => r.comprehensionPct !== null);
   const avgReadPct = recentReads.length
     ? Math.round(recentReads.reduce((a, b) => a + (b.comprehensionPct || 0), 0) / recentReads.length)
     : null;
-  let suggestedReadIdx = curIdx + (state.settings?.difficultyBias || 0);
+  let feedbackShift = 0;
+  for (const [recId, entry] of Object.entries(fb)) {
+    if (!recId.startsWith('rec-read-')) continue;
+    if (entry.rating === 'too_easy') feedbackShift += 1;
+    else if (entry.rating === 'too_hard') feedbackShift -= 1;
+  }
+  const clampedFbShift = Math.max(-1, Math.min(1, feedbackShift));
+  let suggestedReadIdx = curIdx + (state.settings?.difficultyBias || 0) + clampedFbShift;
   if (avgReadPct !== null && avgReadPct >= 90 && recentReads.length >= 2) suggestedReadIdx += 1;
   if (avgReadPct !== null && avgReadPct < 60) suggestedReadIdx -= 1;
   const suggestedReadLevel = levelOrder[Math.max(0, Math.min(levelOrder.length - 1, suggestedReadIdx))];
+
+  // Ajusta também o nível do Laboratório de Jogos com base no feedback + viés de dificuldade
+  let gameShift = state.settings?.difficultyBias || 0;
+  for (const [recId, entry] of Object.entries(fb)) {
+    if (!recId.startsWith('rec-game-')) continue;
+    if (entry.rating === 'too_easy') gameShift += 1;
+    else if (entry.rating === 'too_hard') gameShift -= 1;
+  }
+  const suggestedGameLevel = levelOrder[Math.max(0, Math.min(levelOrder.length - 1, curIdx + Math.max(-1, Math.min(1, gameShift))))];
 
   // 1. Habilidades com necessidade de revisão prioritária
   const needsReview = skills
@@ -334,15 +372,15 @@ export function buildAdaptiveRecommendations(params: {
     });
   }
 
-  // 4. Laboratório de jogos no nível atual
-  const gameRecId = `rec-game-${currentLevel}`;
+  // 4. Laboratório de jogos adaptado ao nível e feedback
+  const gameRecId = `rec-game-${suggestedGameLevel}`;
   if (!isDismissed(gameRecId)) {
     recs.push({
       id: gameRecId,
       kind: 'game_lab',
-      title: `Laboratório de Jogos · Cenários ${currentLevel}`,
+      title: `Laboratório de Jogos · Cenários ${suggestedGameLevel}`,
       reason: 'Treine interpretação de missões, itens, buffs e diálogos de RPG com o Radar dos 5 Detalhes.',
-      targetLevel: currentLevel,
+      targetLevel: suggestedGameLevel,
       actionTab: 'practice',
       targetId: 'gamelab'
     });

@@ -902,49 +902,8 @@ export const EXERCISE_BY_ID: Record<string, ExerciseItem> = Object.fromEntries(
   EXERCISE_BANK.map((q) => [q.id, q])
 );
 
-/**
- * Monta uma avaliação mensal ou trimestral estruturada com 4 áreas:
- * 1) Gramática receptiva, 2) Vocabulário, 3) Leitura e interpretação, 4) Jogos e diálogos.
- */
-export function buildStructuredAssessment(
-  kind: 'monthly' | 'quarterly',
-  periodNumber: number // mês 1..12 ou trimestre 1..4
-): { title: string; targetLevel: CefrLevel; items: (ExerciseItem & { area: string })[] } {
-  const monthLevels: CefrLevel[] = ['A1', 'A2', 'A2', 'B1', 'B1', 'B1', 'B2', 'B2', 'B2', 'B2', 'C1', 'C1'];
-  const qLevels: CefrLevel[] = ['A2', 'B1', 'B2', 'C1'];
-  const targetLevel = kind === 'monthly' ? monthLevels[(periodNumber - 1) % 12] : qLevels[(periodNumber - 1) % 4];
-  const weekStart = kind === 'monthly' ? Math.max(0, (periodNumber - 1) * 4) : (periodNumber - 1) * 13;
-  const weekEnd = kind === 'monthly' ? weekStart + 5 : weekStart + 13;
-
-  const perArea = kind === 'quarterly' ? 3 : 2;
-  const used = new Set<string>();
-  const pickFrom = (filterFn: (q: ExerciseItem) => boolean, area: string, limit: number) => {
-    const primary = EXERCISE_BANK.filter(
-      (q) => !used.has(q.id) && filterFn(q) && ((q.week !== undefined && q.week >= weekStart && q.week <= weekEnd) || q.level === targetLevel)
-    );
-    const fallback = EXERCISE_BANK.filter((q) => !used.has(q.id) && filterFn(q));
-    const pool = [...primary, ...fallback];
-    const out: (ExerciseItem & { area: string })[] = [];
-    for (const q of pool) {
-      if (out.length >= limit) break;
-      if (used.has(q.id)) continue;
-      used.add(q.id);
-      out.push({ ...q, area });
-    }
-    return out;
-  };
-
-  const items = [
-    ...pickFrom((q) => q.defaultErrorCause === 'grammar' || q.defaultErrorCause === 'verb_tense' || q.defaultErrorCause === 'condition_exception', 'Gramática receptiva', perArea),
-    ...pickFrom((q) => q.defaultErrorCause === 'vocabulary' || q.defaultErrorCause === 'false_cognate' || q.defaultErrorCause === 'idiom', 'Vocabulário', perArea),
-    ...pickFrom((q) => q.type === 'context_interpretation' || q.type === 'inference' || q.type === 'main_idea' || q.type === 'paraphrase', 'Leitura e interpretação', perArea),
-    ...pickFrom((q) => q.type === 'menu_description' || q.type === 'dialogue' || q.id.startsWith('gl-'), 'Jogos e diálogos', perArea)
-  ];
-
-  const title =
-    kind === 'monthly'
-      ? `Avaliação Mensal · Mês ${periodNumber} (Alvo ${targetLevel})`
-      : `Avaliação Trimestral · ${periodNumber}º Trimestre (Alvo ${targetLevel})`;
-
-  return { title, targetLevel, items };
-}
+export {
+  RESERVED_ASSESSMENT_BANK,
+  buildStructuredAssessment,
+  classifyAssessmentPerformance
+} from './assessmentBank';

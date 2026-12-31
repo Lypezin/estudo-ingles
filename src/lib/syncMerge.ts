@@ -1,4 +1,17 @@
-import type { AppState, DailyActivity, ErrorNotebookEntry, ImmersionRecord, LexiconEntry, SRSCard } from '../types';
+import type {
+  AppState,
+  DailyActivity,
+  ErrorNotebookEntry,
+  ImmersionRecord,
+  LexiconEntry,
+  SRSCard,
+  StudyActivityEvent
+} from '../types';
+import type { ParsedEpubBook } from './epubParser';
+import { mergeActivityEvents, syncActivityWithEvents } from './activityLedger';
+
+const PRE_RESTORE_BACKUP_KEY = 'ingles2027_pre_restore_backup_v1';
+const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function newerTime(a?: string | null, b?: string | null): number {
   const ta = a ? new Date(a).getTime() : 0;
@@ -18,14 +31,23 @@ function dedupeById<T extends { id?: string; at?: string }>(a: T[] = [], b: T[] 
 }
 
 /**
- * Reconcilia dois estados (local e nuvem) por campo e por registro,
- * evitando que um dispositivo sobrescreva revisões, sessões ou notas de outro.
+ * Reconcilia dois estados (local e nuvem) por evento, por campo e por registro:
+ * - Eventos de tempo/imersão de dispositivos diferentes são SOMADOS de forma idempotente (PC 20m + Celular 30m = 50m).
+ * - Sessões desmarcadas (sessionDoneTombstones) e revisões desfeitas (deletedReviewLogIds) nunca ressuscitam.
+ * - Exclusões de cartões, palavras do dicionário e registros de imersão são preservadas via tombstones.
  */
 export function mergeAppStates(local: AppState, remote: AppState): AppState {
   const remoteIsNewer = newerTime(remote.updatedAt, local.updatedAt) > 0;
   const primary = remoteIsNewer ? remote : local;
 
-  // 1. Sessões concluídas e sessionRecords (união não destrutiva)
+  // 1. Tombstones de sessões desmarcadas + sessionRecords + done
+  const sessionDoneTombstones: Record<string, string> = { ...(local.sessionDoneTombstones || {}) };
+  for (const [sid, ts] of Object.entries(remote.sessionDoneTombstones || {})) {
+    if (!sessionDoneTombstones[sid] || newerTime(ts, sessionDoneTombstones[sid]) > 0) {
+      sessionDoneTombstones[sid] = ts;
+    }
+  }
+
   const sessionRecords = { ...(local.sessionRecords || {}) };
   for (const [sid, rec] of Object.entries(remote.sessionRecords || {})) {
     const cur = sessionRecords[sid];
@@ -33,10 +55,27 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
       sessionRecords[sid] = rec;
     }
   }
-  const done: Record<string, boolean> = { ...(local.done || {}), ...(remote.done || {}) };
-  Object.keys(sessionRecords).forEach((sid) => {
+
+  const done: Record<string, boolean> = {};
+  const candidateSessionIds = new Set<string>([
+    ...Object.keys(local.done || {}).filter((k) => local.done[k]),
+    ...Object.keys(remote.done || {}).filter((k) => remote.done[k]),
+    ...Object.keys(sessionRecords)
+  ]);
+
+  for (const sid of candidateSessionIds) {
+    const tomb = sessionDoneTombstones[sid];
+    const rec = sessionRecords[sid];
+    if (tomb) {
+      // Se foi desmarcada depois (ou no mesmo instante) da última conclusão conhecida, permanece desmarcada!
+      const completedAt = rec?.completedAt || null;
+      if (!completedAt || newerTime(tomb, completedAt) >= 0) {
+        delete sessionRecords[sid];
+        continue;
+      }
+    }
     done[sid] = true;
-  });
+  }
 
   // 2. Passos e notas (união; para notas não vazias, mantém a mais recente)
   const stepDone = { ...(local.stepDone || {}), ...(remote.stepDone || {}) };
@@ -71,15 +110,29 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     }
   }
 
-  // 4. Atividades diárias (por dia, preserva o maior valor real de cada contador)
-  const activity: Record<string, DailyActivity> = { ...(local.activity || {}) };
+  // 3b. Histórico de revisões respeitando deletedReviewLogIds (desfazer revisão sobrevive ao sync!)
+  const deletedReviewSet = new Set<string>([
+    ...(local.deletedReviewLogIds || []),
+    ...(remote.deletedReviewLogIds || [])
+  ]);
+  const mergedReviewLogs = dedupeById(local.reviewLogs, remote.reviewLogs, 5000).filter(
+    (log) => !log.id || !deletedReviewSet.has(log.id)
+  );
+
+  // 4. Eventos de atividade (modelo idempotente por ID) + reconciliação de contadores diários
+  const mergedEvents = mergeActivityEvents(local.activityEvents || [], remote.activityEvents || []);
+
+  const baseActivity: Record<string, DailyActivity> = { ...(local.activity || {}) };
   for (const [day, ra] of Object.entries(remote.activity || {})) {
-    const la = activity[day];
+    const la = baseActivity[day];
     if (!la) {
-      activity[day] = ra;
+      baseActivity[day] = ra;
     } else {
-      activity[day] = {
+      baseActivity[day] = {
         studyMin: Math.max(la.studyMin || 0, ra.studyMin || 0),
+        timedMin: Math.max(la.timedMin || 0, ra.timedMin || 0),
+        manualMin: Math.max(la.manualMin || 0, ra.manualMin || 0),
+        independentMin: Math.max(la.independentMin || 0, ra.independentMin || 0),
         plannedMin: Math.max(la.plannedMin || 0, ra.plannedMin || 0),
         immersionMin: Math.max(la.immersionMin || 0, ra.immersionMin || 0),
         reviews: Math.max(la.reviews || 0, ra.reviews || 0),
@@ -88,6 +141,7 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
       };
     }
   }
+  const activity = syncActivityWithEvents(baseActivity, mergedEvents);
 
   // 5. Dicionário pessoal unificado (respeitando tombstones deletedLexiconWords + vence mais recente)
   const deletedLexSet = new Set<string>([
@@ -105,13 +159,20 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
       lexicon[word] = re;
     } else {
       const winner = newerTime(re.updatedAt, le.updatedAt) >= 0 ? re : le;
-      const examples = [...le.examples, ...re.examples].filter(
-        (ex, i, arr) => arr.findIndex((o) => o.en === ex.en) === i
-      ).slice(0, 8);
+      const examples = [...le.examples, ...re.examples]
+        .filter((ex, i, arr) => arr.findIndex((o) => o.en === ex.en) === i)
+        .slice(0, 8);
+      // Reconcilia sentidos estruturados por id
+      const senseMap = new Map<string, NonNullable<LexiconEntry['structuredSenses']>[number]>();
+      for (const s of [...(le.structuredSenses || []), ...(re.structuredSenses || [])]) {
+        const cur = senseMap.get(s.id);
+        if (!cur || newerTime(s.updatedAt, cur.updatedAt) > 0) senseMap.set(s.id, s);
+      }
       lexicon[word] = {
         ...winner,
         exposures: Math.max(le.exposures, re.exposures),
-        examples
+        examples,
+        structuredSenses: senseMap.size ? Array.from(senseMap.values()) : winner.structuredSenses
       };
     }
   }
@@ -126,9 +187,7 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
   for (const [qid, re] of Object.entries(remote.errorNotebook || {})) {
     const le = errorNotebook[qid];
     if (!le || errorActivityTime(re) > errorActivityTime(le)) {
-      errorNotebook[qid] = le
-        ? { ...re, count: Math.max(le.count, re.count) }
-        : re;
+      errorNotebook[qid] = le ? { ...re, count: Math.max(le.count, re.count) } : re;
     } else {
       errorNotebook[qid] = { ...le, count: Math.max(le.count, re.count) };
     }
@@ -149,7 +208,7 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     if (!cur || newerTime(it.updatedAt, cur.updatedAt) > 0) immMap.set(it.id, it);
   }
 
-  // 8. Textos salvos, bookmarks, posições de mídia, feedback e tempo por sessão (merge por timestamp!)
+  // 8. Textos salvos, bookmarks, posições de mídia, feedback, caixa de captura e campanha
   const textMap = new Map(local.savedTexts.map((t) => [t.id, t]));
   for (const t of remote.savedTexts || []) if (!textMap.has(t.id)) textMap.set(t.id, t);
 
@@ -188,7 +247,22 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     sessionTrackedSec[sid] = Math.max(sessionTrackedSec[sid] || 0, sec || 0);
   }
 
-  // Deriva knownWords do lexicon reconciliado para que rebaixamentos ('familiar' -> 'learning') sincronizem!
+  const storyProgress: NonNullable<AppState['storyProgress']> = { ...(local.storyProgress || {}) };
+  for (const [chId, sp] of Object.entries(remote.storyProgress || {})) {
+    const cur = storyProgress[chId];
+    if (!cur || newerTime(sp.completedAt, cur.completedAt) > 0) storyProgress[chId] = sp;
+  }
+
+  const inboxMap = new Map((local.quickInbox || []).map((i) => [i.id, i]));
+  for (const item of remote.quickInbox || []) {
+    const cur = inboxMap.get(item.id);
+    if (!cur || (item.processed && !cur.processed)) inboxMap.set(item.id, item);
+  }
+
+  const pauseMap = new Map((local.pausePeriods || []).map((p) => [p.id, p]));
+  for (const p of remote.pausePeriods || []) pauseMap.set(p.id, p);
+
+  // Deriva knownWords do lexicon reconciliado
   const knownSet = new Set<string>();
   for (const [word, entry] of Object.entries(lexicon)) {
     if (entry.status === 'familiar' || entry.status === 'consolidated') {
@@ -206,9 +280,17 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
 
   return {
     ...primary,
-    version: Math.max(local.version || 0, remote.version || 0, 5),
+    version: Math.max(local.version || 0, remote.version || 0, 6),
+    rev: Math.max(local.rev || 0, remote.rev || 0),
+    cardsInitialized: Boolean(
+      local.cardsInitialized ||
+        remote.cardsInitialized ||
+        cardMap.size > 0 ||
+        deletedSet.size > 0
+    ),
     updatedAt: newerTime(local.updatedAt, remote.updatedAt) >= 0 ? local.updatedAt : remote.updatedAt,
     done,
+    sessionDoneTombstones,
     sessionRecords,
     stepDone,
     notes,
@@ -218,8 +300,10 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     deletedCardIds: Array.from(deletedSet).slice(-500),
     deletedLexiconWords: Array.from(deletedLexSet).slice(-1000),
     deletedImmersionIds: Array.from(deletedImmSet).slice(-500),
+    deletedReviewLogIds: Array.from(deletedReviewSet).slice(-500),
     sessionTrackedSec,
-    reviewLogs: dedupeById(local.reviewLogs, remote.reviewLogs, 5000),
+    activityEvents: mergedEvents,
+    reviewLogs: mergedReviewLogs,
     activity,
     bestWpm: Math.max(local.bestWpm || 0, remote.bestWpm || 0),
     bestReadingWpm: Math.max(local.bestReadingWpm || 0, remote.bestReadingWpm || 0),
@@ -237,7 +321,10 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     immersionLog: Array.from(immMap.values()).sort((a, b) => newerTime(b.updatedAt, a.updatedAt)),
     mediaPositions,
     recommendationFeedback,
-    // Cronômetro ativo: se local está rodando, mantém local; se local é mais recente (incl. zerado/null), respeita local
+    quickInbox: Array.from(inboxMap.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 300),
+    autonomyChallenges: dedupeById(local.autonomyChallenges, remote.autonomyChallenges, 200),
+    storyProgress,
+    pausePeriods: Array.from(pauseMap.values()),
     activeTimer: local.activeTimer?.startedAt
       ? local.activeTimer
       : remoteIsNewer
@@ -248,7 +335,7 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
 }
 
 // =============================================================================
-// VALIDAÇÃO, PREVIEW DE BACKUP JSON & EXPORTAÇÃO CSV
+// VALIDAÇÃO ESTRITA DE BACKUP JSON + AUTO-BACKUP PRÉ-RESTAURAÇÃO + EPUBs + CSV
 // =============================================================================
 export interface BackupPreview {
   format: string;
@@ -260,69 +347,244 @@ export interface BackupPreview {
   errorsCount: number;
   immersionCount: number;
   savedTextsCount: number;
+  eventsCount: number;
+  epubBooksCount: number;
+  warnings: string[];
   parsedState: Partial<AppState>;
+  epubBooks?: ParsedEpubBook[];
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+function isValidIsoDateStr(v: unknown): boolean {
+  if (typeof v !== 'string' || v.length < 10) return false;
+  return !Number.isNaN(new Date(v).getTime());
+}
+
+function validateBackupState(raw: Record<string, unknown>): string[] {
+  const warnings: string[] = [];
+
+  if (raw.done !== undefined) {
+    if (!isPlainObject(raw.done)) throw new Error('Campo "done" inválido: esperado objeto de sessões.');
+    for (const [k, v] of Object.entries(raw.done)) {
+      if (!ISO_DAY_RE.test(k)) warnings.push(`Chave de sessão fora do padrão YYYY-MM-DD ignorável: ${k}`);
+      if (typeof v !== 'boolean') throw new Error(`Valor inválido em "done.${k}": esperado booleano.`);
+    }
+  }
+
+  if (raw.cards !== undefined) {
+    if (!Array.isArray(raw.cards)) throw new Error('Campo "cards" inválido: esperada lista de cartões.');
+    const seenIds = new Set<string>();
+    for (let i = 0; i < raw.cards.length; i++) {
+      const c = raw.cards[i];
+      if (!isPlainObject(c)) throw new Error(`Cartão #${i + 1} corrompido (não é objeto).`);
+      if (typeof c.id !== 'string' || !c.id.trim()) throw new Error(`Cartão #${i + 1} sem "id" válido.`);
+      if (seenIds.has(c.id)) throw new Error(`ID de cartão duplicado no backup: "${c.id}".`);
+      seenIds.add(c.id);
+      if (typeof c.term !== 'string' || !c.term.trim()) throw new Error(`Cartão "${c.id}" sem "term".`);
+      if (typeof c.meaning !== 'string') throw new Error(`Cartão "${c.id}" com "meaning" inválido.`);
+      if (typeof c.state !== 'number' || ![0, 1, 2, 3].includes(c.state)) {
+        throw new Error(`Cartão "${c.id}" com "state" FSRS inválido (${String(c.state)}).`);
+      }
+      if (c.due !== undefined && !isValidIsoDateStr(c.due)) {
+        throw new Error(`Cartão "${c.id}" com data "due" inválida.`);
+      }
+      for (const numField of ['stability', 'difficulty', 'reps', 'lapses'] as const) {
+        if (c[numField] !== undefined && (typeof c[numField] !== 'number' || !Number.isFinite(c[numField] as number) || (c[numField] as number) < 0)) {
+          throw new Error(`Cartão "${c.id}" com campo numérico "${numField}" inválido.`);
+        }
+      }
+    }
+  }
+
+  if (raw.activity !== undefined) {
+    if (!isPlainObject(raw.activity)) throw new Error('Campo "activity" inválido: esperado mapa por data.');
+    for (const [day, val] of Object.entries(raw.activity)) {
+      if (!ISO_DAY_RE.test(day)) throw new Error(`Chave de data inválida em "activity": "${day}".`);
+      if (!isPlainObject(val)) throw new Error(`Registro de atividade corrompido no dia ${day}.`);
+      for (const numKey of ['studyMin', 'immersionMin', 'reviews', 'wordsRead'] as const) {
+        if (val[numKey] !== undefined && (typeof val[numKey] !== 'number' || !Number.isFinite(val[numKey] as number) || (val[numKey] as number) < 0)) {
+          throw new Error(`Valor numérico inválido em activity.${day}.${numKey}.`);
+        }
+      }
+    }
+  }
+
+  if (raw.activityEvents !== undefined) {
+    if (!Array.isArray(raw.activityEvents)) throw new Error('Campo "activityEvents" inválido: esperada lista.');
+    for (let i = 0; i < raw.activityEvents.length; i++) {
+      const ev = raw.activityEvents[i];
+      if (!isPlainObject(ev) || typeof ev.id !== 'string' || !ev.id.trim()) {
+        throw new Error(`Evento de atividade #${i + 1} sem identificador válido.`);
+      }
+      if (typeof ev.date !== 'string' || !ISO_DAY_RE.test(ev.date)) {
+        throw new Error(`Evento "${ev.id}" com data inválida.`);
+      }
+      if (typeof ev.durationMin !== 'number' || !Number.isFinite(ev.durationMin) || ev.durationMin < 0) {
+        throw new Error(`Evento "${ev.id}" com duração inválida.`);
+      }
+    }
+  }
+
+  if (raw.settings !== undefined) {
+    if (!isPlainObject(raw.settings)) throw new Error('Campo "settings" inválido.');
+    const s = raw.settings;
+    if (s.fontScale !== undefined && (typeof s.fontScale !== 'number' || s.fontScale < 12 || s.fontScale > 32)) {
+      throw new Error('Configuração "fontScale" fora dos limites válidos (12–32).');
+    }
+    if (s.audioRate !== undefined && (typeof s.audioRate !== 'number' || s.audioRate < 0.5 || s.audioRate > 2.0)) {
+      throw new Error('Configuração "audioRate" fora dos limites válidos (0.5–2.0).');
+    }
+    if (s.dailyNewCardLimit !== undefined && (typeof s.dailyNewCardLimit !== 'number' || s.dailyNewCardLimit < 0 || s.dailyNewCardLimit > 200)) {
+      throw new Error('Configuração "dailyNewCardLimit" inválida.');
+    }
+  }
+
+  if (raw.lexicon !== undefined && !isPlainObject(raw.lexicon)) {
+    throw new Error('Campo "lexicon" inválido: esperado dicionário de palavras.');
+  }
+  if (raw.exerciseAttempts !== undefined && !Array.isArray(raw.exerciseAttempts)) {
+    throw new Error('Campo "exerciseAttempts" inválido: esperada lista.');
+  }
+  if (raw.immersionLog !== undefined && !Array.isArray(raw.immersionLog)) {
+    throw new Error('Campo "immersionLog" inválido: esperada lista.');
+  }
+
+  return warnings;
+}
+
+function validateEpubBooks(rawBooks: unknown): ParsedEpubBook[] {
+  if (!Array.isArray(rawBooks)) throw new Error('Campo "epubBooks" inválido no backup.');
+  const out: ParsedEpubBook[] = [];
+  for (let i = 0; i < rawBooks.length; i++) {
+    const b = rawBooks[i];
+    if (!isPlainObject(b) || typeof b.id !== 'string' || typeof b.title !== 'string' || !Array.isArray(b.chapters)) {
+      throw new Error(`Livro EPUB #${i + 1} corrompido no arquivo de backup.`);
+    }
+    out.push(b as unknown as ParsedEpubBook);
+  }
+  return out;
 }
 
 export function parseAndPreviewBackup(rawJson: string): BackupPreview {
-  const data = JSON.parse(rawJson);
-  if (!data || typeof data !== 'object') {
-    throw new Error('Arquivo JSON inválido.');
+  let data: unknown;
+  try {
+    data = JSON.parse(rawJson);
+  } catch {
+    throw new Error('Arquivo JSON corrompido ou com sintaxe inválida.');
+  }
+  if (!isPlainObject(data)) {
+    throw new Error('Arquivo JSON inválido: esperado objeto na raiz.');
   }
 
-  let parsedState: Partial<AppState> | null = null;
+  let parsedState: Record<string, unknown> | null = null;
   let format = String(data.format || 'desconhecido');
+  let epubBooks: ParsedEpubBook[] | undefined;
 
-  if ((data.format === 'ingles27_v5' || data.format === 'lexis27_v3') && data.state && typeof data.state === 'object') {
-    parsedState = data.state as Partial<AppState>;
-  } else if (data.format === 'ingles27_v2' && data.state) {
+  if (
+    (data.format === 'ingles27_v6' || data.format === 'ingles27_v5' || data.format === 'lexis27_v3') &&
+    isPlainObject(data.state)
+  ) {
+    parsedState = data.state;
+    if (data.epubBooks !== undefined) {
+      epubBooks = validateEpubBooks(data.epubBooks);
+    }
+  } else if (data.format === 'ingles27_v2' && isPlainObject(data.state)) {
     parsedState = {
-      done: data.state.done || {},
-      notes: data.state.notes || {},
-      evals: data.state.evals || {}
+      done: isPlainObject(data.state.done) ? data.state.done : {},
+      notes: isPlainObject(data.state.notes) ? data.state.notes : {},
+      evals: isPlainObject(data.state.evals) ? data.state.evals : {}
     };
-  } else if (data.done && Array.isArray(data.cards)) {
+  } else if (isPlainObject(data.done) && Array.isArray(data.cards)) {
     format = 'raw_state';
-    parsedState = data as Partial<AppState>;
+    parsedState = data;
   }
 
   if (!parsedState) {
     throw new Error('Formato de backup não reconhecido. Use um arquivo .json exportado pelo Inglês 2027.');
   }
 
+  const warnings = validateBackupState(parsedState);
+  const typed = parsedState as Partial<AppState>;
+  const eventsCount = Array.isArray(typed.activityEvents)
+    ? typed.activityEvents.filter((e: StudyActivityEvent) => !e.deleted).length
+    : 0;
+
   return {
     format,
-    exportedAt: typeof data.exportedAt === 'string' ? data.exportedAt : parsedState.updatedAt,
-    sessionsDone: Object.values(parsedState.done || {}).filter(Boolean).length,
-    cardsCount: Array.isArray(parsedState.cards) ? parsedState.cards.length : 0,
-    lexiconCount: Object.keys(parsedState.lexicon || {}).length || (parsedState.knownWords || []).length,
-    attemptsCount: Array.isArray(parsedState.exerciseAttempts) ? parsedState.exerciseAttempts.length : 0,
-    errorsCount: Object.keys(parsedState.errorNotebook || {}).length,
-    immersionCount: Array.isArray(parsedState.immersionLog) ? parsedState.immersionLog.length : 0,
-    savedTextsCount: Array.isArray(parsedState.savedTexts) ? parsedState.savedTexts.length : 0,
-    parsedState
+    exportedAt: typeof data.exportedAt === 'string' ? data.exportedAt : typed.updatedAt,
+    sessionsDone: Object.values(typed.done || {}).filter(Boolean).length,
+    cardsCount: Array.isArray(typed.cards) ? typed.cards.length : 0,
+    lexiconCount: Object.keys(typed.lexicon || {}).length || (typed.knownWords || []).length,
+    attemptsCount: Array.isArray(typed.exerciseAttempts) ? typed.exerciseAttempts.length : 0,
+    errorsCount: Object.keys(typed.errorNotebook || {}).length,
+    immersionCount: Array.isArray(typed.immersionLog) ? typed.immersionLog.length : 0,
+    savedTextsCount: Array.isArray(typed.savedTexts) ? typed.savedTexts.length : 0,
+    eventsCount,
+    epubBooksCount: epubBooks?.length || 0,
+    warnings,
+    parsedState: typed,
+    epubBooks
   };
 }
 
-export function buildBackupJson(state: AppState): string {
-  return JSON.stringify(
-    {
-      format: 'ingles27_v5',
-      exportedAt: new Date().toISOString(),
-      state
-    },
-    null,
-    2
-  );
+export function buildBackupJson(state: AppState, epubBooks?: ParsedEpubBook[]): string {
+  const payload: Record<string, unknown> = {
+    format: 'ingles27_v6',
+    exportedAt: new Date().toISOString(),
+    state
+  };
+  if (epubBooks && epubBooks.length > 0) {
+    payload.epubBooks = epubBooks;
+  }
+  return JSON.stringify(payload, null, 2);
+}
+
+export function savePreRestoreSafetyBackup(state: AppState): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(
+      PRE_RESTORE_BACKUP_KEY,
+      JSON.stringify({
+        savedAt: new Date().toISOString(),
+        state
+      })
+    );
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadPreRestoreSafetyBackup(): { savedAt: string; state: Partial<AppState> } | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(PRE_RESTORE_BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (isPlainObject(parsed) && typeof parsed.savedAt === 'string' && isPlainObject(parsed.state)) {
+      return { savedAt: parsed.savedAt, state: parsed.state as Partial<AppState> };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function buildStatsCsv(state: AppState): string {
-  const header = 'data,estudo_min,imersao_min,revisoes_anki,palavras_lidas,exercicios';
+  const header =
+    'data,estudo_real_min,cronometrado_min,manual_min,independente_min,planejado_min,imersao_min,revisoes_anki,palavras_lidas,exercicios';
   const days = Object.keys(state.activity || {}).sort();
   const rows = days.map((day) => {
     const a = state.activity[day];
     return [
       day,
       a?.studyMin || 0,
+      a?.timedMin || 0,
+      a?.manualMin || 0,
+      a?.independentMin || 0,
+      a?.plannedMin || 0,
       a?.immersionMin || 0,
       a?.reviews || 0,
       a?.wordsRead || 0,

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { WEEKS } from '../data/curriculum';
-import { buildStructuredAssessment, EXERCISE_BANK } from '../data/exercises/bank';
+import {
+  buildStructuredAssessment,
+  EXERCISE_BANK,
+  RESERVED_ASSESSMENT_BANK
+} from '../data/exercises/bank';
 import { DIAGNOSTIC_QUESTIONS } from '../data/exercises/diagnostic';
 import { GAME_LAB_SCENARIOS } from '../data/gameLab';
 import { GRAMMAR_COMPARISONS } from '../data/grammarComparisons';
@@ -28,6 +32,7 @@ describe('Validador de Integridade dos Conteúdos Educacionais (Seção 33)', ()
 
     checkUnique(SKILL_TREE.map((s) => s.id), 'SKILL_TREE');
     checkUnique(EXERCISE_BANK.map((q) => q.id), 'EXERCISE_BANK');
+    checkUnique(RESERVED_ASSESSMENT_BANK.map((q) => q.id), 'RESERVED_ASSESSMENT_BANK');
     checkUnique(DIAGNOSTIC_QUESTIONS.map((q) => q.id), 'DIAGNOSTIC_QUESTIONS');
     checkUnique(GRADED_READINGS.map((r) => r.id), 'GRADED_READINGS');
     checkUnique(SUBTITLE_SCENES.map((s) => s.id), 'SUBTITLE_SCENES');
@@ -154,17 +159,67 @@ describe('Validador de Integridade dos Conteúdos Educacionais (Seção 33)', ()
     }
 
     for (let m = 1; m <= 12; m++) {
-      const asmt = buildStructuredAssessment('monthly', m);
+      const asmt = buildStructuredAssessment('monthly', m, 'A');
       const areas = new Set(asmt.items.map((it) => it.area));
       expect(areas.size, `Avaliação mês ${m} com menos de 4 áreas`).toBe(4);
       expect(new Set(asmt.items.map((it) => it.id)).size).toBe(asmt.items.length);
     }
     for (let q = 1; q <= 4; q++) {
-      const asmt = buildStructuredAssessment('quarterly', q);
+      const asmt = buildStructuredAssessment('quarterly', q, 'A');
       const areas = new Set(asmt.items.map((it) => it.area));
       expect(areas.size, `Avaliação trimestre ${q} com menos de 4 áreas`).toBe(4);
       expect(new Set(asmt.items.map((it) => it.id)).size).toBe(asmt.items.length);
     }
+    const finalAsmt = buildStructuredAssessment('final', 1, 'A');
+    expect(finalAsmt.items.length).toBe(12);
+    expect(new Set(finalAsmt.items.map((it) => it.area)).size).toBe(4);
+  });
+
+  it('Seção 6.5: garante banco reservado de avaliações com 0% de vazamento para prática comum e 96 questões mensais únicas', () => {
+    const practiceIds = new Set(EXERCISE_BANK.map((q) => q.id));
+    const practicePrompts = new Set(EXERCISE_BANK.map((q) => q.prompt.trim().toLowerCase()));
+    const diagIds = new Set(DIAGNOSTIC_QUESTIONS.map((q) => q.id));
+
+    expect(RESERVED_ASSESSMENT_BANK.length).toBeGreaterThanOrEqual(156);
+    for (const item of RESERVED_ASSESSMENT_BANK) {
+      expect(practiceIds.has(item.id), `Vazamento de ID ${item.id} no banco de prática`).toBe(false);
+      expect(diagIds.has(item.id), `Vazamento de ID ${item.id} no diagnóstico`).toBe(false);
+      expect(practicePrompts.has(item.prompt.trim().toLowerCase()), `Enunciado repetido com prática em ${item.id}`).toBe(false);
+      expect(SKILL_BY_ID[item.skillId], `skillId quebrado ${item.skillId} em ${item.id}`).toBeDefined();
+      expect(item.options.length).toBe(4);
+      expect(item.correctIndex).toBeGreaterThanOrEqual(0);
+      expect(item.correctIndex).toBeLessThan(4);
+      expect(item.explanation.trim().length).toBeGreaterThan(10);
+    }
+
+    // Todas as 12 provas mensais (Forma A) têm 96 questões 100% únicas sem repetição entre meses!
+    const seenMonthly = new Set<string>();
+    for (let m = 1; m <= 12; m++) {
+      const asmt = buildStructuredAssessment('monthly', m, 'A');
+      expect(asmt.items.length).toBe(8);
+      for (const it of asmt.items) {
+        expect(seenMonthly.has(it.id), `Questão ${it.id} repetida no mês ${m}`).toBe(false);
+        seenMonthly.add(it.id);
+      }
+      // Forma B traz itens alternativos distintos da Forma A
+      const formB = buildStructuredAssessment('monthly', m, 'B');
+      expect(formB.items.length).toBe(8);
+      const aIds = new Set(asmt.items.map((x) => x.id));
+      expect(formB.items.some((x) => !aIds.has(x.id))).toBe(true);
+    }
+    expect(seenMonthly.size).toBe(96);
+
+    // Todas as 4 provas trimestrais (Forma A) têm 32 questões 100% únicas!
+    const seenQuarterly = new Set<string>();
+    for (let q = 1; q <= 4; q++) {
+      const asmt = buildStructuredAssessment('quarterly', q, 'A');
+      expect(asmt.items.length).toBe(8);
+      for (const it of asmt.items) {
+        expect(seenQuarterly.has(it.id), `Questão ${it.id} repetida no trimestre ${q}`).toBe(false);
+        seenQuarterly.add(it.id);
+      }
+    }
+    expect(seenQuarterly.size).toBe(32);
   });
 
   it('garante zero emojis e zero marca visível "Lexis" em todo o conteúdo pedagógico', () => {

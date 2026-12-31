@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Award, ArrowRight, CheckCircle2, TrendingUp, Activity, ShieldCheck, FileText } from 'lucide-react';
+import { Award, ArrowRight, CheckCircle2, TrendingUp, Activity, ShieldCheck, FileText, Clock, Trash2, Plus, Edit3 } from 'lucide-react';
 import type { AppState, CefrLevel, MonthEval, SkillProgress, SkillStatus } from '../types';
 import { MONTHS, SESSIONS } from '../data/curriculum';
 import { SKILL_TREE } from '../data/skills';
-import { isCardMastered } from '../lib/fsrs';
+import { computeLexicalMetrics } from '../lib/activityLedger';
+import { getUiCopy } from '../lib/i18n';
 import { saoPauloTodayISO } from '../lib/timezone';
 import { brDate, computeStudyStreak, pad } from '../lib/utils';
 import { AnnualReportModal } from './AnnualReportModal';
@@ -12,6 +13,9 @@ interface Props {
   state: AppState;
   skillProgress: Record<string, SkillProgress>;
   onUpdateEval: (month: number, field: keyof MonthEval, val: string) => void;
+  onUpdateActivityEvent?: (eventId: string, patch: { durationMin?: number; label?: string }) => void;
+  onDeleteActivityEvent?: (eventId: string) => void;
+  onAddManualStudyEvent?: (payload: { date?: string; durationMin: number; label: string; kind: 'manual_session' | 'immersion' }) => void;
   onOpenDiagnostic: () => void;
   onOpenMonthlyAssessment: (monthNum: number) => void;
   onOpenSkillPractice: (skillId: string) => void;
@@ -58,6 +62,9 @@ export function ProgressModule({
   state,
   skillProgress,
   onUpdateEval,
+  onUpdateActivityEvent,
+  onDeleteActivityEvent,
+  onAddManualStudyEvent,
   onOpenDiagnostic,
   onOpenMonthlyAssessment,
   onOpenSkillPractice,
@@ -65,7 +72,24 @@ export function ProgressModule({
 }: Props) {
   const [period, setPeriod] = useState<PeriodWindow>('month');
   const [reportOpen, setReportOpen] = useState(false);
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [editMinStr, setEditMinStr] = useState('');
+  const [editLabelStr, setEditLabelStr] = useState('');
+  const [newLogMin, setNewLogMin] = useState('30');
+  const [newLogLabel, setNewLogLabel] = useState('Estudo independente');
+  const [newLogKind, setNewLogKind] = useState<'manual_session' | 'immersion'>('manual_session');
   const todayIso = saoPauloTodayISO();
+  const uiCopy = useMemo(() => getUiCopy(state.settings.interfaceLang), [state.settings.interfaceLang]);
+  const [newLogDate, setNewLogDate] = useState(todayIso);
+
+  const visibleEvents = useMemo(
+    () =>
+      (state.activityEvents || [])
+        .filter((ev) => !ev.deleted)
+        .sort((a, b) => (b.startedAt || b.date).localeCompare(a.startedAt || a.date))
+        .slice(0, 25),
+    [state.activityEvents]
+  );
 
   // ================= 1. ESFORÇO, 2. DESEMPENHO, 3. DOMÍNIO =================
   const metrics = useMemo(() => {
@@ -75,6 +99,9 @@ export function ProgressModule({
     const cutoffPrev = new Date(todayDate.getTime() - windowDays * 2 * 86400000);
 
     let totalStudyMin = 0;
+    let totalTimedMin = 0;
+    let totalManualMin = 0;
+    let totalIndependentMin = 0;
     let totalPlannedMin = 0;
     let totalImmersionMin = 0;
     let totalReviews = 0;
@@ -87,10 +114,16 @@ export function ProgressModule({
 
     Object.entries(state.activity || {}).forEach(([day, a]) => {
       const sMin = a?.studyMin || 0;
+      const tMin = a?.timedMin || 0;
+      const mMin = a?.manualMin || 0;
+      const indMin = a?.independentMin || 0;
       const pMin = a?.plannedMin || 0;
       const iMin = a?.immersionMin || 0;
       const rev = a?.reviews || 0;
       totalStudyMin += sMin;
+      totalTimedMin += tMin;
+      totalManualMin += mMin;
+      totalIndependentMin += indMin;
       totalPlannedMin += pMin;
       totalImmersionMin += iMin;
       totalReviews += rev;
@@ -141,11 +174,9 @@ export function ProgressModule({
     const consolidatingSkills = skillVals.filter((p) => p.status === 'consolidating').length;
     const needsReviewSkills = skillVals.filter((p) => p.status === 'needs_review').length;
 
-    const masteredCards = state.cards.filter(isCardMastered).length;
-    const lexiconConsolidated = Object.values(state.lexicon || {}).filter(
-      (e) => e.status === 'familiar' || e.status === 'consolidated'
-    ).length;
-    const consolidatedVocab = Math.max(lexiconConsolidated, (state.knownWords || []).length) + masteredCards;
+    const lexMetrics = computeLexicalMetrics(state);
+    const masteredCards = lexMetrics.masteredAnkiCards;
+    const consolidatedVocab = lexMetrics.uniqueConsolidatedWords;
 
     const recentLogs = (state.reviewLogs || []).slice(0, 150);
     const retentionPct = recentLogs.length
@@ -224,8 +255,22 @@ export function ProgressModule({
       { id: 'a10', title: 'Legendas B1+ validadas', sub: `${state.bestWpm || 0}/140 WPM`, unlocked: state.bestWpm >= 140 }
     ];
 
+    const levelOrder: CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1'];
+    const estIdx = levelOrder.indexOf(estimatedLevel);
+    const consolidatingLevel: CefrLevel =
+      latestAssessment?.consolidatingLevel ||
+      latestPlacement?.consolidatingLevel ||
+      estimatedLevel;
+    const recommendedNextLevel: CefrLevel =
+      latestAssessment?.recommendedNextLevel ||
+      latestPlacement?.recommendedNextLevel ||
+      levelOrder[Math.min(levelOrder.length - 1, estIdx + 1)];
+
     return {
       totalStudyMin,
+      totalTimedMin,
+      totalManualMin,
+      totalIndependentMin,
       totalPlannedMin,
       totalImmersionMin,
       totalReviews,
@@ -248,10 +293,13 @@ export function ProgressModule({
       needsReviewSkills,
       masteredCards,
       consolidatedVocab,
+      lexMetrics,
       retentionPct,
       resolvedErrors,
       openErrors,
       estimatedLevel,
+      consolidatingLevel,
+      recommendedNextLevel,
       levelEvidenceNote,
       latestAssessment,
       latestPlacement,
@@ -315,10 +363,8 @@ export function ProgressModule({
       <div className="page-intro">
         <div>
           <span className="page-kicker">EVOLUÇÃO REAL · ESFORÇO, DESEMPENHO E DOMÍNIO</span>
-          <h1 className="page-title">Painel de Evolução</h1>
-          <p className="page-desc">
-            Indicadores baseados em tempo real, acertos na primeira tentativa, compreensão validada e domínio comprovado — sem inflar seu nível automaticamente.
-          </p>
+          <h1 className="page-title">{uiCopy.progressTitle}</h1>
+          <p className="page-desc">{uiCopy.progressDesc}</p>
         </div>
         <div className="row-gap">
           {(Object.keys(WINDOW_DAYS) as PeriodWindow[]).map((w) => (
@@ -338,7 +384,12 @@ export function ProgressModule({
         <div className="row-between" style={{ marginBottom: 10 }}>
           <div>
             <span className="kpi-label" style={{ color: 'var(--brand)' }}>ESTIMATIVA RECEPTIVA ATUAL (HEURÍSTICA PEDAGÓGICA)</span>
-            <h2 style={{ fontSize: 28, marginTop: 4 }}>Nível {metrics.estimatedLevel}</h2>
+            <h2 style={{ fontSize: 28, marginTop: 4 }}>Demonstrado: Nível {metrics.estimatedLevel}</h2>
+            <div className="row-gap" style={{ marginTop: 6, marginBottom: 4 }}>
+              <span className="badge b-ok">Demonstrado: {metrics.estimatedLevel}</span>
+              <span className="badge b-text">Em consolidação: {metrics.consolidatingLevel}</span>
+              <span className="badge b-neutral">Próximo recomendado: {metrics.recommendedNextLevel}</span>
+            </div>
             <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>{metrics.levelEvidenceNote}</p>
           </div>
           <div className="row-gap">
@@ -382,7 +433,9 @@ export function ProgressModule({
           <div className="card-soft">
             <div className="kpi-label">Estudo Real (Período)</div>
             <div className="kpi-val">{metrics.periodStudyMin} min</div>
-            <div className="kpi-sub">Total ano: {metrics.totalStudyMin}m (previsto: {metrics.totalPlannedMin}m)</div>
+            <div className="kpi-sub">
+              Cronometrado: {metrics.totalTimedMin}m · Manual: {metrics.totalManualMin}m · Indep.: {metrics.totalIndependentMin}m · Previsto: {metrics.totalPlannedMin}m
+            </div>
           </div>
           <div className="card-soft">
             <div className="kpi-label">Imersão Externa</div>
@@ -466,9 +519,12 @@ export function ProgressModule({
             <div className="kpi-sub">{metrics.openErrors} erro(s) em aberto · {metrics.resolvedErrors} superado(s)</div>
           </div>
           <div className="card-soft">
-            <div className="kpi-label">Vocabulário Consolidado</div>
+            <div className="kpi-label">Vocabulário Único Consolidado</div>
             <div className="kpi-val">{metrics.consolidatedVocab.toLocaleString('pt-BR')}</div>
-            <div className="kpi-sub">{metrics.masteredCards} Anki (14d+) · meta: {state.settings.vocabGoal.toLocaleString('pt-BR')}</div>
+            <div className="kpi-sub">
+              {metrics.lexMetrics.knownSensesCount} sentido(s) · {metrics.masteredCards} Anki (14d+)
+              {metrics.lexMetrics.overlapCount > 0 ? ` · ${metrics.lexMetrics.overlapCount} deduplicado(s)` : ''} · meta: {state.settings.vocabGoal.toLocaleString('pt-BR')}
+            </div>
           </div>
           <div className="card-soft">
             <div className="kpi-label">Retenção Real FSRS</div>
@@ -548,6 +604,168 @@ export function ProgressModule({
             </div>
           ))}
         </div>
+      </div>
+
+      {/* HISTÓRICO EDITÁVEL DE SESSÕES E ATIVIDADES (SEÇÃO 6.1) */}
+      <div className="card">
+        <div className="row-between" style={{ marginBottom: 12 }}>
+          <div>
+            <span className="kpi-label" style={{ color: 'var(--brand)' }}>LIVRO-RAZÃO DE ESTUDO · SEM DUPLICAÇÃO</span>
+            <h3 style={{ fontSize: 19, marginTop: 2, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Clock size={16} color="var(--brand)" /> Histórico Editável de Atividades
+            </h3>
+          </div>
+          <span className="badge b-neutral">{visibleEvents.length} registro(s) recente(s)</span>
+        </div>
+
+        {onAddManualStudyEvent && (
+          <div className="card-soft" style={{ marginBottom: 12 }}>
+            <strong style={{ fontSize: 13, display: 'block', marginBottom: 8 }}>Registrar atividade manual ou estudo independente</strong>
+            <div className="row-gap" style={{ flexWrap: 'wrap' }}>
+              <input
+                type="date"
+                className="input"
+                style={{ width: 'auto' }}
+                value={newLogDate}
+                onChange={(e) => setNewLogDate(e.target.value)}
+              />
+              <select
+                className="select"
+                style={{ width: 'auto' }}
+                value={newLogKind}
+                onChange={(e) => setNewLogKind(e.target.value as 'manual_session' | 'immersion')}
+              >
+                <option value="manual_session">Estudo informado manualmente</option>
+                <option value="immersion">Imersão externa</option>
+              </select>
+              <input
+                type="number"
+                min={1}
+                max={480}
+                className="input"
+                style={{ width: 92 }}
+                value={newLogMin}
+                onChange={(e) => setNewLogMin(e.target.value)}
+                placeholder="Min"
+              />
+              <input
+                className="input"
+                style={{ flex: '1 1 200px' }}
+                value={newLogLabel}
+                onChange={(e) => setNewLogLabel(e.target.value)}
+                placeholder="Ex: Leitura de documentação Python"
+              />
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  const mins = Math.max(1, Number(newLogMin) || 0);
+                  onAddManualStudyEvent({
+                    date: newLogDate || todayIso,
+                    durationMin: mins,
+                    label: newLogLabel.trim() || 'Estudo registrado',
+                    kind: newLogKind
+                  });
+                }}
+              >
+                <Plus size={14} /> Adicionar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {visibleEvents.length === 0 ? (
+          <div className="card-soft" style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
+            Ainda não há eventos detalhados registrados. Use o cronômetro em Hoje, leia textos ou adicione um registro manual acima.
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gap: 8 }}>
+            {visibleEvents.map((ev) => {
+              const isEditing = editingEventId === ev.id;
+              const mins = Math.max(1, ev.durationMin || Math.round(ev.durationSec / 60));
+              const kindBadge =
+                ev.kind === 'timed_stage' ? 'Cronometrado' :
+                ev.kind === 'manual_session' ? 'Manual' :
+                ev.kind === 'independent_reading' ? 'Leitura' :
+                ev.kind === 'independent_subtitle' ? 'Legendas' :
+                ev.kind === 'immersion' ? 'Imersão' :
+                ev.kind === 'anki_review' ? 'Anki' :
+                'Prática';
+              return (
+                <div key={ev.id} className="card-soft" style={{ padding: '9px 12px' }}>
+                  {isEditing ? (
+                    <div className="row-gap" style={{ flexWrap: 'wrap' }}>
+                      <input
+                        className="input"
+                        style={{ flex: '1 1 180px' }}
+                        value={editLabelStr}
+                        onChange={(e) => setEditLabelStr(e.target.value)}
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        max={480}
+                        className="input"
+                        style={{ width: 90 }}
+                        value={editMinStr}
+                        onChange={(e) => setEditMinStr(e.target.value)}
+                      />
+                      <button
+                        className="btn btn-ok btn-sm"
+                        onClick={() => {
+                          onUpdateActivityEvent?.(ev.id, {
+                            durationMin: Math.max(1, Number(editMinStr) || 1),
+                            label: editLabelStr.trim() || ev.label || 'Atividade'
+                          });
+                          setEditingEventId(null);
+                        }}
+                      >
+                        Salvar
+                      </button>
+                      <button className="btn btn-ghost btn-sm" onClick={() => setEditingEventId(null)}>
+                        Cancelar
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="row-between">
+                      <div className="row-gap">
+                        <span className="badge b-neutral">{brDate(ev.date)}</span>
+                        <span className="badge b-text">{kindBadge}</span>
+                        <strong style={{ fontSize: 13.5 }}>{ev.label || 'Atividade registrada'}</strong>
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5, color: 'var(--brand-ink)', fontWeight: 700 }}>
+                          {mins} min
+                        </span>
+                      </div>
+                      <div className="row-gap">
+                        {onUpdateActivityEvent && (
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => {
+                              setEditingEventId(ev.id);
+                              setEditMinStr(String(mins));
+                              setEditLabelStr(ev.label || '');
+                            }}
+                            title="Editar duração ou descrição"
+                          >
+                            <Edit3 size={13} />
+                          </button>
+                        )}
+                        {onDeleteActivityEvent && (
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => onDeleteActivityEvent(ev.id)}
+                            title="Remover registro"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* MAPA DE CALOR ANUAL */}
