@@ -67,7 +67,7 @@ interface Props {
   }) => void;
   onToggleKnownWord: (word: string) => void;
   onMarkWordsBatchStatus: (words: string[], status: LexiconStatus) => void;
-  onSaveText: (title: string, level: string, content: string) => void;
+  onSaveText: (title: string, level: string, content: string) => string;
   onNotify: (msg: string) => void;
 }
 
@@ -195,6 +195,14 @@ export function ReaderModule({
   useEffect(() => {
     if (state.settings?.audioRate) setAudioSpeed(state.settings.audioRate);
   }, [state.settings?.audioRate]);
+
+  useEffect(() => {
+    if (state.settings?.translationSupport === 'minimal') {
+      setReadingMode((m) => (m === 'focus' ? m : 'no_translation'));
+    } else if (state.settings?.translationSupport === 'full') {
+      setReadingMode((m) => (m === 'no_translation' ? 'intensive' : m));
+    }
+  }, [state.settings?.translationSupport]);
 
   useEffect(() => {
     if (editMode) setReadingTimerOn(false);
@@ -560,7 +568,7 @@ export function ReaderModule({
     setActiveEpubBook(null);
     setActiveId(`imported-${Date.now()}`);
     setTitle(file.name.replace(/\.(srt|txt)$/i, ''));
-    setLevel(isSrt ? 'B1' : 'B1');
+    setLevel('B1');
     setText(parsed);
     setEditMode(false);
     e.target.value = '';
@@ -819,6 +827,7 @@ export function ReaderModule({
                 className={`btn btn-sm ${isFav ? 'btn-accent' : 'btn-ghost'}`}
                 onClick={() => onToggleReadingFavorite(activeId)}
                 title="Favoritar texto"
+                aria-label={isFav ? 'Remover dos favoritos' : 'Favoritar texto'}
               >
                 <Star size={13} />
               </button>
@@ -863,7 +872,7 @@ export function ReaderModule({
                   onClick={() => setHighlightUnknown((v) => !v)}
                   title="Destacar palavras ainda desconhecidas"
                 >
-                  <Eye size={13} /> {highlightUnknown ? 'ON' : 'OFF'}
+                  <Eye size={13} /> {highlightUnknown ? 'Destaque' : 'Limpo'}
                 </button>
 
                 <div className="pace-switch" aria-label="Tamanho da fonte">
@@ -875,6 +884,7 @@ export function ReaderModule({
                   className="btn btn-soft btn-sm"
                   onClick={() => setReadingMode((m) => (m === 'focus' ? 'intensive' : 'focus'))}
                   title="Alternar Modo Foco"
+                  aria-label={focusMode ? 'Sair do Modo Foco' : 'Entrar no Modo Foco'}
                 >
                   {focusMode ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
                 </button>
@@ -900,7 +910,14 @@ export function ReaderModule({
               <button
                 className="btn btn-primary btn-sm"
                 onClick={() => {
-                  onSaveText(title || 'Texto personalizado', level || 'B1', text);
+                  const safeTitle = title.trim() || 'Texto personalizado';
+                  const safeLevel = level || 'B1';
+                  const newId = onSaveText(safeTitle, safeLevel, text);
+                  resetReadingSession();
+                  setActiveEpubBook(null);
+                  setActiveId(newId);
+                  setTitle(safeTitle);
+                  setLevel(safeLevel);
                   setEditMode(false);
                 }}
               >
@@ -999,7 +1016,7 @@ export function ReaderModule({
                   </span>
                 </div>
                 <div className="row-gap">
-                  <button className="btn btn-soft btn-sm" onClick={() => speakEnglish(selectedWord, audioSpeed, state.settings?.audioVoiceName)}>
+                  <button className="btn btn-soft btn-sm" onClick={() => speakEnglish(selectedWord, audioSpeed, state.settings?.audioVoiceName)} aria-label={`Ouvir ${selectedWord}`}>
                     <Volume2 size={13} />
                   </button>
                   {!isPhraseSelection && (
@@ -1018,6 +1035,17 @@ export function ReaderModule({
                   </button>
                 </div>
               </div>
+              {!loadingLookup && !cardMeaning && (
+                <div className="row-gap" style={{ marginTop: 6 }}>
+                  <input
+                    className="input"
+                    style={{ flex: 1, padding: '5px 8px', fontSize: 12.5 }}
+                    value={cardMeaning}
+                    onChange={(e) => setCardMeaning(e.target.value)}
+                    placeholder="Tradução offline indisponível — digite o significado para salvar no Anki…"
+                  />
+                </div>
+              )}
               {!hideTranslations && sentencePt && (
                 <div style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>
                   <b>Frase no contexto:</b> {sentencePt}
@@ -1087,7 +1115,13 @@ export function ReaderModule({
                         </span>
                       )}
                       {Object.keys(quizAnswers).length > 0 && (
-                        <button className="btn btn-ghost btn-sm" onClick={() => setQuizAnswers({})}>
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => {
+                            setQuizAnswers({});
+                            setSessionRecorded(false);
+                          }}
+                        >
                           <RotateCcw size={13} /> Refazer
                         </button>
                       )}

@@ -89,9 +89,17 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     }
   }
 
-  // 5. Dicionário pessoal unificado (por palavra, vence a mais recente + soma exposições máx)
-  const lexicon: Record<string, LexiconEntry> = { ...(local.lexicon || {}) };
+  // 5. Dicionário pessoal unificado (respeitando tombstones deletedLexiconWords + vence mais recente)
+  const deletedLexSet = new Set<string>([
+    ...(local.deletedLexiconWords || []),
+    ...(remote.deletedLexiconWords || [])
+  ]);
+  const lexicon: Record<string, LexiconEntry> = {};
+  for (const [word, le] of Object.entries(local.lexicon || {})) {
+    if (!deletedLexSet.has(word)) lexicon[word] = le;
+  }
   for (const [word, re] of Object.entries(remote.lexicon || {})) {
+    if (deletedLexSet.has(word)) continue;
     const le = lexicon[word];
     if (!le) {
       lexicon[word] = re;
@@ -108,26 +116,40 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     }
   }
 
-  // 6. Caderno de erros (por questionId)
+  // 6. Caderno de erros (por questionId, considerando tanto lastSeenAt quanto lastReviewedAt!)
+  const errorActivityTime = (e: ErrorNotebookEntry) =>
+    Math.max(
+      e.lastSeenAt ? new Date(e.lastSeenAt).getTime() || 0 : 0,
+      e.lastReviewedAt ? new Date(e.lastReviewedAt).getTime() || 0 : 0
+    );
   const errorNotebook: Record<string, ErrorNotebookEntry> = { ...(local.errorNotebook || {}) };
   for (const [qid, re] of Object.entries(remote.errorNotebook || {})) {
     const le = errorNotebook[qid];
-    if (!le || newerTime(re.lastSeenAt, le.lastSeenAt) > 0) {
+    if (!le || errorActivityTime(re) > errorActivityTime(le)) {
       errorNotebook[qid] = le
         ? { ...re, count: Math.max(le.count, re.count) }
         : re;
+    } else {
+      errorNotebook[qid] = { ...le, count: Math.max(le.count, re.count) };
     }
   }
 
-  // 7. Minha Imersão (por id)
+  // 7. Minha Imersão (por id, respeitando tombstones deletedImmersionIds)
+  const deletedImmSet = new Set<string>([
+    ...(local.deletedImmersionIds || []),
+    ...(remote.deletedImmersionIds || [])
+  ]);
   const immMap = new Map<string, ImmersionRecord>();
-  for (const it of local.immersionLog || []) immMap.set(it.id, it);
+  for (const it of local.immersionLog || []) {
+    if (!deletedImmSet.has(it.id)) immMap.set(it.id, it);
+  }
   for (const it of remote.immersionLog || []) {
+    if (deletedImmSet.has(it.id)) continue;
     const cur = immMap.get(it.id);
     if (!cur || newerTime(it.updatedAt, cur.updatedAt) > 0) immMap.set(it.id, it);
   }
 
-  // 8. Textos salvos & avaliações mensais
+  // 8. Textos salvos, bookmarks, posições de mídia, feedback e tempo por sessão (merge por timestamp!)
   const textMap = new Map(local.savedTexts.map((t) => [t.id, t]));
   for (const t of remote.savedTexts || []) if (!textMap.has(t.id)) textMap.set(t.id, t);
 
@@ -137,7 +159,48 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     evals[m] = remoteIsNewer ? { ...(evals[m] || {}), ...ev } : { ...ev, ...(evals[m] || {}) };
   }
 
-  const knownWords = Array.from(new Set([...(local.knownWords || []), ...(remote.knownWords || [])]));
+  const readingBookmarks: AppState['readingBookmarks'] = { ...(local.readingBookmarks || {}) };
+  for (const [tid, rb] of Object.entries(remote.readingBookmarks || {})) {
+    const lb = readingBookmarks[tid];
+    if (!lb || newerTime(rb.updatedAt, lb.updatedAt) > 0) {
+      readingBookmarks[tid] = rb;
+    }
+  }
+
+  const mediaPositions: AppState['mediaPositions'] = { ...(local.mediaPositions || {}) };
+  for (const [mk, rp] of Object.entries(remote.mediaPositions || {})) {
+    const lp = mediaPositions[mk];
+    if (!lp || newerTime(rp.updatedAt, lp.updatedAt) > 0) {
+      mediaPositions[mk] = rp;
+    }
+  }
+
+  const recommendationFeedback: AppState['recommendationFeedback'] = { ...(local.recommendationFeedback || {}) };
+  for (const [rk, rf] of Object.entries(remote.recommendationFeedback || {})) {
+    const lf = recommendationFeedback[rk];
+    if (!lf || newerTime(rf.at, lf.at) > 0) {
+      recommendationFeedback[rk] = rf;
+    }
+  }
+
+  const sessionTrackedSec: Record<string, number> = { ...(local.sessionTrackedSec || {}) };
+  for (const [sid, sec] of Object.entries(remote.sessionTrackedSec || {})) {
+    sessionTrackedSec[sid] = Math.max(sessionTrackedSec[sid] || 0, sec || 0);
+  }
+
+  // Deriva knownWords do lexicon reconciliado para que rebaixamentos ('familiar' -> 'learning') sincronizem!
+  const knownSet = new Set<string>();
+  for (const [word, entry] of Object.entries(lexicon)) {
+    if (entry.status === 'familiar' || entry.status === 'consolidated') {
+      knownSet.add(word);
+    }
+  }
+  for (const raw of [...(local.knownWords || []), ...(remote.knownWords || [])]) {
+    const w = raw.trim().toLowerCase();
+    if (!w || deletedLexSet.has(w)) continue;
+    if (!lexicon[w]) knownSet.add(w);
+  }
+  const knownWords = Array.from(knownSet);
   const placementHistory = dedupeById(local.placementHistory, remote.placementHistory, 100);
   const latestPlacement = placementHistory[0] || primary.placement || local.placement || remote.placement;
 
@@ -153,6 +216,9 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     evals,
     cards: Array.from(cardMap.values()),
     deletedCardIds: Array.from(deletedSet).slice(-500),
+    deletedLexiconWords: Array.from(deletedLexSet).slice(-1000),
+    deletedImmersionIds: Array.from(deletedImmSet).slice(-500),
+    sessionTrackedSec,
     reviewLogs: dedupeById(local.reviewLogs, remote.reviewLogs, 5000),
     activity,
     bestWpm: Math.max(local.bestWpm || 0, remote.bestWpm || 0),
@@ -167,10 +233,10 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     errorNotebook,
     readingHistory: dedupeById(local.readingHistory, remote.readingHistory, 500),
     subtitleHistory: dedupeById(local.subtitleHistory, remote.subtitleHistory, 500),
-    readingBookmarks: { ...(local.readingBookmarks || {}), ...(remote.readingBookmarks || {}) },
+    readingBookmarks,
     immersionLog: Array.from(immMap.values()).sort((a, b) => newerTime(b.updatedAt, a.updatedAt)),
-    mediaPositions: { ...(local.mediaPositions || {}), ...(remote.mediaPositions || {}) },
-    recommendationFeedback: { ...(local.recommendationFeedback || {}), ...(remote.recommendationFeedback || {}) },
+    mediaPositions,
+    recommendationFeedback,
     // Cronômetro ativo: se local está rodando, mantém local; se local é mais recente (incl. zerado/null), respeita local
     activeTimer: local.activeTimer?.startedAt
       ? local.activeTimer

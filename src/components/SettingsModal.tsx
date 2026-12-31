@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import type { AppState, SyncStatus, UserSettings } from '../types';
 import { SESSIONS, WEEKS } from '../data/curriculum';
-import { buildScheduleIcs } from '../lib/timezone';
+import { buildScheduleIcs, saoPauloTodayISO } from '../lib/timezone';
 import {
   buildBackupJson,
   buildStatsCsv,
@@ -115,14 +115,14 @@ export function SettingsModal({
 
   const handleExportJson = () => {
     const json = buildBackupJson(state);
-    const dateTag = new Date().toISOString().slice(0, 10);
+    const dateTag = saoPauloTodayISO();
     downloadTextFile(json, `ingles-2027-backup-${dateTag}.json`, 'application/json;charset=utf-8');
     onNotify('Backup completo (.json) exportado.');
   };
 
   const handleExportCsv = () => {
     const csv = buildStatsCsv(state);
-    const dateTag = new Date().toISOString().slice(0, 10);
+    const dateTag = saoPauloTodayISO();
     downloadTextFile(csv, `ingles-2027-estatisticas-${dateTag}.csv`, 'text/csv;charset=utf-8');
     onNotify('Estatísticas diárias (.csv) exportadas.');
   };
@@ -149,10 +149,22 @@ export function SettingsModal({
   };
 
   const handleNotificationToggle = async () => {
-    if (!s.notificationsEnabled && typeof Notification !== 'undefined' && Notification.permission === 'default') {
-      await Notification.requestPermission();
+    if (s.notificationsEnabled) {
+      onUpdateSettings({ notificationsEnabled: false });
+      return;
     }
-    onUpdateSettings({ notificationsEnabled: !s.notificationsEnabled });
+    if (typeof Notification === 'undefined') {
+      onNotify('Notificações locais não são suportadas neste navegador.');
+      return;
+    }
+    const perm = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
+    if (perm === 'granted') {
+      onUpdateSettings({ notificationsEnabled: true });
+      onNotify('Notificações locais ativadas para conclusão do cronômetro.');
+    } else {
+      onUpdateSettings({ notificationsEnabled: false });
+      onNotify('Permissão de notificação bloqueada no navegador.');
+    }
   };
 
   const handleClearLookupCache = async () => {
@@ -211,10 +223,10 @@ export function SettingsModal({
                   value={s.interfaceLang}
                   onChange={(e) => onUpdateSettings({ interfaceLang: e.target.value as UserSettings['interfaceLang'] })}
                 >
-                  <option value="pt_full">1 · Português predominante + exemplos EN</option>
-                  <option value="pt_reduced">2 · Português reduzido</option>
-                  <option value="en_prompts">3 · Navegação e enunciados em EN</option>
-                  <option value="en_mostly">4 · Experiência predominantemente em EN</option>
+                  <option value="pt_full">1 · Português completo + exemplos EN</option>
+                  <option value="pt_reduced">2 · Português conciso na navegação</option>
+                  <option value="en_prompts">3 · Navegação em inglês (concisa)</option>
+                  <option value="en_mostly">4 · Navegação completa em inglês</option>
                 </select>
               </div>
               <div className="field" style={{ marginBottom: 0 }}>
@@ -341,7 +353,7 @@ export function SettingsModal({
 
             <div style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>
               <b>Etapas Padrão ({Object.values(s.standardDurations).reduce((a, b) => a + b, 0)} min):</b>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, marginTop: 6 }}>
+              <div className="grid-5-resp" style={{ marginTop: 6 }}>
                 {(['vocab', 'lesson', 'exercises', 'comprehension', 'review'] as const).map((k) => (
                   <label key={k} style={{ fontSize: 11.5 }}>
                     {k === 'vocab' ? 'Vocab' : k === 'lesson' ? 'Aula' : k === 'exercises' ? 'Exerc.' : k === 'comprehension' ? 'Compr.' : 'Erros'}
@@ -402,7 +414,7 @@ export function SettingsModal({
             )}
 
             {backupPreview && (
-              <div style={{ background: 'var(--surface)', border: '1px solid var(--brand)', borderRadius: 12, padding: 12 }}>
+              <div style={{ background: 'var(--surface)', border: '1px solid var(--brand)', borderRadius: 'var(--radius-md)', padding: 12 }}>
                 <div className="row-between" style={{ marginBottom: 8 }}>
                   <strong style={{ fontSize: 14, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                     <ShieldCheck size={15} color="var(--ok)" /> Prévia do Backup ({backupPreview.format})
@@ -456,15 +468,15 @@ export function SettingsModal({
               </button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginBottom: 8 }}>
-              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>
+            <div className="grid-3-resp" style={{ marginBottom: 8 }}>
+              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px 10px' }}>
                 <div className="kpi-label">localStorage</div>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: 15, fontWeight: 700, marginTop: 2 }}>
                   {loadingStorage ? '…' : `${storageStats.localStorageKb.toFixed(1)} KB`}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Progresso e preferências</div>
               </div>
-              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>
+              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px 10px' }}>
                 <div className="kpi-label">Livros .EPUB (IndexedDB)</div>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: 15, fontWeight: 700, marginTop: 2 }}>
                   {loadingStorage ? '…' : `${storageStats.epubCount} livro${storageStats.epubCount === 1 ? '' : 's'}`}
@@ -473,7 +485,7 @@ export function SettingsModal({
                   {loadingStorage ? 'Carregando…' : `${storageStats.epubChapters} capítulo${storageStats.epubChapters === 1 ? '' : 's'} offline`}
                 </div>
               </div>
-              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>
+              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px 10px' }}>
                 <div className="kpi-label">Cache de Dicionário</div>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: 15, fontWeight: 700, marginTop: 2 }}>
                   {loadingStorage ? '…' : `${storageStats.cacheEntries} entrada${storageStats.cacheEntries === 1 ? '' : 's'}`}

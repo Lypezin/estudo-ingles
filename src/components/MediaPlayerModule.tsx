@@ -33,7 +33,14 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
   const [delaySec, setDelaySec] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [loopCue, setLoopCue] = useState(false);
-  const [showPt, setShowPt] = useState<'visible' | 'blur' | 'hidden'>('blur');
+  const loopTargetRef = useRef<TimedSubtitleCue | null>(null);
+  const [showPt, setShowPt] = useState<'visible' | 'blur' | 'hidden'>(() =>
+    state.settings.translationSupport === 'full'
+      ? 'visible'
+      : state.settings.translationSupport === 'minimal'
+        ? 'hidden'
+        : 'blur'
+  );
   const [bookmarks, setBookmarks] = useState<{ timeSec: number; label: string }[]>([]);
 
   const [clickedWord, setClickedWord] = useState('');
@@ -90,15 +97,41 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
     [ptCues, adjustedTime]
   );
 
-  // Loop de trecho da legenda atual
+  // Loop de trecho travado na fala alvo (evita que ticks de ~250ms saltem endSec)
+  const toggleLoopCue = () => {
+    setLoopCue((prev) => {
+      const next = !prev;
+      loopTargetRef.current = next ? activeEnCue : null;
+      return next;
+    });
+  };
+
   const handleTimeUpdate = () => {
     const el = videoRef.current;
     if (!el) return;
     const t = el.currentTime;
     setCurrentTime(t);
-    if (loopCue && activeEnCue && t + delaySec >= activeEnCue.endSec - 0.08) {
-      el.currentTime = Math.max(0, activeEnCue.startSec - delaySec);
+    if (loopCue) {
+      if (!loopTargetRef.current && activeEnCue) loopTargetRef.current = activeEnCue;
+      const target = loopTargetRef.current;
+      if (target && t + delaySec >= target.endSec - 0.08) {
+        el.currentTime = Math.max(0, target.startSec - delaySec);
+      }
     }
+  };
+
+  const adjustDelay = (delta: number) => {
+    setDelaySec((prev) => {
+      const next = Number((prev + delta).toFixed(1));
+      if (mediaName && videoRef.current) {
+        onSaveMediaPosition(mediaName, {
+          timeSec: Math.floor(videoRef.current.currentTime),
+          delaySec: next,
+          bookmarks
+        });
+      }
+      return next;
+    });
   };
 
   const handlePauseOrSeekSave = () => {
@@ -120,12 +153,14 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
       targetIdx = Math.max(0, Math.min(enCues.length - 1, targetIdx + delta));
     }
     videoRef.current.currentTime = Math.max(0, enCues[targetIdx].startSec - delaySec + 0.02);
+    if (loopCue) loopTargetRef.current = enCues[targetIdx];
   };
 
   // Atalhos de teclado do player: Espaço = Play/Pause · ←/→ = Fala anterior/próxima · L = Loop · T = Legenda PT
   useEffect(() => {
     if (!videoUrl) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return;
       if (document.querySelector('.modal-backdrop')) return;
       const el = videoRef.current;
@@ -141,7 +176,7 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
         jumpCue(1);
       } else if (e.key === 'l' || e.key === 'L') {
         e.preventDefault();
-        setLoopCue((v) => !v);
+        toggleLoopCue();
       } else if (e.key === 't' || e.key === 'T') {
         e.preventDefault();
         setShowPt((m) => (m === 'visible' ? 'blur' : m === 'blur' ? 'hidden' : 'visible'));
@@ -150,7 +185,7 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [videoUrl, enCues, activeEnIndex, adjustedTime, delaySec]);
+  }, [videoUrl, enCues, activeEnIndex, adjustedTime, delaySec, loopCue]);
 
   const inspectWord = async (raw: string) => {
     const clean = normalizeWord(raw);
@@ -235,7 +270,9 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
             src={videoUrl}
             controls
             onLoadedMetadata={() => {
-              if (videoRef.current && pendingSeekRef.current !== null) {
+              if (!videoRef.current) return;
+              videoRef.current.playbackRate = playbackRate;
+              if (pendingSeekRef.current !== null) {
                 videoRef.current.currentTime = Math.min(pendingSeekRef.current, videoRef.current.duration || pendingSeekRef.current);
                 pendingSeekRef.current = null;
               }
@@ -243,7 +280,7 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
             onTimeUpdate={handleTimeUpdate}
             onPause={handlePauseOrSeekSave}
             onSeeked={handlePauseOrSeekSave}
-            style={{ width: '100%', maxHeight: 440, borderRadius: 14, background: '#000', display: 'block', marginBottom: 12 }}
+            style={{ width: '100%', maxHeight: 440, borderRadius: 'var(--radius-md)', background: '#000', display: 'block', marginBottom: 12 }}
           />
 
           {/* ÁREA DE LEGENDAS INTERATIVAS */}
@@ -267,7 +304,7 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
                   )}
                 </>
               ) : (
-                <div style={{ color: '#94a3b8', fontSize: 13.5 }}>
+                <div style={{ color: '#a6a095', fontSize: 13.5 }}>
                   {enCues.length ? 'Aguardando próxima fala…' : 'Carregue uma legenda EN (.SRT ou .VTT) acima.'}
                 </div>
               )}
@@ -276,7 +313,7 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
                 <div className="cinema-popover">
                   <div className="row-between" style={{ marginBottom: 6 }}>
                     <strong style={{ color: '#faf6eb', fontFamily: 'var(--font-display)' }}>{clickedWord}</strong>
-                    <button className="btn btn-sm" style={{ background: 'transparent', color: '#94a3b8', padding: 2 }} onClick={() => setClickedWord('')}>
+                    <button className="btn btn-sm" style={{ background: 'transparent', color: '#a6a095', padding: 2 }} onClick={() => setClickedWord('')} aria-label="Fechar tradução">
                       <X size={14} />
                     </button>
                   </div>
@@ -284,7 +321,7 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
                     {loadingWord ? 'Consultando…' : wordLookup?.translationPt || wordLookup?.definitionEn || 'Indisponível offline.'}
                   </div>
                   <div className="row-gap">
-                    <button className="btn btn-sm" style={{ background: 'rgba(255,255,255,0.12)', color: '#fff' }} onClick={() => speakEnglish(clickedWord)}>
+                    <button className="btn btn-sm" style={{ background: 'rgba(244,241,234,0.12)', color: '#faf6eb' }} onClick={() => speakEnglish(clickedWord, state.settings.audioRate, state.settings.audioVoiceName)}>
                       <Volume2 size={13} /> Ouvir
                     </button>
                     <button
@@ -317,8 +354,8 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
               <button className="btn btn-soft btn-sm" onClick={() => jumpCue(1)} title="Próxima legenda">
                 Próxima <SkipForward size={14} />
               </button>
-              <button className={`btn btn-sm ${loopCue ? 'btn-accent' : 'btn-soft'}`} onClick={() => setLoopCue((v) => !v)}>
-                <Repeat size={14} /> Loop fala: {loopCue ? 'ON' : 'OFF'}
+              <button className={`btn btn-sm ${loopCue ? 'btn-accent' : 'btn-soft'}`} onClick={toggleLoopCue}>
+                <Repeat size={14} /> Loop fala: {loopCue ? 'Ativo' : 'Inativo'}
               </button>
               <button
                 className="btn btn-soft btn-sm"
@@ -352,8 +389,8 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
               <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--ink-muted)' }}>
                 Atraso: {delaySec >= 0 ? `+${delaySec.toFixed(1)}s` : `${delaySec.toFixed(1)}s`}
               </span>
-              <button className="btn btn-soft btn-sm" onClick={() => setDelaySec((d) => Number((d - 0.2).toFixed(1)))}>-0.2s</button>
-              <button className="btn btn-soft btn-sm" onClick={() => setDelaySec((d) => Number((d + 0.2).toFixed(1)))}>+0.2s</button>
+              <button className="btn btn-soft btn-sm" onClick={() => adjustDelay(-0.2)}>-0.2s</button>
+              <button className="btn btn-soft btn-sm" onClick={() => adjustDelay(0.2)}>+0.2s</button>
               <select
                 className="select"
                 style={{ width: 'auto', padding: '5px 8px', fontSize: 12 }}

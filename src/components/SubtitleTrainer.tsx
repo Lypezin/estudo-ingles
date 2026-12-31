@@ -45,6 +45,10 @@ interface Props {
   cards: SRSCard[];
   currentLevel?: CefrLevel;
   initialSceneId?: string;
+  initialLevelFilter?: CefrLevel;
+  audioRate?: number;
+  audioVoiceName?: string;
+  translationSupport?: 'full' | 'blur' | 'minimal';
   onRecordSubtitle: (p: Omit<SubtitleHistoryEntry, 'id' | 'at' | 'verifiedWpm'>) => void;
   onUpsertLexicon: (p: {
     word: string;
@@ -77,14 +81,20 @@ export function SubtitleTrainer({
   cards,
   currentLevel = 'A1',
   initialSceneId,
+  initialLevelFilter,
+  audioRate = 0.94,
+  audioVoiceName = '',
+  translationSupport = 'full',
   onRecordSubtitle,
   onUpsertLexicon,
   onAddCard,
   onNotify
 }: Props) {
   const initialScene =
-    (initialSceneId && SUBTITLE_SCENES.find((s) => s.id === initialSceneId)) || SUBTITLE_SCENES[0];
-  const [levelFilter, setLevelFilter] = useState<LevelFilter>('ALL');
+    (initialSceneId && SUBTITLE_SCENES.find((s) => s.id === initialSceneId)) ||
+    (initialLevelFilter && SUBTITLE_SCENES.find((s) => s.level === initialLevelFilter)) ||
+    SUBTITLE_SCENES[0];
+  const [levelFilter, setLevelFilter] = useState<LevelFilter>(initialLevelFilter || 'ALL');
   const [scene, setScene] = useState<SubtitleScene>(initialScene);
   const [wpm, setWpm] = useState<number>(initialScene.recommendedWpm);
   const [passMode, setPassMode] = useState<PassMode>(1);
@@ -96,16 +106,34 @@ export function SubtitleTrainer({
   const [lookupsCount, setLookupsCount] = useState(0);
 
   // 3 modos de legenda PT: Visível -> Borrada -> Oculta + Loop da fala (L)
-  const [ptMode, setPtMode] = useState<PtDisplayMode>(
-    currentLevel === 'A1' || currentLevel === 'A2' ? 'visible' : 'blur'
-  );
+  const [ptMode, setPtMode] = useState<PtDisplayMode>(() => {
+    if (translationSupport === 'minimal') return 'hidden';
+    if (translationSupport === 'blur') return 'blur';
+    return currentLevel === 'A1' || currentLevel === 'A2' ? 'visible' : 'blur';
+  });
   const [loopLine, setLoopLine] = useState(false);
   const [loopTick, setLoopTick] = useState(0);
   const [peekCurrent, setPeekCurrent] = useState(false);
   const [autoPtCache, setAutoPtCache] = useState<Record<string, string>>({});
+  const [autoPtFailed, setAutoPtFailed] = useState<Record<string, boolean>>({});
   const [showFullScript, setShowFullScript] = useState(false);
   const [showSceneVocab, setShowSceneVocab] = useState(false);
   const [answers, setAnswers] = useState<Record<number, number>>({});
+
+  useEffect(() => {
+    if (!initialLevelFilter) return;
+    setLevelFilter(initialLevelFilter);
+    const match = SUBTITLE_SCENES.find((s) => s.level === initialLevelFilter);
+    if (match) {
+      setScene(match);
+      setWpm(match.recommendedWpm);
+      setPlaying(false);
+      setHasStarted(false);
+      setFinished(false);
+      setLineIdx(0);
+      setAnswers({});
+    }
+  }, [initialLevelFilter]);
 
   // Popover interativo com proteção contra race conditions
   const [clickedWord, setClickedWord] = useState<string>('');
@@ -224,21 +252,32 @@ export function SubtitleTrainer({
 
   useEffect(() => {
     if (!currentLine || currentLine.pt || (ptMode === 'hidden' && !peekCurrent)) return;
-    if (autoPtCache[currentLine.en]) return;
+    if (autoPtCache[currentLine.en] || autoPtFailed[currentLine.en]) return;
     const ctrl = new AbortController();
     let cancelled = false;
-    void translateEnglishText(currentLine.en, ctrl.signal).then((pt) => {
-      if (!cancelled && pt) {
-        setAutoPtCache((prev) => ({ ...prev, [currentLine.en]: pt }));
-      }
-    });
+    void translateEnglishText(currentLine.en, ctrl.signal)
+      .then((pt) => {
+        if (cancelled) return;
+        if (pt) {
+          setAutoPtCache((prev) => ({ ...prev, [currentLine.en]: pt }));
+        } else {
+          setAutoPtFailed((prev) => ({ ...prev, [currentLine.en]: true }));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAutoPtFailed((prev) => ({ ...prev, [currentLine.en]: true }));
+      });
     return () => {
       cancelled = true;
       ctrl.abort();
     };
-  }, [currentLine, ptMode, peekCurrent, autoPtCache]);
+  }, [currentLine, ptMode, peekCurrent, autoPtCache, autoPtFailed]);
 
-  const resolvedPt = currentLine ? currentLine.pt || autoPtCache[currentLine.en] || 'Traduzindo fala…' : '';
+  const resolvedPt = currentLine
+    ? currentLine.pt ||
+      autoPtCache[currentLine.en] ||
+      (autoPtFailed[currentLine.en] ? 'Tradução automática indisponível offline.' : 'Traduzindo fala…')
+    : '';
 
   const durationMsForLine = (line: string, speedWpm: number) => {
     const words = Math.max(4, (line.match(/[A-Za-z'\u2019]+/g) || []).length);
@@ -254,6 +293,7 @@ export function SubtitleTrainer({
   // Atalhos: Espaço = Play/Pause · T = Alterna PT · L = Loop · Setas = Navegar
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return;
       if (document.querySelector('.modal-backdrop')) return;
       if (e.key === 't' || e.key === 'T') {
@@ -300,8 +340,8 @@ export function SubtitleTrainer({
     }
 
     if (withVoice) {
-      const rate = Math.min(1.42, Math.max(0.84, wpm / 145));
-      speakEnglish(line.en, rate);
+      const rate = Math.min(1.42, Math.max(0.84, (wpm / 145) * (audioRate / 0.94)));
+      speakEnglish(line.en, rate, audioVoiceName);
     }
 
     const ms = durationMsForLine(line.en, wpm);
@@ -559,7 +599,7 @@ export function SubtitleTrainer({
                   onClick={() => setLoopLine((v) => !v)}
                   title="Atalho: tecla L (repete a fala atual em loop)"
                 >
-                  <Repeat size={14} /> Loop: {loopLine ? 'ON' : 'OFF'}
+                  <Repeat size={14} /> Loop: {loopLine ? 'Ativo' : 'Inativo'}
                 </button>
                 <button className={`btn btn-sm ${withVoice ? 'btn-soft' : 'btn-ghost'}`} onClick={() => setWithVoice((v) => !v)}>
                   {withVoice ? <><Volume2 size={14} /> Voz EN</> : <><VolumeX size={14} /> Mudo</>}
@@ -632,7 +672,7 @@ export function SubtitleTrainer({
                     {ptMode === 'hidden' && !peekCurrent && (
                       <button
                         className="btn btn-sm"
-                        style={{ background: 'rgba(255,255,255,0.1)', color: '#cbd5e1', border: '1px solid rgba(255,255,255,0.16)' }}
+                        style={{ background: 'rgba(244,241,234,0.1)', color: '#c7c1b4', border: '1px solid rgba(244,241,234,0.18)' }}
                         onClick={() => setPeekCurrent(true)}
                       >
                         <Eye size={13} /> Espiar tradução desta fala
@@ -645,14 +685,14 @@ export function SubtitleTrainer({
                           <div className="row-gap">
                             <strong style={{ fontSize: 16, color: '#faf6eb', fontFamily: 'var(--font-display)' }}>{clickedWord}</strong>
                             {wordLookup?.phonetic && (
-                              <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: '#94a3b8' }}>
+                              <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: '#a6a095' }}>
                                 {wordLookup.phonetic}
                               </span>
                             )}
                           </div>
                           <button
                             className="btn btn-sm"
-                            style={{ background: 'transparent', color: '#94a3b8', padding: '2px 6px' }}
+                            style={{ background: 'transparent', color: '#a6a095', padding: '2px 6px' }}
                             onClick={() => setClickedWord('')}
                             aria-label="Fechar tradução"
                           >
@@ -667,13 +707,13 @@ export function SubtitleTrainer({
                         </div>
 
                         {extraWordExamples.length > 0 && (
-                          <div style={{ textAlign: 'left', marginBottom: 10, paddingTop: 8, borderTop: '1px dashed rgba(255,255,255,0.15)' }}>
-                            <div style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: '#94a3b8', marginBottom: 5 }}>
+                          <div style={{ textAlign: 'left', marginBottom: 10, paddingTop: 8, borderTop: '1px dashed rgba(244,241,234,0.16)' }}>
+                            <div style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: '#a6a095', marginBottom: 5 }}>
                               OUTRAS CENAS / CARTÕES COM ESTA PALAVRA
                             </div>
                             {extraWordExamples.map((ex, ei) => (
-                              <div key={ei} style={{ fontSize: 12.5, color: '#e2e8f0', marginBottom: 4 }}>
-                                “{ex.en}” <span style={{ color: '#94a3b8' }}>({ex.origin})</span>
+                              <div key={ei} style={{ fontSize: 12.5, color: '#ebe6dc', marginBottom: 4 }}>
+                                “{ex.en}” <span style={{ color: '#a6a095' }}>({ex.origin})</span>
                               </div>
                             ))}
                           </div>
@@ -683,8 +723,8 @@ export function SubtitleTrainer({
                           <div className="row-gap">
                             <button
                               className="btn btn-sm"
-                              style={{ background: 'rgba(255,255,255,0.12)', color: '#fff' }}
-                              onClick={() => speakEnglish(clickedWord)}
+                              style={{ background: 'rgba(244,241,234,0.12)', color: '#faf6eb' }}
+                              onClick={() => speakEnglish(clickedWord, audioRate, audioVoiceName)}
                             >
                               <Volume2 size={13} /> Ouvir
                             </button>
@@ -707,7 +747,7 @@ export function SubtitleTrainer({
                           </div>
                           <button
                             className="btn btn-sm"
-                            style={{ background: 'rgba(255,255,255,0.08)', color: '#e2e8f0' }}
+                            style={{ background: 'rgba(244,241,234,0.08)', color: '#ebe6dc' }}
                             onClick={() => {
                               setClickedWord('');
                               setPlaying(true);
@@ -720,12 +760,12 @@ export function SubtitleTrainer({
                     )}
                   </>
                 ) : (
-                  <div style={{ color: '#cbd5e1' }}>
+                  <div style={{ color: '#c7c1b4' }}>
                     <div style={{ fontSize: 22, fontFamily: 'var(--font-display)', fontWeight: 500, color: '#faf6eb', marginBottom: 6 }}>{scene.title}</div>
                     <div style={{ fontSize: 14 }}>
                       Passada {passMode} · {scene.lines.length} falas · Nível {scene.level} · {wpm} WPM · {ptModeLabel}
                     </div>
-                    <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 8 }}>
+                    <div style={{ fontSize: 12.5, color: '#a6a095', marginTop: 8 }}>
                       Clique em qualquer palavra para pausar e consultar (salva automaticamente no seu Dicionário Pessoal).
                     </div>
                   </div>
@@ -831,7 +871,7 @@ export function SubtitleTrainer({
                         <span style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginLeft: 8 }}>— {it.hint}</span>
                       </div>
                       <div className="row-gap">
-                        <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(it.en)} title="Ouvir na frase">
+                        <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(it.en, audioRate, audioVoiceName)} title="Ouvir na frase" aria-label="Ouvir na frase">
                           <Volume2 size={14} />
                         </button>
                         <button
@@ -914,7 +954,7 @@ export function SubtitleTrainer({
                     <div className="row-between" style={{ marginBottom: 4 }}>
                       <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--brand)' }}>Fala #{i + 1}</span>
                       <div className="row-gap">
-                        <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(ln.en)}>
+                        <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(ln.en, audioRate, audioVoiceName)} aria-label={`Ouvir fala ${i + 1}`}>
                           <Volume2 size={14} />
                         </button>
                         <button
@@ -924,7 +964,7 @@ export function SubtitleTrainer({
                               deck: 'Filmes & Legendas EN',
                               term: ln.note ? ln.note.split('=')[0].trim() : ln.en.slice(0, 48),
                               context: ln.en,
-                              meaning: ln.pt || autoPtCache[ln.en] || '',
+                              meaning: ln.pt || autoPtCache[ln.en] || ln.note || 'Revise o sentido desta fala',
                               source: 'Legenda'
                             })
                           }

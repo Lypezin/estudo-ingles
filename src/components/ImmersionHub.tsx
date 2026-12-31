@@ -32,7 +32,7 @@ interface Props {
   onUpsertLexicon: (p: { word: string; status?: LexiconStatus; meaning?: string; phonetic?: string; partOfSpeech?: string; example?: { en: string; pt?: string; source: string }; incrementExposure?: boolean; silent?: boolean }) => void;
   onToggleKnownWord: (w: string) => void;
   onMarkWordsBatchStatus: (words: string[], status: LexiconStatus) => void;
-  onSaveText: (title: string, level: string, content: string) => void;
+  onSaveText: (title: string, level: string, content: string) => string;
   onSaveMediaPosition: (mediaKey: string, data: { timeSec: number; delaySec: number; bookmarks: { timeSec: number; label: string }[] }) => void;
   onUpsertImmersion: (rec: Omit<ImmersionRecord, 'id' | 'updatedAt'> & { id?: string }) => void;
   onDeleteImmersion: (id: string) => void;
@@ -60,6 +60,7 @@ export function ImmersionHub({
   onNotify
 }: Props) {
   const [subView, setSubView] = useState<ImmersionSubView>(initialSubView);
+  const [subtitleLevelFilter, setSubtitleLevelFilter] = useState<CefrLevel | undefined>(undefined);
 
   return (
     <div>
@@ -99,6 +100,10 @@ export function ImmersionHub({
           cards={state.cards}
           currentLevel={currentLevel}
           initialSceneId={initialSceneId}
+          initialLevelFilter={subtitleLevelFilter}
+          audioRate={state.settings.audioRate}
+          audioVoiceName={state.settings.audioVoiceName}
+          translationSupport={state.settings.translationSupport}
           onRecordSubtitle={onRecordSubtitle}
           onUpsertLexicon={onUpsertLexicon}
           onAddCard={onAddCard}
@@ -125,7 +130,10 @@ export function ImmersionHub({
           />
           <ImmersionGuide
             initialLevel={initialGuideLevel || currentLevel}
-            onStartSubtitleTrainer={() => setSubView('subtitles')}
+            onStartSubtitleTrainer={(lv) => {
+              setSubtitleLevelFilter(lv);
+              setSubView('subtitles');
+            }}
           />
         </div>
       )}

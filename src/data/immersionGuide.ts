@@ -116,6 +116,17 @@ export const MEDIA_CATALOG: MediaRecommendation[] = [
     whyItWorks: 'Conversas curtas, amigáveis e naturais sobre exploração; zera em poucas horas e dá sensação rápida de vitória.',
     subtitleTip: 'Jogue 100% em inglês sem tradutor automático e consulte apenas palavras que travem o objetivo.'
   },
+  {
+    id: 'med-a1-7',
+    title: 'BBC Learning English · English at the Movies & Graded Stories',
+    level: 'A1',
+    kind: 'YouTube & Leitura',
+    genre: 'Vídeos Curtos + Leitura Graduada',
+    accent: 'UK',
+    wpm: '~100 WPM',
+    whyItWorks: 'Vídeos de 1 a 3 minutos explicando expressões reais de filmes com legendas limpas e textos graduados acessíveis.',
+    subtitleTip: 'Assista com legenda em inglês ligada e anote 1 expressão nova por episódio no Anki.'
+  },
 
   // ===================== A2 (6 itens) =====================
   {
@@ -453,15 +464,15 @@ export const PLACEMENT_QUESTIONS: PlacementQuestion[] = [
   {
     level: 'A1',
     p: '[A1] Menu de jogo: "This shield restores health and reduces fire damage." O que o escudo faz?',
-    o: ['Causa dano de fogo no jogador', 'Restaura vida e reduz dano de fogo', 'Só funciona depois que o escudo quebra'],
-    a: 1,
+    o: ['Restaura vida e reduz dano de fogo', 'Causa dano de fogo no jogador', 'Só funciona depois que o escudo quebra'],
+    a: 0,
     e: 'Presente simples com -s (restores / reduces) descreve efeitos fixos do item.'
   },
   {
     level: 'A1',
     p: '[A1] Aviso: "We usually open at nine, and we never open on Sundays." A loja abre todos os dias às 9h?',
-    o: ['Sim, abre todos os dias sem exceção', 'Não — geralmente abre às 9h, mas nunca aos domingos', 'Só abre aos domingos'],
-    a: 1,
+    o: ['Sim, abre todos os dias sem exceção', 'Só abre aos domingos', 'Não — geralmente abre às 9h, mas nunca aos domingos'],
+    a: 2,
     e: '"Usually" = geralmente (não sempre); "never" = nunca.'
   },
   {
@@ -474,15 +485,15 @@ export const PLACEMENT_QUESTIONS: PlacementQuestion[] = [
   {
     level: 'A2',
     p: '[A2] Prazo: "Submit your form by Friday. Support stays open until Sunday." Até quando você pode enviar o formulário?',
-    o: ['Até domingo', 'Até sexta-feira (prazo limite)', 'Somente na segunda-feira'],
-    a: 1,
+    o: ['Até sexta-feira (prazo limite)', 'Até domingo', 'Somente na segunda-feira'],
+    a: 0,
     e: '"By Friday" = prazo máximo para entregar; "until Sunday" = funcionamento contínuo do suporte.'
   },
   {
     level: 'B1',
     p: '[B1] Regra de missão: "You don\'t have to defeat the guards, though you mustn\'t trigger the alarm." É proibido lutar com os guardas?',
-    o: ['Sim, é estritamente proibido lutar', 'Não — enfrentar os guardas é opcional; o que é proibido é disparar o alarme', 'É obrigatório derrotar todos os guardas'],
-    a: 1,
+    o: ['Sim, é estritamente proibido lutar', 'É obrigatório derrotar todos os guardas', 'Não — enfrentar os guardas é opcional; o que é proibido é disparar o alarme'],
+    a: 2,
     e: '"Don\'t have to" = opcional; "mustn\'t" = proibido.'
   },
   {
@@ -495,15 +506,15 @@ export const PLACEMENT_QUESTIONS: PlacementQuestion[] = [
   {
     level: 'B2',
     p: '[B2] Patch de balanceamento: "Axe damage was reduced from 120 by 30, whereas bow range rose to 45m." Qual é o novo dano do machado?',
-    o: ['30', '90', '150'],
-    a: 1,
+    o: ['90', '30', '150'],
+    a: 0,
     e: '"Reduced by 30" indica a variação (120 − 30 = 90), diferente de "reduced to 30".'
   },
   {
     level: 'B2',
     p: '[B2] Diálogo de série: "Would you mind lowering the brightness?" — "Not at all, go ahead." Qual foi a resposta?',
-    o: ['Recusou o pedido', 'Concordou — disse que não se importa e pode abaixar o brilho', 'Pediu para esperar'],
-    a: 1,
+    o: ['Recusou o pedido', 'Pediu para esperar', 'Concordou — disse que não se importa e pode abaixar o brilho'],
+    a: 2,
     e: '"Not at all" responde negativamente a "você se importaria?", concedendo permissão.'
   },
   {
@@ -516,8 +527,8 @@ export const PLACEMENT_QUESTIONS: PlacementQuestion[] = [
   {
     level: 'C1',
     p: '[C1] Suspense: "Had I known the signal was forged, I would hardly have walked into that harbor." O personagem sabia que o sinal era falso?',
-    o: ['Sim, sabia antes de ir', 'Não sabia — se tivesse sabido, dificilmente teria entrado no porto', 'Ele nunca foi ao porto'],
-    a: 1,
+    o: ['Não sabia — se tivesse sabido, dificilmente teria entrado no porto', 'Sim, sabia antes de ir', 'Ele nunca foi ao porto'],
+    a: 0,
     e: '"Had I known" = inversão formal de "If I had known" (3ª condicional hipotética no passado).'
   }
 ];

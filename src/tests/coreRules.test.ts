@@ -8,7 +8,7 @@ import {
   evaluateSkillProgress,
   findWeakPrerequisites
 } from '../lib/adaptive';
-import { getOverduePriority, isCardDue, isCardMastered, scheduleCard } from '../lib/fsrs';
+import { formatIntervalLabel, getOverduePriority, isCardDue, isCardMastered, scheduleCard } from '../lib/fsrs';
 import {
   buildBackupJson,
   buildStatsCsv,
@@ -16,7 +16,7 @@ import {
   parseAndPreviewBackup
 } from '../lib/syncMerge';
 import { analyzeScheduleForToday, buildScheduleIcs } from '../lib/timezone';
-import { computeStudyStreak, parseTimedSubtitles, shuffleOptionsWithAnswer } from '../lib/utils';
+import { computeStudyStreak, parseTimedSubtitles, plural, shuffleOptionsWithAnswer } from '../lib/utils';
 import { createDefaultState, getTimerElapsedSec, hydrateState } from '../store/useLexisStore';
 import type { ExerciseAttempt, GlobalTimerState, SRSCard } from '../types';
 
@@ -236,6 +236,44 @@ describe('Motor Adaptativo: Critérios de Domínio e Revisão Cumulativa', () =>
     expect(mastered.unseenCorrect).toBe(3);
   });
 
+  it('atinge o estágio intermediário "learning" (2 tentativas ou 60-74%) antes de "consolidating"', () => {
+    const twoCorrect: ExerciseAttempt[] = [1, 2].map((n) => ({
+      id: `lrn-${n}`,
+      questionId: `q-lrn-${n}`,
+      skillId: skill.id,
+      level: 'A1',
+      pickedIndex: 0,
+      correct: true,
+      firstAttempt: true,
+      usedHint: false,
+      usedTranslation: false,
+      responseSec: 12,
+      at: '2027-01-04T15:00:00.000Z'
+    }));
+    const prog = evaluateSkillProgress(skill, twoCorrect, DEFAULT_MASTERY_THRESHOLDS, new Date('2027-01-05T12:00:00Z'));
+    expect(prog.status).toBe('learning');
+
+    const threeMixed: ExerciseAttempt[] = [
+      ...twoCorrect,
+      {
+        id: 'lrn-3',
+        questionId: 'q-lrn-3',
+        skillId: skill.id,
+        level: 'A1',
+        pickedIndex: 1,
+        correct: false,
+        firstAttempt: true,
+        usedHint: false,
+        usedTranslation: false,
+        responseSec: 14,
+        at: '2027-01-04T16:00:00.000Z'
+      }
+    ];
+    expect(
+      evaluateSkillProgress(skill, threeMixed, DEFAULT_MASTERY_THRESHOLDS, new Date('2027-01-05T12:00:00Z')).status
+    ).toBe('learning');
+  });
+
   it('identifica pré-requisitos fracos e gera fila cumulativa sem duplicatas priorizando inéditas', () => {
     const b1Cond = SKILL_BY_ID['b1-conditionals'];
     const weak = findWeakPrerequisites(b1Cond, SKILL_BY_ID, {});
@@ -315,6 +353,122 @@ describe('Sincronização Multi-Dispositivo, Migração Legada e Backups', () =>
     expect(merged.activeTimer).toBeNull();
   });
 
+  it('reconcilia resolução de erros (lastReviewedAt), rebaixamento no léxico, tombstones e bookmarks por timestamp', () => {
+    const base = createDefaultState();
+    const errEntry = {
+      id: 'err-q1',
+      questionId: 'q1',
+      skillId: 'a1-pronouns',
+      topic: 'Pronomes',
+      level: 'A1' as const,
+      prompt: 'Teste',
+      pickedText: 'A',
+      correctText: 'B',
+      probableCause: 'grammar' as const,
+      explanation: 'Exp',
+      count: 1,
+      resolved: false,
+      createdAt: '2027-01-05T10:00:00.000Z',
+      lastSeenAt: '2027-01-05T10:00:00.000Z'
+    };
+
+    const devA = {
+      ...base,
+      updatedAt: '2027-01-06T12:00:00.000Z',
+      errorNotebook: { q1: { ...errEntry, resolved: true, lastReviewedAt: '2027-01-06T11:00:00.000Z' } },
+      lexicon: {
+        stagger: {
+          word: 'stagger',
+          display: 'stagger',
+          status: 'learning' as const,
+          meaning: 'atordoar',
+          exposures: 3,
+          examples: [],
+          firstSeenAt: '2027-01-01T10:00:00.000Z',
+          updatedAt: '2027-01-06T11:00:00.000Z'
+        }
+      },
+      knownWords: [],
+      deletedLexiconWords: ['obsolete'],
+      deletedImmersionIds: ['imm-del'],
+      readingBookmarks: {
+        'sample-a1': { scrollPct: 100, favorite: true, completed: true, updatedAt: '2027-01-06T11:00:00.000Z' }
+      },
+      sessionTrackedSec: { '2027-01-01': 900 }
+    };
+
+    const devB = {
+      ...base,
+      updatedAt: '2027-01-06T10:00:00.000Z',
+      errorNotebook: { q1: errEntry },
+      lexicon: {
+        stagger: {
+          word: 'stagger',
+          display: 'stagger',
+          status: 'familiar' as const,
+          meaning: 'atordoar',
+          exposures: 2,
+          examples: [],
+          firstSeenAt: '2027-01-01T10:00:00.000Z',
+          updatedAt: '2027-01-05T10:00:00.000Z'
+        },
+        obsolete: {
+          word: 'obsolete',
+          display: 'obsolete',
+          status: 'familiar' as const,
+          meaning: 'obsoleto',
+          exposures: 1,
+          examples: [],
+          firstSeenAt: '2027-01-01T10:00:00.000Z',
+          updatedAt: '2027-01-05T10:00:00.000Z'
+        }
+      },
+      knownWords: ['stagger', 'obsolete'],
+      immersionLog: [
+        {
+          id: 'imm-del',
+          title: 'Deleted Game',
+          category: 'Jogo' as const,
+          level: 'A2' as const,
+          shelf: 'consuming' as const,
+          progressText: '1h',
+          minutesLogged: 60,
+          languageUsed: 'EN',
+          subtitlesUsed: 'EN',
+          selfComprehension: 4 as const,
+          wordsFound: [],
+          notes: '',
+          startedAt: '2027-01-02T10:00:00.000Z',
+          updatedAt: '2027-01-05T10:00:00.000Z'
+        }
+      ],
+      readingBookmarks: {
+        'sample-a1': { scrollPct: 40, favorite: false, completed: false, updatedAt: '2027-01-05T10:00:00.000Z' }
+      },
+      sessionTrackedSec: { '2027-01-01': 1500 }
+    };
+
+    const merged = mergeAppStates(devA, devB);
+    expect(merged.errorNotebook['q1']?.resolved).toBe(true);
+    expect(merged.lexicon['stagger']?.status).toBe('learning');
+    expect(merged.knownWords).not.toContain('stagger');
+    expect(merged.lexicon['obsolete']).toBeUndefined();
+    expect(merged.knownWords).not.toContain('obsolete');
+    expect(merged.immersionLog.some((x) => x.id === 'imm-del')).toBe(false);
+    expect(merged.readingBookmarks['sample-a1']?.favorite).toBe(true);
+    expect(merged.sessionTrackedSec?.['2027-01-01']).toBe(1500);
+
+    // Garante que cartão seed editado manualmente sobrevive à hidratação após revisões FSRS
+    const seed = base.cards[0];
+    const editedAndReviewed: SRSCard = {
+      ...scheduleCard(seed, 3, new Date('2027-01-05T10:00:00.000Z')).card,
+      meaning: 'Significado customizado pelo Luiz',
+      userEdited: true
+    };
+    const hydrated = hydrateState({ cards: [editedAndReviewed] });
+    expect(hydrated.cards[0].meaning).toBe('Significado customizado pelo Luiz');
+  });
+
   it('valida prévia de backup JSON, gera CSV e migra dados legados v1/v2 sem perda', () => {
     const state = createDefaultState();
     state.done['2027-01-01'] = true;
@@ -365,5 +519,16 @@ describe('Parser de Legendas .SRT/.VTT e Sequência com Domingo Livre', () => {
     const streak = computeStudyStreak(activity, [0], new Date('2027-01-04T15:00:00Z'));
     expect(streak.current).toBe(3);
     expect(streak.longest).toBe(3);
+  });
+
+  it('formata intervalos FSRS e plurais PT-BR sem ambiguidade', () => {
+    expect(formatIntervalLabel(15)).toBe('15 min');
+    expect(formatIntervalLabel(1440)).toBe('1 dia');
+    expect(formatIntervalLabel(43200)).toBe('1 mês');
+    expect(formatIntervalLabel(129600)).toBe('3 meses');
+    expect(formatIntervalLabel(525600)).toBe('1 ano');
+    expect(formatIntervalLabel(1051200)).toBe('2 anos');
+    expect(plural(1, 'palavra', 'palavras')).toBe('1 palavra');
+    expect(plural(3, 'sessão', 'sessões')).toBe('3 sessões');
   });
 });

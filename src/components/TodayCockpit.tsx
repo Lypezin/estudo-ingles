@@ -51,7 +51,7 @@ import {
   formatClock,
   longBrDate,
   pad,
-  playGentleChime,
+  plural,
   shuffleOptionsWithAnswer,
   speakEnglish
 } from '../lib/utils';
@@ -87,7 +87,7 @@ interface Props {
     probableCause: ErrorCause;
     explanation: string;
   }) => void;
-  onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; source: SRSCard['source'] }) => void;
+  onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; notes?: string; source: SRSCard['source'] }) => void;
   onStartGlobalTimer: (sessionId: string, stageId: SessionStageId, label: string, durationSec: number) => void;
   onPauseGlobalTimer: () => void;
   onResumeGlobalTimer: () => void;
@@ -157,29 +157,6 @@ export function TodayCockpit({
     [state.done, state.settings.restDays]
   );
 
-  // Ticking local display synced to global persistent timestamp timer
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    if (!state.activeTimer?.startedAt) return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [state.activeTimer?.startedAt]);
-
-  const activeTimer = state.activeTimer;
-  const timerElapsedSec = getTimerElapsedSec(activeTimer, nowMs);
-  const timerRemainingSec = activeTimer ? Math.max(0, activeTimer.durationSec - timerElapsedSec) : durations.vocab * 60;
-  const chimePlayedRef = useRef<string>('');
-  useEffect(() => {
-    if (activeTimer?.startedAt && timerRemainingSec === 0) {
-      const key = `${activeTimer.sessionId}:${activeTimer.stageId}:${activeTimer.startedAt}`;
-      if (chimePlayedRef.current !== key) {
-        chimePlayedRef.current = key;
-        playGentleChime();
-        onPauseGlobalTimer();
-      }
-    }
-  }, [activeTimer, timerRemainingSec, onPauseGlobalTimer]);
-
   const [focusMode, setFocusMode] = useState(false);
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [actualMinInput, setActualMinInput] = useState<string>('');
@@ -196,7 +173,23 @@ export function TodayCockpit({
 
   const firstPendingStage: SessionStageId =
     STAGE_ORDER.find((st) => !stageDone[st]) || 'review';
-  const [activeStage, setActiveStage] = useState<SessionStageId>(firstPendingStage);
+  const [activeStage, setActiveStage] = useState<SessionStageId | null>(firstPendingStage);
+  const displayStage: SessionStageId = activeStage || firstPendingStage;
+
+  // Ticking local display synced to global persistent timestamp timer (chime & auto-pause run globally in App.tsx)
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!state.activeTimer?.startedAt) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [state.activeTimer?.startedAt]);
+
+  const activeTimer = state.activeTimer;
+  const timerElapsedSec = getTimerElapsedSec(activeTimer, nowMs);
+  const timerRemainingSec = activeTimer
+    ? Math.max(0, activeTimer.durationSec - timerElapsedSec)
+    : durations[displayStage] * 60;
 
   useEffect(() => {
     setRevealed({});
@@ -217,10 +210,19 @@ export function TodayCockpit({
     [state.errorNotebook]
   );
 
+  const anchoredQuizSig = useMemo(
+    () =>
+      Object.keys(state.quiz || {})
+        .filter((k) => k.startsWith(`${session.id}:`))
+        .sort()
+        .join('|'),
+    [state.quiz, session.id]
+  );
+
   const dailyQuestions = useMemo(() => {
     const targetCount = state.pace === '25' ? 2 : 3;
     const prefix = `${session.id}:`;
-    // Ancora primeiro questões já respondidas nesta sessão (nunca desaparecem ao recarregar!)
+    // Ancora primeiro questões já respondidas nesta sessão (nunca desaparecem ao recarregar/sincronizar!)
     const anchored = Object.keys(state.quiz || {})
       .filter((k) => k.startsWith(prefix))
       .map((k) => EXERCISE_BY_ID[k.slice(prefix.length)])
@@ -244,10 +246,15 @@ export function TodayCockpit({
 
     return [...anchored.slice(0, targetCount), ...extra].map((q) => {
       const sh = shuffleOptionsWithAnswer(q.options, q.correctIndex, `${session.id}:${q.id}`);
-      return { ...q, shuffledOptions: sh.options, shuffledCorrectIndex: sh.correctIndex };
+      return {
+        ...q,
+        shuffledOptions: sh.options,
+        shuffledCorrectIndex: sh.correctIndex,
+        originalOrder: sh.originalOrder
+      };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session.id, session.week, week.tier, state.pace]);
+  }, [session.id, session.week, week.tier, state.pace, anchoredQuizSig]);
 
   const dailyQuizKeys = dailyQuestions.map((q) => `${session.id}:${q.id}`);
   const answeredDailyCount = dailyQuestions.filter((q) => state.quiz[`${session.id}:${q.id}`] !== undefined).length;
@@ -321,7 +328,7 @@ export function TodayCockpit({
       level: q.level,
       sessionId: session.id,
       prompt: q.prompt,
-      pickedIndex: pickedIdx,
+      pickedIndex: q.originalOrder[pickedIdx] ?? pickedIdx,
       pickedText: q.shuffledOptions[pickedIdx] || '',
       correctText: q.shuffledOptions[q.shuffledCorrectIndex] || '',
       correct,
@@ -338,7 +345,9 @@ export function TodayCockpit({
     const parsedMin = actualMinInput.trim() !== '' ? Number(actualMinInput) : undefined;
     onToggleDone(session.id, parsedMin);
     if (willComplete) {
-      const next = SESSIONS.find((s) => s.id !== session.id && !state.done[s.id]);
+      const next =
+        SESSIONS.slice(idx + 1).find((s) => !state.done[s.id]) ||
+        SESSIONS.find((s) => s.id !== session.id && !state.done[s.id]);
       if (next) onSelectSession(next.id);
     }
   };
@@ -357,8 +366,11 @@ export function TodayCockpit({
     }
   };
 
-  const trackedMinutesForThisSession =
-    activeTimer && activeTimer.sessionId === session.id ? Math.round(timerElapsedSec / 60) : 0;
+  const trackedMinutesForThisSession = Math.round(
+    ((state.sessionTrackedSec?.[session.id] || 0) +
+      (activeTimer && activeTimer.sessionId === session.id ? timerElapsedSec : 0)) /
+      60
+  );
 
   const stageMeta: Record<SessionStageId, { num: string; title: string; subtitle: string; min: number }> = {
     vocab: {
@@ -395,7 +407,7 @@ export function TodayCockpit({
     review: {
       num: '05',
       title: `Revisão dos Erros & Fechamento (${durations.review} min)`,
-      subtitle: `${openErrorsCount} erro(s) em aberto · registro honesto do tempo real estudado`,
+      subtitle: `${plural(openErrorsCount, 'erro em aberto', 'erros em aberto')} · registro honesto do tempo real estudado`,
       min: durations.review
     }
   };
@@ -414,8 +426,18 @@ export function TodayCockpit({
     { k: 'm', badge: 'b-movie', tag: 'Legenda', icon: Film, source: 'Legenda', deck: 'Filmes & Legendas EN', pair: week.ex.m }
   ];
 
+  const nextPendingAfterCurrent = useMemo(
+    () =>
+      SESSIONS.slice(idx + 1).find((s) => !state.done[s.id]) ||
+      SESSIONS.find((s) => s.id !== session.id && !state.done[s.id]) ||
+      null,
+    [idx, session.id, state.done]
+  );
+
   const primaryCtaLabel = isDone
-    ? 'Sessão concluída'
+    ? nextPendingAfterCurrent
+      ? `Ir para próxima sessão (${brDate(nextPendingAfterCurrent.id)})`
+      : 'Ano completo'
     : `Continuar Etapa ${stageMeta[firstPendingStage].num} · ${stageMeta[firstPendingStage].title.split('(')[0].trim()}`;
 
   return (
@@ -468,7 +490,7 @@ export function TodayCockpit({
             <div>
               <span className="kpi-label" style={{ color: 'var(--gold)' }}>
                 <CalendarClock size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                AJUSTE SEM CULPA · {sched.delayedSessions.length} SESSÃO(ÕES) ANTERIOR(ES) EM ABERTO
+                AJUSTE SEM CULPA · {plural(sched.delayedSessions.length, 'SESSÃO ANTERIOR EM ABERTO', 'SESSÕES ANTERIORES EM ABERTO').toUpperCase()}
               </span>
               <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>
                 O sistema não acumula horas em um único dia. Escolha como retomar hoje:
@@ -558,7 +580,7 @@ export function TodayCockpit({
             <span className="timer-clock">{formatClock(timerRemainingSec)}</span>
             <div>
               <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>
-                {activeTimer ? activeTimer.label : `Etapa ${stageMeta[activeStage].num} · ${stageMeta[activeStage].min} min`}
+                {activeTimer ? activeTimer.label : `Etapa ${stageMeta[displayStage].num} · ${stageMeta[displayStage].min} min`}
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontFamily: 'var(--font-mono)' }}>
                 Decorrido: {formatClock(timerElapsedSec)} · Cronômetro global ativo ao navegar entre abas
@@ -588,9 +610,9 @@ export function TodayCockpit({
                 onClick={() =>
                   onStartGlobalTimer(
                     session.id,
-                    activeStage,
-                    stageMeta[activeStage].title,
-                    stageMeta[activeStage].min * 60
+                    displayStage,
+                    stageMeta[displayStage].title,
+                    stageMeta[displayStage].min * 60
                   )
                 }
               >
@@ -598,7 +620,7 @@ export function TodayCockpit({
               </button>
             )}
             {activeTimer && (
-              <button className="btn btn-soft btn-sm" onClick={onResetGlobalTimer} title="Zerar cronômetro">
+              <button className="btn btn-soft btn-sm" onClick={onResetGlobalTimer} title="Zerar cronômetro" aria-label="Zerar cronômetro">
                 <RotateCcw size={14} />
               </button>
             )}
@@ -618,7 +640,16 @@ export function TodayCockpit({
             </div>
           </div>
 
-          <button className="btn btn-primary btn-lg" onClick={() => goStage(firstPendingStage)}>
+          <button
+            className="btn btn-primary btn-lg"
+            onClick={() => {
+              if (isDone && nextPendingAfterCurrent) {
+                onSelectSession(nextPendingAfterCurrent.id);
+              } else {
+                goStage(firstPendingStage);
+              }
+            }}
+          >
             {primaryCtaLabel}
           </button>
         </div>
@@ -650,7 +681,7 @@ export function TodayCockpit({
         id="stage-vocab"
         className={`phase-card ${activeStage === 'vocab' ? 'is-current' : ''} ${stageDone.vocab ? 'is-complete' : ''}`}
       >
-        <button className="phase-header" onClick={() => setActiveStage(activeStage === 'vocab' ? 'lesson' : 'vocab')}>
+        <button className="phase-header" aria-expanded={activeStage === 'vocab'} onClick={() => setActiveStage(activeStage === 'vocab' ? null : 'vocab')}>
           <div className="row-gap" style={{ gap: 14 }}>
             <span className="phase-num">{stageDone.vocab ? <Check size={17} /> : '01'}</span>
             <div>
@@ -711,7 +742,7 @@ export function TodayCockpit({
         id="stage-lesson"
         className={`phase-card ${activeStage === 'lesson' ? 'is-current' : ''} ${stageDone.lesson ? 'is-complete' : ''}`}
       >
-        <button className="phase-header" onClick={() => setActiveStage(activeStage === 'lesson' ? 'exercises' : 'lesson')}>
+        <button className="phase-header" aria-expanded={activeStage === 'lesson'} onClick={() => setActiveStage(activeStage === 'lesson' ? null : 'lesson')}>
           <div className="row-gap" style={{ gap: 14 }}>
             <span className="phase-num">{stageDone.lesson ? <Check size={17} /> : '02'}</span>
             <div>
@@ -763,6 +794,7 @@ export function TodayCockpit({
                           className="btn btn-ghost btn-sm"
                           onClick={() => speakEnglish(ex.pair[0], state.settings.audioRate, state.settings.audioVoiceName)}
                           title="Ouvir frase"
+                          aria-label="Ouvir frase em inglês"
                         >
                           <Volume2 size={14} />
                         </button>
@@ -771,9 +803,10 @@ export function TodayCockpit({
                           onClick={() =>
                             onAddCard({
                               deck: ex.deck,
-                              term: week.focus.split('·')[0].trim(),
+                              term: deepLesson.highlightedSentence.parts[0]?.token || ex.pair[0].slice(0, 48),
                               context: ex.pair[0],
                               meaning: ex.pair[1],
+                              notes: `${week.title} (${week.focus})`,
                               source: ex.source
                             })
                           }
@@ -802,7 +835,7 @@ export function TodayCockpit({
 
             <div className="row-between" style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
               <button className="btn btn-soft btn-sm" onClick={() => onOpenDeepLesson(session.week)}>
-                <BookOpen size={14} /> Abrir Aula Completa (16 seções)
+                <BookOpen size={14} /> Abrir Aula Completa
               </button>
               <button
                 className="btn btn-primary btn-sm"
@@ -824,7 +857,7 @@ export function TodayCockpit({
         id="stage-exercises"
         className={`phase-card ${activeStage === 'exercises' ? 'is-current' : ''} ${stageDone.exercises ? 'is-complete' : ''}`}
       >
-        <button className="phase-header" onClick={() => setActiveStage(activeStage === 'exercises' ? 'comprehension' : 'exercises')}>
+        <button className="phase-header" aria-expanded={activeStage === 'exercises'} onClick={() => setActiveStage(activeStage === 'exercises' ? null : 'exercises')}>
           <div className="row-gap" style={{ gap: 14 }}>
             <span className="phase-num">{stageDone.exercises ? <Check size={17} /> : '03'}</span>
             <div>
@@ -898,7 +931,7 @@ export function TodayCockpit({
                     );
                   })}
                   {answered && (
-                    <div style={{ marginTop: 10, fontSize: 13.5, color: 'var(--ink-soft)', padding: '9px 12px', borderRadius: 9, background: 'var(--surface)', border: '1px solid var(--border)' }}>
+                    <div style={{ marginTop: 10, fontSize: 13.5, color: 'var(--ink-soft)', padding: '9px 12px', borderRadius: 'var(--radius-sm)', background: 'var(--surface)', border: '1px solid var(--border)' }}>
                       <b>{picked === q.shuffledCorrectIndex ? 'Correto:' : 'Salvo no Caderno de Erros:'}</b> {q.explanation}
                     </div>
                   )}
@@ -927,7 +960,7 @@ export function TodayCockpit({
         id="stage-comprehension"
         className={`phase-card ${activeStage === 'comprehension' ? 'is-current' : ''} ${stageDone.comprehension ? 'is-complete' : ''}`}
       >
-        <button className="phase-header" onClick={() => setActiveStage(activeStage === 'comprehension' ? 'review' : 'comprehension')}>
+        <button className="phase-header" aria-expanded={activeStage === 'comprehension'} onClick={() => setActiveStage(activeStage === 'comprehension' ? null : 'comprehension')}>
           <div className="row-gap" style={{ gap: 14 }}>
             <span className="phase-num">{stageDone.comprehension ? <Check size={17} /> : '04'}</span>
             <div>
@@ -1005,7 +1038,7 @@ export function TodayCockpit({
         id="stage-review"
         className={`phase-card ${activeStage === 'review' ? 'is-current' : ''} ${stageDone.review ? 'is-complete' : ''}`}
       >
-        <button className="phase-header" onClick={() => setActiveStage(activeStage === 'review' ? 'vocab' : 'review')}>
+        <button className="phase-header" aria-expanded={activeStage === 'review'} onClick={() => setActiveStage(activeStage === 'review' ? null : 'review')}>
           <div className="row-gap" style={{ gap: 14 }}>
             <span className="phase-num">{stageDone.review ? <Check size={17} /> : '05'}</span>
             <div>
@@ -1022,7 +1055,7 @@ export function TodayCockpit({
               <div className="card-soft" style={{ marginTop: 12, marginBottom: 12, borderColor: 'var(--err)' }}>
                 <div className="row-between">
                   <div>
-                    <strong style={{ fontSize: 14 }}>Revisão rápida dos erros ({openErrorsCount} pendente(s))</strong>
+                    <strong style={{ fontSize: 14 }}>Revisão rápida dos erros ({plural(openErrorsCount, 'pendente', 'pendentes')})</strong>
                     <p style={{ fontSize: 13, color: 'var(--ink-soft)' }}>
                       Revise suas causas prováveis antes de encerrar para consolidar a memória.
                     </p>
@@ -1124,7 +1157,10 @@ export function TodayCockpit({
                       if (rec.kind === 'skill_review' && rec.targetId) onOpenSkillPractice(rec.targetId);
                       else if (rec.kind === 'assessment') onOpenDiagnostic();
                       else if (rec.kind === 'reading') {
-                        const match = GRADED_READINGS.find((r) => r.level === rec.targetLevel) || GRADED_READINGS[0];
+                        const match =
+                          GRADED_READINGS.find((r) => r.level === rec.targetLevel && !state.readingBookmarks?.[r.id]?.completed) ||
+                          GRADED_READINGS.find((r) => r.level === rec.targetLevel) ||
+                          GRADED_READINGS[0];
                         onOpenReaderText(match.id);
                       } else if (rec.kind === 'game_lab') onOpenGameLab();
                       else onNavigate(rec.actionTab);
@@ -1144,7 +1180,7 @@ export function TodayCockpit({
                     ).map(([code, lbl]) => (
                       <button
                         key={code}
-                        className={`btn btn-ghost btn-sm ${fb === code ? 'btn-soft' : ''}`}
+                        className={`btn btn-sm ${fb === code ? 'btn-soft' : 'btn-ghost'}`}
                         style={{ padding: '2px 7px', fontSize: 11 }}
                         onClick={() => onRecFeedback(rec.id, code)}
                       >

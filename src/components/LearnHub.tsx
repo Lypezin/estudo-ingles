@@ -9,6 +9,7 @@ import {
   Plus,
   ArrowRight,
   AlertTriangle,
+  Check,
   CheckCircle2,
   Download
 } from 'lucide-react';
@@ -20,7 +21,7 @@ import { getDeepLessonForWeek } from '../data/lessons';
 import { QUICK_REF_ENTRIES, type RefCategory } from '../data/quickReference';
 import { findWeakPrerequisites } from '../lib/adaptive';
 import { buildScheduleIcs, getSessionStatus, saoPauloTodayISO } from '../lib/timezone';
-import { brDate, downloadTextFile, pad, shuffleOptionsWithAnswer, speakEnglish } from '../lib/utils';
+import { brDate, downloadTextFile, pad, plural, shuffleOptionsWithAnswer, speakEnglish } from '../lib/utils';
 
 export type LearnSubView = 'lessons' | 'tree' | 'grammar' | 'schedule' | 'reference';
 
@@ -52,7 +53,7 @@ interface Props {
     probableCause: ErrorCause;
     explanation: string;
   }) => void;
-  onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; source: SRSCard['source'] }) => void;
+  onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; notes?: string; source: SRSCard['source'] }) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -279,11 +280,11 @@ export function LearnHub({
           <div className="card-soft" style={{ marginBottom: 14 }}>
             <div className="kpi-label" style={{ color: 'var(--brand)' }}>3. EXPLICAÇÃO E ESTRUTURA</div>
             <p style={{ fontSize: 14.5, marginTop: 6 }}>{deepLesson.explanationPt}</p>
-            <div style={{ marginTop: 8, padding: '8px 12px', borderRadius: 8, background: 'var(--surface)', border: '1px solid var(--border)', fontFamily: 'var(--font-mono)', fontSize: 12.5 }}>
+            <div style={{ marginTop: 8, padding: '8px 12px', borderRadius: 'var(--radius-sm)', background: 'var(--surface)', border: '1px solid var(--border)', fontFamily: 'var(--font-mono)', fontSize: 12.5 }}>
               {deepLesson.grammarStructure}
             </div>
             {deepLesson.forms && (
-              <div className="grid-even" style={{ marginTop: 10, gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+              <div className="grid-3-resp" style={{ marginTop: 10 }}>
                 <div style={{ fontSize: 13 }}><b>Afirmativa:</b> {deepLesson.forms.affirmative}</div>
                 <div style={{ fontSize: 13 }}><b>Negativa:</b> {deepLesson.forms.negative}</div>
                 <div style={{ fontSize: 13 }}><b>Interrogativa:</b> {deepLesson.forms.interrogative}</div>
@@ -329,7 +330,7 @@ export function LearnHub({
                   <div className="row-between" style={{ marginBottom: 5 }}>
                     <span className="badge b-neutral">{lbl}</span>
                     <div className="row-gap" style={{ gap: 4 }}>
-                      <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(pair[0], state.settings.audioRate, state.settings.audioVoiceName)} title="Ouvir">
+                      <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(pair[0], state.settings.audioRate, state.settings.audioVoiceName)} title="Ouvir" aria-label="Ouvir exemplo em inglês">
                         <Volume2 size={13} />
                       </button>
                       <button
@@ -337,9 +338,10 @@ export function LearnHub({
                         onClick={() =>
                           onAddCard({
                             deck,
-                            term: deepLesson.title.split('·')[0].trim(),
+                            term: deepLesson.highlightedSentence.parts[0]?.token || pair[0].slice(0, 48),
                             context: pair[0],
                             meaning: pair[1],
+                            notes: `Aula ${deepLesson.week}: ${deepLesson.title}`,
                             source: src
                           })
                         }
@@ -647,7 +649,7 @@ export function LearnHub({
                       <div className="mini-progress-fill" style={{ width: `${pct}%` }} />
                     </div>
                     <div className="row-between" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                      <span>Avaliação: {brDate(m.exam)}{delayed > 0 ? ` · ${delayed} atrasada(s)` : ''}</span>
+                      <span>Avaliação: {brDate(m.exam)}{delayed > 0 ? ` · ${plural(delayed, 'atrasada', 'atrasadas')}` : ''}</span>
                       <button
                         className="btn btn-ghost btn-sm"
                         onClick={() => {
@@ -720,9 +722,24 @@ export function LearnHub({
 
               <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', marginBottom: 14 }}>
                 {isFilteringSched
-                  ? `${filteredSessions.length} sessão(ões) encontrada(s). Domingos livres preservados.`
+                  ? `${plural(filteredSessions.length, 'sessão encontrada', 'sessões encontradas')}. Domingos livres preservados.`
                   : `${mo.name} · Alvo ${mo.level} — ${mo.goal} (Avaliação em ${brDate(mo.exam)} · Domingos livres)`}
               </p>
+
+              {weekGroups.length === 0 && (
+                <div className="card-soft" style={{ textAlign: 'center', padding: 28 }}>
+                  <p style={{ color: 'var(--ink-soft)', marginBottom: 10 }}>Nenhuma sessão encontrada com os filtros atuais.</p>
+                  <button
+                    className="btn btn-soft btn-sm"
+                    onClick={() => {
+                      setSchedSearch('');
+                      setSchedFilter('all');
+                    }}
+                  >
+                    Limpar filtros
+                  </button>
+                </div>
+              )}
 
               {weekGroups.map((g) => {
                 const w = WEEKS[g.week];
@@ -763,7 +780,7 @@ export function LearnHub({
                               onClick={() => onOpenSession(s.id)}
                               title={`${s.dowName} ${brDate(s.id)} · ${s.label}`}
                             >
-                              {s.dowName.slice(0, 3)} {brDate(s.id)} {done ? '✓' : ''}
+                              {s.dowName.slice(0, 3)} {brDate(s.id)} {done && <Check size={12} />}
                             </button>
                           );
                         })}

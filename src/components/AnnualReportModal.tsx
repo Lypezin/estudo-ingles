@@ -4,8 +4,8 @@ import type { AppState, CefrLevel, SkillProgress } from '../types';
 import { SESSIONS } from '../data/curriculum';
 import { SKILL_TREE } from '../data/skills';
 import { isCardMastered } from '../lib/fsrs';
-import { saoPauloTodayISO } from '../lib/timezone';
-import { brDate, computeStudyStreak, downloadTextFile } from '../lib/utils';
+import { isoToSaoPauloDay, saoPauloTodayISO } from '../lib/timezone';
+import { brDate, computeStudyStreak, downloadTextFile, plural } from '../lib/utils';
 
 interface Props {
   open: boolean;
@@ -31,11 +31,16 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
 
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open, onClose]);
 
   const report = useMemo(() => {
@@ -242,7 +247,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
         ? Math.round((report.initialPlacement.score / report.initialPlacement.total) * 100)
         : 0;
       lines.push(
-        `- **Diagnóstico Inicial:** Nível **${report.initialPlacement.level}** — ${report.initialPlacement.score}/${report.initialPlacement.total} (${initPct}%) em ${brDate(report.initialPlacement.at.slice(0, 10))}`
+        `- **Diagnóstico Inicial:** Nível **${report.initialPlacement.level}** — ${report.initialPlacement.score}/${report.initialPlacement.total} (${initPct}%) em ${brDate(isoToSaoPauloDay(report.initialPlacement.at))}`
       );
     } else {
       lines.push('- **Diagnóstico Inicial:** Ainda não realizado.');
@@ -250,7 +255,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
 
     if (report.latestSnapshot) {
       lines.push(
-        `- **${report.latestSnapshot.sourceLabel}:** Nível **${report.latestSnapshot.level}** — ${report.latestSnapshot.score}/${report.latestSnapshot.total} (${report.latestSnapshot.pct}%) em ${brDate(report.latestSnapshot.at.slice(0, 10))}`
+        `- **${report.latestSnapshot.sourceLabel}:** Nível **${report.latestSnapshot.level}** — ${report.latestSnapshot.score}/${report.latestSnapshot.total} (${report.latestSnapshot.pct}%) em ${brDate(isoToSaoPauloDay(report.latestSnapshot.at))}`
       );
     } else {
       lines.push('- **Comparativo Mais Recente:** Realize um novo diagnóstico ou uma avaliação mensal/trimestral para calcular a evolução.');
@@ -281,7 +286,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
       `- **Habilidades dominadas:** ${report.totalMasteredSkills}/${report.totalSkills} (${report.totalConsolidatingSkills} em consolidação)`,
       `- **Vocabulário consolidado:** ${report.consolidatedVocab.toLocaleString('pt-BR')} (meta: ${report.vocabGoal.toLocaleString('pt-BR')} · Anki dominados 14d+: ${report.masteredCards})`,
       `- **Melhor WPM validado (compreensão >= 75%):** Leitor ${report.bestReadingWpm ? `${report.bestReadingWpm} WPM` : 'não validado'} · Legendas ${report.bestSubtitleWpm ? `${report.bestSubtitleWpm} WPM` : 'não validado'}`,
-      `- **Caderno de Erros:** ${report.resolvedErrors} superado(s) · ${report.openErrors} em aberto`,
+      `- **Caderno de Erros:** ${plural(report.resolvedErrors, 'superado', 'superados')} · ${report.openErrors} em aberto`,
       '',
       '### Distribuição por Nível (A1 → C1)',
       '',

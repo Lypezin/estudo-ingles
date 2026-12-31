@@ -156,7 +156,16 @@ export function PracticeHub({
       if (exact.length) return exact;
     }
     if (practiceMode === 'level') {
-      return EXERCISE_BANK.filter((q) => q.level === filterLevel).slice(0, 10);
+      return buildCumulativeExerciseQueue({
+        bank: EXERCISE_BANK.filter((q) => q.level === filterLevel),
+        currentWeek,
+        currentLevel: filterLevel,
+        attempts: attemptsRef.current,
+        errorSkillIds,
+        skillProgress: skillProgRef.current,
+        count: 10,
+        seed: roundSeed
+      });
     }
     if (practiceMode === 'recovery' && errorSkillIds.length) {
       return buildCumulativeExerciseQueue({
@@ -216,6 +225,13 @@ export function PracticeHub({
       probableCause: activeQuestion.defaultErrorCause,
       explanation: activeQuestion.explanation
     });
+  };
+
+  const resetExerciseCursor = () => {
+    setQIdx(0);
+    setPickedOpt(null);
+    setUsedHint(false);
+    qStartRef.current = Date.now();
   };
 
   const nextExercise = () => {
@@ -447,8 +463,7 @@ export function PracticeHub({
                 className={`chip ${practiceMode === 'cumulative' ? 'active' : ''}`}
                 onClick={() => {
                   setPracticeMode('cumulative');
-                  setQIdx(0);
-                  setPickedOpt(null);
+                  resetExerciseCursor();
                 }}
               >
                 Cumulativa (50/30/20)
@@ -457,8 +472,7 @@ export function PracticeHub({
                 className={`chip ${practiceMode === 'week' ? 'active' : ''}`}
                 onClick={() => {
                   setPracticeMode('week');
-                  setQIdx(0);
-                  setPickedOpt(null);
+                  resetExerciseCursor();
                 }}
               >
                 Semana {filterWeek}
@@ -467,19 +481,30 @@ export function PracticeHub({
                 className={`chip ${practiceMode === 'level' ? 'active' : ''}`}
                 onClick={() => {
                   setPracticeMode('level');
-                  setQIdx(0);
-                  setPickedOpt(null);
+                  resetExerciseCursor();
                 }}
               >
                 Por Nível ({filterLevel})
               </button>
+              {practiceMode === 'skill' && filterSkill && (
+                <button
+                  className="chip active"
+                  onClick={() => {
+                    setPracticeMode('cumulative');
+                    setFilterSkill('');
+                    resetExerciseCursor();
+                  }}
+                  title="Clique para voltar à fila cumulativa"
+                >
+                  Habilidade: {SKILL_BY_ID[filterSkill]?.name || filterSkill} ×
+                </button>
+              )}
               {unresolvedErrors.length > 0 && (
                 <button
                   className={`chip ${practiceMode === 'recovery' ? 'active' : ''}`}
                   onClick={() => {
                     setPracticeMode('recovery');
-                    setQIdx(0);
-                    setPickedOpt(null);
+                    resetExerciseCursor();
                   }}
                 >
                   Recuperação de Erros
@@ -495,8 +520,7 @@ export function PracticeHub({
                   value={filterLevel}
                   onChange={(e) => {
                     setFilterLevel(e.target.value as CefrLevel);
-                    setQIdx(0);
-                    setPickedOpt(null);
+                    resetExerciseCursor();
                   }}
                 >
                   {(['A1', 'A2', 'B1', 'B2', 'C1'] as CefrLevel[]).map((lv) => (
@@ -511,8 +535,7 @@ export function PracticeHub({
                   value={filterWeek}
                   onChange={(e) => {
                     setFilterWeek(Number(e.target.value));
-                    setQIdx(0);
-                    setPickedOpt(null);
+                    resetExerciseCursor();
                   }}
                 >
                   {Array.from({ length: 53 }, (_, i) => (

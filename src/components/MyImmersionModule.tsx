@@ -159,7 +159,7 @@ export function MyImmersionModule({ state, onUpsertRecord, onDeleteRecord }: Pro
                   >
                     <Clock size={12} /> +30m
                   </button>
-                  <button className="btn btn-ghost btn-sm" onClick={() => onDeleteRecord(it.id)} title="Excluir">
+                  <button className="btn btn-ghost btn-sm" onClick={() => onDeleteRecord(it.id)} title="Excluir" aria-label={`Excluir ${it.title}`}>
                     <Trash2 size={13} />
                   </button>
                 </div>

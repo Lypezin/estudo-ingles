@@ -102,10 +102,10 @@ export function evaluateSkillProgress(
     unseenCorrect >= thresholds.minUnseenAttempts
   ) {
     status = daysSince >= 28 ? 'needs_review' : 'mastered';
-  } else if (accuracyPct >= thresholds.reviewBelow && rel.length >= 2) {
+  } else if (accuracyPct >= 75 && rel.length >= 3 && unseenCorrect >= 2) {
     status = daysSince >= 18 ? 'needs_review' : 'consolidating';
   } else {
-    status = 'learning';
+    status = daysSince >= 14 ? 'needs_review' : 'learning';
   }
 
   const intervalDays =

@@ -66,7 +66,7 @@ export function ImmersionGuide({ initialLevel = 'A1', onStartSubtitleTrainer }: 
           ))}
         </div>
 
-        <div className="topbar-metrics" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', marginBottom: 14 }}>
+        <div className="grid-3-resp" style={{ marginBottom: 14 }}>
           <div className="card-soft">
             <div className="kpi-label">Estratégia de legenda</div>
             <div style={{ fontSize: 14, fontWeight: 600, marginTop: 4 }}>{meta.subtitleMode}</div>
@@ -95,35 +95,46 @@ export function ImmersionGuide({ initialLevel = 'A1', onStartSubtitleTrainer }: 
           ))}
         </div>
 
-        <div className="grid-even">
-          {items.map((item) => {
-            const Icon = kindIcon(item.kind);
-            return (
-              <article key={item.id} className="card-soft" style={{ display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--surface)' }}>
-                <div className="row-between">
-                  <span className={`badge ${item.kind === 'Jogo' ? 'b-game' : item.kind === 'Filme' || item.kind === 'Série' ? 'b-movie' : 'b-text'}`}>
-                    <Icon size={12} /> {item.kind}
-                  </span>
-                  <div className="row-gap" style={{ gap: 5 }}>
-                    <span className="badge b-neutral">{item.accent}</span>
-                    <span className="badge b-neutral">{item.wpm}</span>
+        {items.length === 0 ? (
+          <div className="card-soft" style={{ textAlign: 'center', padding: 28 }}>
+            <p style={{ color: 'var(--ink-soft)', marginBottom: 10 }}>
+              Nenhuma recomendação cadastrada em “{selectedKind}” para o nível {selectedLevel}.
+            </p>
+            <button className="btn btn-soft btn-sm" onClick={() => setSelectedKind('Tudo')}>
+              Ver todos os formatos de {selectedLevel}
+            </button>
+          </div>
+        ) : (
+          <div className="grid-even">
+            {items.map((item) => {
+              const Icon = kindIcon(item.kind);
+              return (
+                <article key={item.id} className="card-soft" style={{ display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--surface)' }}>
+                  <div className="row-between">
+                    <span className={`badge ${item.kind === 'Jogo' ? 'b-game' : item.kind === 'Filme' || item.kind === 'Série' ? 'b-movie' : 'b-text'}`}>
+                      <Icon size={12} /> {item.kind}
+                    </span>
+                    <div className="row-gap" style={{ gap: 5 }}>
+                      <span className="badge b-neutral">{item.accent}</span>
+                      <span className="badge b-neutral">{item.wpm}</span>
+                    </div>
                   </div>
-                </div>
 
-                <div>
-                  <h3 style={{ fontSize: 17.5 }}>{item.title}</h3>
-                  <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>{item.genre}</div>
-                </div>
+                  <div>
+                    <h3 style={{ fontSize: 17.5 }}>{item.title}</h3>
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>{item.genre}</div>
+                  </div>
 
-                <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', flex: 1 }}>{item.whyItWorks}</p>
+                  <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', flex: 1 }}>{item.whyItWorks}</p>
 
-                <div style={{ paddingTop: 10, borderTop: '1px dashed var(--border-strong)', fontSize: 13, color: 'var(--brand-ink)' }}>
-                  <b>Como assistir / usar:</b> {item.subtitleTip}
-                </div>
-              </article>
-            );
-          })}
-        </div>
+                  <div style={{ paddingTop: 10, borderTop: '1px dashed var(--border-strong)', fontSize: 13, color: 'var(--brand-ink)' }}>
+                    <b>Como assistir / usar:</b> {item.subtitleTip}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* MÉTODO: COMO ESTUDAR INGLÊS COM FILMES E SÉRIES */}

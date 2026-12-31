@@ -25,13 +25,24 @@ import type { AppState, DeckName, Rating, SRSCard } from '../types';
 import { ALL_DECKS } from '../data/starterDecks';
 import { getOverduePriority, isCardDue, isCardMastered, previewCardRatings } from '../lib/fsrs';
 import { isoToSaoPauloDay, saoPauloTodayISO } from '../lib/timezone';
-import { downloadTextFile, speakEnglish } from '../lib/utils';
+import { downloadTextFile, plural, speakEnglish } from '../lib/utils';
+
+const DECK_SHORT_LABEL: Record<DeckName, string> = {
+  'Diagnóstico & Armadilhas': 'Armadilhas',
+  'Jogos, RPG & Interfaces': 'Jogos & RPG',
+  'Filmes & Legendas EN': 'Filmes',
+  'Alta Frequência B1→C1': 'B1→C1',
+  'Tecnologia & Programação': 'Tech & Dev',
+  'Multi-Sentidos & Phrasal Verbs': 'Phrasal Verbs',
+  'Minhas Minerações': 'Minerações'
+};
 
 interface Props {
   state: AppState;
   initialSearch?: string;
   onReview: (cardId: string, rating: Rating) => void;
   onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; notes?: string; source: SRSCard['source'] }) => void;
+  onAddCardsBatch?: (cards: SRSCard[]) => number;
   onUpdateCard: (cardId: string, patch: { deck: DeckName; term: string; context: string; meaning: string; notes: string }) => void;
   onDeleteCard: (cardId: string) => void;
   onToggleAutoSpeak: () => void;
@@ -127,6 +138,7 @@ export function AnkiModule({
   initialSearch = '',
   onReview,
   onAddCard,
+  onAddCardsBatch,
   onUpdateCard,
   onDeleteCard,
   onToggleAutoSpeak,
@@ -288,19 +300,17 @@ export function AnkiModule({
 
   const evaluateMatchPair = (leftId: string, rightId: string) => {
     if (leftId === rightId) {
+      if (matchedIds[leftId]) return;
       const card = state.cards.find((c) => c.id === leftId);
       if (state.autoSpeak && card) sayEn(card.term);
-      setMatchedIds((prev) => {
-        const next = { ...prev, [leftId]: true };
-        const solved = Object.keys(next).length;
-        const finishedRound = matchData && solved >= matchData.total;
-        setMatchStats((st) => ({
-          pairs: st.pairs + 1,
-          combo: st.combo + 1,
-          rounds: st.rounds + (finishedRound ? 1 : 0)
-        }));
-        return next;
-      });
+      const nextSolved = Object.keys(matchedIds).length + 1;
+      const finishedRound = !!(matchData && nextSolved >= matchData.total);
+      setMatchedIds((prev) => ({ ...prev, [leftId]: true }));
+      setMatchStats((st) => ({
+        pairs: st.pairs + 1,
+        combo: st.combo + 1,
+        rounds: st.rounds + (finishedRound ? 1 : 0)
+      }));
       setMatchLeftId(null);
       setMatchRightId(null);
       setWrongPair(null);
@@ -394,6 +404,7 @@ export function AnkiModule({
   // Atalhos de teclado: Estudar FSRS (Espaço / 1-4) e Clozemaster (1-4 / Enter)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return;
       if (document.querySelector('.modal-backdrop')) return;
 
@@ -477,22 +488,50 @@ export function AnkiModule({
     if (!file) return;
     const text = await file.text();
     const rows = text.split(/\r?\n/).filter((l) => l.includes('\t'));
-    let added = 0;
-    for (const row of rows) {
+    const nowIso = new Date().toISOString();
+    const imported: SRSCard[] = [];
+    rows.forEach((row, idx) => {
       const [front, back] = row.split('\t');
       if (front?.trim() && back?.trim()) {
-        onAddCard({
+        imported.push({
+          id: `tsv-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
           deck: 'Minhas Minerações',
           term: front.trim().slice(0, 90),
           context: front.trim().length > 90 ? front.trim() : '',
           meaning: back.trim(),
-          source: 'Mineração'
+          notes: '',
+          source: 'Mineração',
+          state: 0,
+          due: nowIso,
+          stability: 0,
+          difficulty: 0,
+          elapsedDays: 0,
+          scheduledDays: 0,
+          reps: 0,
+          lapses: 0,
+          lastReview: null,
+          createdAt: nowIso,
+          updatedAt: nowIso
         });
-        added++;
       }
+    });
+    if (imported.length > 0 && onAddCardsBatch) {
+      onAddCardsBatch(imported);
+    } else if (imported.length > 0) {
+      imported.forEach((c) =>
+        onAddCard({
+          deck: c.deck,
+          term: c.term,
+          context: c.context,
+          meaning: c.meaning,
+          source: c.source
+        })
+      );
+      onNotify(`${plural(imported.length, 'cartão importado', 'cartões importados')}.`);
+    } else {
+      onNotify('Nenhum par separado por TAB encontrado.');
     }
     e.target.value = '';
-    onNotify(added ? `${added} cartões importados.` : 'Nenhum par separado por TAB encontrado.');
   };
 
   const browseList = useMemo(() => {
@@ -537,7 +576,7 @@ export function AnkiModule({
           <div className="kpi-val" style={{ color: 'var(--brand)' }}>
             {masteredCount}
           </div>
-          <div className="kpi-sub">Meta anual FSRS: 1.500+ cartões</div>
+          <div className="kpi-sub">Meta anual FSRS: {(state.settings?.vocabGoal || 1500).toLocaleString('pt-BR')} cartões</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Retenção</div>
@@ -580,7 +619,7 @@ export function AnkiModule({
           <div className="row-gap">
             {subView === 'study' && (
               <>
-                {leechCount > 0 && (
+                {(leechCount > 0 || recoveryHardMode) && (
                   <button
                     className={`btn btn-sm ${recoveryHardMode ? 'btn-accent' : 'btn-soft'}`}
                     onClick={() => {
@@ -589,7 +628,7 @@ export function AnkiModule({
                     }}
                     title="Foca exclusivamente em cartões com erros recorrentes (2+ lapsos)"
                   >
-                    <AlertCircle size={14} /> Recuperar difíceis ({leechCount})
+                    <AlertCircle size={14} /> {recoveryHardMode ? `Sair difíceis (${leechCount})` : `Recuperar difíceis (${leechCount})`}
                   </button>
                 )}
                 <button
@@ -597,12 +636,12 @@ export function AnkiModule({
                   onClick={() => setClozeMode((v) => !v)}
                   title="Oculta a expressão dentro da frase de contexto"
                 >
-                  {clozeMode ? <><EyeOff size={14} /> Lacuna: ON</> : <><Eye size={14} /> Lacuna: OFF</>}
+                  {clozeMode ? <><EyeOff size={14} /> Lacuna: Ativa</> : <><Eye size={14} /> Lacuna: Inativa</>}
                 </button>
               </>
             )}
             <button className={`btn btn-sm ${state.autoSpeak ? 'btn-primary' : 'btn-soft'}`} onClick={onToggleAutoSpeak}>
-              <Volume2 size={14} /> Auto-áudio: {state.autoSpeak ? 'ON' : 'OFF'}
+              <Volume2 size={14} /> Auto-áudio: {state.autoSpeak ? 'Ativo' : 'Inativo'}
             </button>
             <button className="btn btn-soft btn-sm" onClick={handleExportTSV} title="Exportar .tsv">
               <Download size={14} /> .TSV
@@ -619,8 +658,10 @@ export function AnkiModule({
             className={`chip ${selectedDeck === 'ALL' ? 'active' : ''}`}
             onClick={() => {
               setSelectedDeck('ALL');
+              setRecoveryHardMode(false);
               setFlipped(false);
               setClozePicked(null);
+              resetMatchRound(0);
             }}
           >
             Todos ({state.cards.length})
@@ -633,8 +674,10 @@ export function AnkiModule({
                 className={`chip ${selectedDeck === d ? 'active' : ''}`}
                 onClick={() => {
                   setSelectedDeck(d);
+                  setRecoveryHardMode(false);
                   setFlipped(false);
                   setClozePicked(null);
+                  resetMatchRound(0);
                 }}
               >
                 {d} ({cnt})
@@ -752,9 +795,9 @@ export function AnkiModule({
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 10 }}>
                 {deckMastery.map((dm) => (
-                  <div key={dm.deck} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>
+                  <div key={dm.deck} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px 10px' }} title={dm.deck}>
                     <div className="row-between" style={{ fontSize: 12, marginBottom: 4 }}>
-                      <span style={{ fontWeight: 600 }}>{dm.deck.split(/[\s,]+/)[0]}</span>
+                      <span style={{ fontWeight: 600 }}>{DECK_SHORT_LABEL[dm.deck] || dm.deck}</span>
                       <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
                         {dm.done}/{dm.total}
                       </span>
@@ -811,7 +854,7 @@ export function AnkiModule({
                       onClick={() => setClozeListeningFirst((v) => !v)}
                       title="Esconde a dica em português e toca a frase em inglês primeiro (Cloze-Listening)"
                     >
-                      <Headphones size={14} /> Escuta: {clozeListeningFirst ? 'ON' : 'OFF'}
+                      <Headphones size={14} /> Escuta: {clozeListeningFirst ? 'Ativa' : 'Inativa'}
                     </button>
                     <button
                       className="btn btn-soft btn-sm"
@@ -1054,13 +1097,13 @@ export function AnkiModule({
                             {isCardMastered(c) && <span className="badge b-ok">Dominado ({c.scheduledDays}d)</span>}
                           </div>
                           <div className="row-gap">
-                            <button className="btn btn-ghost btn-sm" onClick={() => sayEn(c.context || c.term)} title="Ouvir">
+                            <button className="btn btn-ghost btn-sm" onClick={() => sayEn(c.context || c.term)} title="Ouvir" aria-label={`Ouvir ${c.term}`}>
                               <Volume2 size={14} />
                             </button>
-                            <button className="btn btn-ghost btn-sm" onClick={() => startEditing(c)} title="Editar cartão">
+                            <button className="btn btn-ghost btn-sm" onClick={() => startEditing(c)} title="Editar cartão" aria-label={`Editar ${c.term}`}>
                               <Pencil size={14} />
                             </button>
-                            <button className="btn btn-ghost btn-sm" onClick={() => onDeleteCard(c.id)} title="Excluir">
+                            <button className="btn btn-ghost btn-sm" onClick={() => onDeleteCard(c.id)} title="Excluir" aria-label={`Excluir ${c.term}`}>
                               <Trash2 size={14} />
                             </button>
                           </div>

@@ -40,6 +40,7 @@ export interface SRSCard {
   lastReview: string | null;
   createdAt: string;
   updatedAt?: string;
+  userEdited?: boolean;
 }
 
 export interface ReviewRecord {
@@ -413,6 +414,9 @@ export interface AppState {
   evals: Record<number, MonthEval>;
   cards: SRSCard[];
   deletedCardIds: string[];
+  deletedLexiconWords?: string[];
+  deletedImmersionIds?: string[];
+  sessionTrackedSec?: Record<string, number>;
   reviewLogs: ReviewRecord[];
   activity: Record<string, DailyActivity>; // key = YYYY-MM-DD (America/Sao_Paulo)
   bestWpm: number;

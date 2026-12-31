@@ -4,7 +4,7 @@ import type { AppState, DeckName, LexiconStatus, Rating, SRSCard } from '../type
 import { EXPANDED_VOCAB_PACKS } from '../data/vocab/expandedPacks';
 import { ALL_DECKS } from '../data/starterDecks';
 import { AnkiModule } from './AnkiModule';
-import { normalizeWord, speakEnglish } from '../lib/utils';
+import { normalizeWord, plural, speakEnglish } from '../lib/utils';
 
 export type VocabSubView = 'anki' | 'dictionary' | 'packs';
 
@@ -204,6 +204,12 @@ export function VocabHub({
                 <button
                   className="btn btn-err btn-sm"
                   onClick={() => {
+                    if (
+                      typeof window !== 'undefined' &&
+                      !window.confirm(`Excluir permanentemente ${plural(chosenIds.length, 'cartão selecionado', 'cartões selecionados')}?`)
+                    ) {
+                      return;
+                    }
                     onBatchUpdateCards(chosenIds, { remove: true });
                     setSelectedCardIds({});
                   }}
@@ -236,14 +242,19 @@ export function VocabHub({
 
           {duplicateGroups.length > 0 && (
             <div className="callout-trap" style={{ margin: '0 0 12px' }}>
-              <strong>{duplicateGroups.length} termo(s) com possíveis duplicatas:</strong>{' '}
+              <strong>{plural(duplicateGroups.length, 'termo com possível duplicata', 'termos com possíveis duplicatas')}:</strong>{' '}
               {duplicateGroups.map((g) => g[0].term).join(', ')}. Clique no filtro “Duplicatas” acima para revisar.
             </div>
           )}
 
           <div style={{ maxHeight: 280, overflowY: 'auto', display: 'grid', gap: 6 }}>
-            {managedCards.map((c) => (
-              <div key={c.id} className="row-between" style={{ padding: '7px 10px', borderRadius: 8, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+            {managedCards.length === 0 ? (
+              <div style={{ textAlign: 'center', color: 'var(--ink-muted)', padding: '20px 10px', fontSize: 13 }}>
+                Nenhum cartão encontrado neste filtro.
+              </div>
+            ) : (
+              managedCards.map((c) => (
+              <div key={c.id} className="row-between" style={{ padding: '7px 10px', borderRadius: 'var(--radius-sm)', background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                 <label className="row-gap" style={{ cursor: 'pointer', fontSize: 13.5 }}>
                   <input
                     type="checkbox"
@@ -258,7 +269,8 @@ export function VocabHub({
                   {c.suspended ? <><PlayCircle size={13} /> Reativar</> : <><PauseCircle size={13} /> Suspender</>}
                 </button>
               </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       )}
@@ -270,6 +282,7 @@ export function VocabHub({
           initialSearch={initialSubView === 'anki' ? initialSearch : ''}
           onReview={onReview}
           onAddCard={onAddCard}
+          onAddCardsBatch={onAddCardsBatch}
           onUpdateCard={onUpdateCard}
           onDeleteCard={onDeleteCard}
           onToggleAutoSpeak={onToggleAutoSpeak}

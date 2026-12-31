@@ -27,7 +27,7 @@ import { DEFAULT_MASTERY_THRESHOLDS } from '../lib/adaptive';
 import { mergeAppStates } from '../lib/syncMerge';
 import { getSupabaseClient, pullPersonalCloud, pushPersonalCloud } from '../lib/supabase';
 import { saoPauloTodayISO } from '../lib/timezone';
-import { normalizeWord } from '../lib/utils';
+import { normalizeWord, plural } from '../lib/utils';
 
 const LOCAL_KEY = 'lexis2027_cloud_state_v1';
 const PENDING_SYNC_KEY = 'ingles2027_pending_sync_v1';
@@ -71,8 +71,10 @@ function reconcileStarterCards(existing: SRSCard[]): SRSCard[] {
   return existing.map((card) => {
     const fresh = freshSeeds.get(card.id);
     if (!fresh) return card;
-    // Se o usuário editou manualmente (updatedAt > createdAt e reps===0 ou editou conteúdo), preserva
-    if (card.updatedAt && card.updatedAt !== card.lastReview) return card;
+    // Se o usuário editou manualmente o conteúdo do cartão, preserva integralmente
+    if (card.userEdited || (card.updatedAt && card.updatedAt !== card.lastReview && card.updatedAt !== card.createdAt)) {
+      return card;
+    }
     return {
       ...card,
       deck: fresh.deck,
@@ -100,6 +102,9 @@ export function createDefaultState(): AppState {
     evals: {},
     cards: buildStarterCards(),
     deletedCardIds: [],
+    deletedLexiconWords: [],
+    deletedImmersionIds: [],
+    sessionTrackedSec: {},
     reviewLogs: [],
     activity: {},
     bestWpm: 0,
@@ -171,6 +176,9 @@ export function hydrateState(parsed: Partial<AppState>): AppState {
     version: Math.max(base.version, parsed.version || 0),
     cards,
     deletedCardIds: Array.isArray(parsed.deletedCardIds) ? parsed.deletedCardIds : [],
+    deletedLexiconWords: Array.isArray(parsed.deletedLexiconWords) ? parsed.deletedLexiconWords : [],
+    deletedImmersionIds: Array.isArray(parsed.deletedImmersionIds) ? parsed.deletedImmersionIds : [],
+    sessionTrackedSec: parsed.sessionTrackedSec || {},
     knownWords,
     lexicon,
     sessionRecords: parsed.sessionRecords || {},
@@ -282,6 +290,10 @@ export function useLexisStore() {
       return;
     }
     setSyncStatus('connecting');
+    if (pushTimer.current) {
+      window.clearTimeout(pushTimer.current);
+      pushTimer.current = null;
+    }
     try {
       const { payload: cloud } = await pullPersonalCloud();
       const local = stateRef.current;
@@ -341,6 +353,8 @@ export function useLexisStore() {
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      if (pushTimer.current) window.clearTimeout(pushTimer.current);
+      if (toastTimer.current) window.clearTimeout(toastTimer.current);
     };
   }, [syncFromCloud]);
 
@@ -404,8 +418,17 @@ export function useLexisStore() {
           if (cur.startedAt) return s;
           return { ...s, activeTimer: { ...cur, startedAt: nowIso } };
         }
+        // Preserva o tempo já cronometrado na etapa anterior antes de trocar de etapa
+        const nextTracked = { ...(s.sessionTrackedSec || {}) };
+        if (cur) {
+          const prevElapsed = getTimerElapsedSec(cur);
+          if (prevElapsed > 0) {
+            nextTracked[cur.sessionId] = (nextTracked[cur.sessionId] || 0) + prevElapsed;
+          }
+        }
         return {
           ...s,
+          sessionTrackedSec: nextTracked,
           activeTimer: {
             sessionId,
             stageId,
@@ -449,11 +472,16 @@ export function useLexisStore() {
   }, [mutate]);
 
   const resetGlobalTimer = useCallback(() => {
-    mutate((s) => ({ ...s, activeTimer: null }));
-  }, [mutate]);
-
-  const clearGlobalTimer = useCallback(() => {
-    mutate((s) => ({ ...s, activeTimer: null }));
+    mutate((s) => {
+      const nextTracked = { ...(s.sessionTrackedSec || {}) };
+      if (s.activeTimer) {
+        const prevElapsed = getTimerElapsedSec(s.activeTimer);
+        if (prevElapsed > 0) {
+          nextTracked[s.activeTimer.sessionId] = (nextTracked[s.activeTimer.sessionId] || 0) + prevElapsed;
+        }
+      }
+      return { ...s, sessionTrackedSec: nextTracked, activeTimer: null };
+    });
   }, [mutate]);
 
   // ================= SESSÕES (SEM DUPLICAÇÃO DE MINUTOS!) =================
@@ -476,10 +504,11 @@ export function useLexisStore() {
           return { ...s, done: nextDone, sessionRecords: nextRecords, activity: nextActivity };
         }
 
-        // Calcula tempo real cronometrado se houver timer nesta sessão, ou usa override explícito (nunca duplica)
-        const timerSec =
+        // Soma todas as etapas já cronometradas nesta sessão + etapa atual rodando (sem perder minutos ao trocar etapa)
+        const currentTimerSec =
           s.activeTimer && s.activeTimer.sessionId === sessionId ? getTimerElapsedSec(s.activeTimer) : 0;
-        const trackedMin = Math.round(timerSec / 60);
+        const totalTimerSec = (s.sessionTrackedSec?.[sessionId] || 0) + currentTimerSec;
+        const trackedMin = Math.round(totalTimerSec / 60);
         const actualMin =
           typeof actualMinOverride === 'number' && Number.isFinite(actualMinOverride)
             ? Math.max(0, Math.round(actualMinOverride))
@@ -497,10 +526,13 @@ export function useLexisStore() {
           pace: s.pace,
           creditedDay
         };
+        const nextTracked = { ...(s.sessionTrackedSec || {}) };
+        delete nextTracked[sessionId];
         return {
           ...s,
           done: nextDone,
           sessionRecords: nextRecords,
+          sessionTrackedSec: nextTracked,
           activeTimer: s.activeTimer?.sessionId === sessionId ? null : s.activeTimer,
           activity: bumpActivity(s.activity, { studyMin: actualMin, plannedMin }, creditedDay)
         };
@@ -664,11 +696,13 @@ export function useLexisStore() {
     const now = new Date();
     const logId = `rev-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`;
     const day = saoPauloTodayISO(now);
+    const prevTarget = stateRef.current.cards.find((c) => c.id === cardId);
+    if (!prevTarget) return;
 
+    setLastReviewUndo({ card: { ...prevTarget }, logId, day });
     mutate((s) => {
       const target = s.cards.find((c) => c.id === cardId);
       if (!target) return s;
-      setLastReviewUndo({ card: { ...target }, logId, day });
       const wasNew = target.state === 0;
       const nextCards = s.cards.map((c) => (c.id === cardId ? scheduleCard(c, rating, now).card : c));
       const nextLogs = [
@@ -741,17 +775,21 @@ export function useLexisStore() {
 
   const addCardsBatch = useCallback(
     (newCards: SRSCard[]) => {
-      let added = 0;
+      const cur = stateRef.current;
+      const existingIds = new Set(cur.cards.map((c) => c.id));
+      const deletedSet = new Set(cur.deletedCardIds || []);
+      const filtered = newCards.filter((c) => !existingIds.has(c.id) && !deletedSet.has(c.id));
+      if (!filtered.length) return 0;
+
       mutate((s) => {
-        const existingIds = new Set(s.cards.map((c) => c.id));
-        const deletedSet = new Set(s.deletedCardIds || []);
-        const filtered = newCards.filter((c) => !existingIds.has(c.id) && !deletedSet.has(c.id));
-        added = filtered.length;
-        if (!filtered.length) return s;
-        return { ...s, cards: [...s.cards, ...filtered] };
+        const sExisting = new Set(s.cards.map((c) => c.id));
+        const sDeleted = new Set(s.deletedCardIds || []);
+        const toAdd = filtered.filter((c) => !sExisting.has(c.id) && !sDeleted.has(c.id));
+        if (!toAdd.length) return s;
+        return { ...s, cards: [...s.cards, ...toAdd] };
       });
-      if (added > 0) notify(`+${added} cartões desbloqueados na biblioteca.`);
-      return added;
+      notify(`+${plural(filtered.length, 'cartão adicionado', 'cartões adicionados')} à biblioteca.`);
+      return filtered.length;
     },
     [mutate, notify]
   );
@@ -783,7 +821,8 @@ export function useLexisStore() {
                 meaning: patch.meaning.trim(),
                 notes: patch.notes.trim(),
                 tags: patch.tags ?? c.tags,
-                updatedAt: nowIso
+                updatedAt: nowIso,
+                userEdited: true
               }
             : c
         )
@@ -831,7 +870,11 @@ export function useLexisStore() {
           })
         };
       });
-      notify(`${cardIds.length} cartão(ões) atualizado(s) em lote.`);
+      notify(
+        action.remove
+          ? `${plural(cardIds.length, 'cartão removido', 'cartões removidos')} em lote.`
+          : `${plural(cardIds.length, 'cartão atualizado', 'cartões atualizados')} em lote.`
+      );
     },
     [mutate, notify]
   );
@@ -879,7 +922,8 @@ export function useLexisStore() {
         return {
           ...s,
           lexicon: { ...s.lexicon, [norm]: entry },
-          knownWords: Array.from(knownSet)
+          knownWords: Array.from(knownSet),
+          deletedLexiconWords: (s.deletedLexiconWords || []).filter((w) => w !== norm)
         };
       });
       if (!payload.silent && payload.status) {
@@ -908,7 +952,8 @@ export function useLexisStore() {
         return {
           ...s,
           lexicon: nextLex,
-          knownWords: (s.knownWords || []).filter((x) => normalizeWord(x) !== w)
+          knownWords: (s.knownWords || []).filter((x) => normalizeWord(x) !== w),
+          deletedLexiconWords: Array.from(new Set([...(s.deletedLexiconWords || []), w])).slice(-1000)
         };
       });
       notify(`"${w}" removida do dicionário pessoal.`);
@@ -929,14 +974,16 @@ export function useLexisStore() {
 
   const markWordsBatchStatus = useCallback(
     (rawWords: string[], status: LexiconStatus) => {
+      const normalized = Array.from(
+        new Set(rawWords.map((raw) => normalizeWord(raw)).filter((w) => w.length >= 2))
+      );
+      if (!normalized.length) return;
       const nowIso = new Date().toISOString();
-      let updated = 0;
+      const restoredSet = new Set(normalized);
       mutate((s) => {
         const nextLex = { ...(s.lexicon || {}) };
         const knownSet = new Set(s.knownWords || []);
-        for (const raw of rawWords) {
-          const w = normalizeWord(raw);
-          if (w.length < 2) continue;
+        for (const w of normalized) {
           const prev = nextLex[w];
           nextLex[w] = {
             word: w,
@@ -952,11 +999,15 @@ export function useLexisStore() {
           };
           if (status === 'familiar' || status === 'consolidated') knownSet.add(w);
           else knownSet.delete(w);
-          updated++;
         }
-        return { ...s, lexicon: nextLex, knownWords: Array.from(knownSet) };
+        return {
+          ...s,
+          lexicon: nextLex,
+          knownWords: Array.from(knownSet),
+          deletedLexiconWords: (s.deletedLexiconWords || []).filter((w) => !restoredSet.has(w))
+        };
       });
-      if (updated > 0) notify(`${updated} palavra(s) atualizada(s) no dicionário pessoal.`);
+      notify(`${plural(normalized.length, 'palavra atualizada', 'palavras atualizadas')} no dicionário pessoal.`);
     },
     [mutate, notify]
   );
@@ -996,7 +1047,9 @@ export function useLexisStore() {
       notify(
         verifiedWpm
           ? `Leitura concluída com compreensão validada (${payload.comprehensionPct}% · ${verifiedWpm} WPM).`
-          : `+${payload.wordCount.toLocaleString('pt-BR')} palavras lidas registradas (responda ao quiz para validar WPM).`
+          : payload.comprehensionPct !== null && payload.comprehensionPct >= 75
+            ? `Leitura concluída (${payload.comprehensionPct}% no quiz · ${payload.wordCount.toLocaleString('pt-BR')} palavras). Use o cronômetro durante a leitura para registrar WPM.`
+            : `+${payload.wordCount.toLocaleString('pt-BR')} palavras lidas registradas (acerte 75%+ no quiz com cronômetro ativo para validar WPM).`
       );
     },
     [mutate, notify]
@@ -1042,12 +1095,14 @@ export function useLexisStore() {
     [mutate]
   );
 
-  const saveCustomText = useCallback((title: string, level: string, content: string) => {
+  const saveCustomText = useCallback((title: string, level: string, content: string): string => {
+    const id = `txt-${Date.now()}`;
     mutate((s) => ({
       ...s,
-      savedTexts: [{ id: `txt-${Date.now()}`, title, level, content, createdAt: new Date().toISOString() }, ...s.savedTexts].slice(0, 50)
+      savedTexts: [{ id, title, level, content, createdAt: new Date().toISOString() }, ...s.savedTexts].slice(0, 50)
     }));
     notify('Texto salvo na sua biblioteca.');
+    return id;
   }, [mutate, notify]);
 
   const upsertImmersionRecord = useCallback(
@@ -1074,7 +1129,11 @@ export function useLexisStore() {
   );
 
   const deleteImmersionRecord = useCallback((id: string) => {
-    mutate((s) => ({ ...s, immersionLog: s.immersionLog.filter((x) => x.id !== id) }));
+    mutate((s) => ({
+      ...s,
+      immersionLog: s.immersionLog.filter((x) => x.id !== id),
+      deletedImmersionIds: Array.from(new Set([...(s.deletedImmersionIds || []), id])).slice(-500)
+    }));
     notify('Registro removido.');
   }, [mutate, notify]);
 
@@ -1173,7 +1232,6 @@ export function useLexisStore() {
     pauseGlobalTimer,
     resumeGlobalTimer,
     resetGlobalTimer,
-    clearGlobalTimer,
     toggleSessionDone,
     toggleStepDone,
     setStepDoneValue,

@@ -79,8 +79,14 @@ export function formatIntervalLabel(minutes: number): string {
   const days = hours / 24;
   if (days < 30) return `${Math.round(days)} ${Math.round(days) === 1 ? 'dia' : 'dias'}`;
   const months = days / 30;
-  if (months < 12) return `${months.toFixed(1).replace('.0', '')} m`;
-  return `${(days / 365).toFixed(1).replace('.0', '')} ano`;
+  if (months < 12) {
+    const mVal = Number(months.toFixed(1));
+    const mStr = mVal.toFixed(1).replace('.0', '');
+    return `${mStr} ${mVal === 1 ? 'mês' : 'meses'}`;
+  }
+  const yVal = Number((days / 365).toFixed(1));
+  const yStr = yVal.toFixed(1).replace('.0', '');
+  return `${yStr} ${yVal === 1 ? 'ano' : 'anos'}`;
 }
 
 export function scheduleCard(card: SRSCard, rating: Rating, now = new Date()): ScheduledOutcome {

@@ -12,7 +12,17 @@ import {
   FileText,
   ArrowRight
 } from 'lucide-react';
-import type { AppState } from '../types';
+import type { AppState, LexiconStatus } from '../types';
+
+const LEX_STATUS_PT: Record<LexiconStatus, string> = {
+  unknown: 'Desconhecida',
+  encountered: 'Encontrada',
+  learning: 'Em aprendizado',
+  familiar: 'Familiar',
+  consolidated: 'Consolidada',
+  needs_review: 'Precisa revisar',
+  ignored: 'Ignorada'
+};
 import { WEEKS } from '../data/curriculum';
 import { SKILL_TREE } from '../data/skills';
 import { GRADED_READINGS } from '../data/readings';
@@ -81,7 +91,8 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
       if (out.length >= 6) break;
     }
 
-    // 2. Habilidades da árvore
+    // 2. Habilidades da árvore (máx 4 por grupo para não sufocar Anki/Dicionário/Imersão)
+    let skCount = 0;
     for (const sk of SKILL_TREE) {
       if (`${sk.name} ${sk.category} ${sk.explanation} ${sk.level}`.toLocaleLowerCase('pt-BR').includes(q)) {
         out.push({
@@ -91,10 +102,13 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
           sub: sk.explanation,
           target: { kind: 'skill', skillId: sk.id }
         });
+        skCount++;
+        if (skCount >= 4) break;
       }
     }
 
     // 3. Comparações gramaticais
+    let cmpCount = 0;
     for (const c of GRAMMAR_COMPARISONS) {
       if (`${c.title} ${c.keyRule} ${c.brazilianTrap}`.toLocaleLowerCase('pt-BR').includes(q)) {
         out.push({
@@ -104,10 +118,13 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
           sub: c.keyRule,
           target: { kind: 'grammar' }
         });
+        cmpCount++;
+        if (cmpCount >= 4) break;
       }
     }
 
     // 4. Textos do Leitor
+    let rdCount = 0;
     for (const r of GRADED_READINGS) {
       if (`${r.title} ${r.theme} ${r.category} ${r.keywords.join(' ')}`.toLocaleLowerCase('pt-BR').includes(q)) {
         out.push({
@@ -117,10 +134,13 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
           sub: `${r.category} — ${r.theme}`,
           target: { kind: 'reading', textId: r.id }
         });
+        rdCount++;
+        if (rdCount >= 4) break;
       }
     }
 
     // 5. Cenas de legenda
+    let subCount = 0;
     for (const sc of SUBTITLE_SCENES) {
       if (`${sc.title} ${sc.genre} ${sc.level}`.toLocaleLowerCase('pt-BR').includes(q)) {
         out.push({
@@ -130,6 +150,8 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
           sub: `${sc.genre} · ${sc.lines.length} falas`,
           target: { kind: 'subtitle', sceneId: sc.id }
         });
+        subCount++;
+        if (subCount >= 4) break;
       }
     }
 
@@ -145,7 +167,7 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
           target: { kind: 'vocab_anki', query: c.term }
         });
         cardCount++;
-        if (cardCount >= 6) break;
+        if (cardCount >= 5) break;
       }
     }
 
@@ -157,7 +179,7 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
           id: `lex-${entry.word}`,
           group: 'Dicionário',
           title: entry.display,
-          sub: entry.meaning || `Status: ${entry.status}`,
+          sub: entry.meaning || `Status: ${LEX_STATUS_PT[entry.status] || entry.status}`,
           target: { kind: 'vocab_dict', query: entry.display }
         });
         lexCount++;
@@ -182,6 +204,7 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
     }
 
     // 9. Registros de Minha Imersão
+    let immCount = 0;
     for (const im of state.immersionLog || []) {
       if (`${im.title} ${im.notes || ''}`.toLocaleLowerCase('pt-BR').includes(q)) {
         out.push({
@@ -191,10 +214,13 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
           sub: `${im.category} · ${im.level} · ${im.minutesLogged} min`,
           target: { kind: 'immersion_lib' }
         });
+        immCount++;
+        if (immCount >= 4) break;
       }
     }
 
     // 10. Anotações de sessões
+    let noteCount = 0;
     for (const [sid, note] of Object.entries(state.notes || {})) {
       if (note && note.toLocaleLowerCase('pt-BR').includes(q)) {
         out.push({
@@ -204,10 +230,12 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
           sub: note.slice(0, 95),
           target: { kind: 'session', sessionId: sid }
         });
+        noteCount++;
+        if (noteCount >= 4) break;
       }
     }
 
-    return out.slice(0, 32);
+    return out.slice(0, 36);
   }, [query, state]);
 
   if (!open) return null;

@@ -38,23 +38,6 @@ export function getSavedSupabaseConfig(): SupabaseConfig | null {
   return null;
 }
 
-export function saveSupabaseConfig(cfg: SupabaseConfig | null): void {
-  if (!cfg) {
-    localStorage.removeItem(CONFIG_KEY);
-    cachedClient = null;
-    return;
-  }
-  localStorage.setItem(
-    CONFIG_KEY,
-    JSON.stringify({
-      url: cfg.url.trim(),
-      anonKey: cfg.anonKey.trim(),
-      syncSecret: cfg.syncSecret.trim()
-    })
-  );
-  cachedClient = null;
-}
-
 let cachedClient: SupabaseClient | null = null;
 
 export function getSupabaseClient(): { client: SupabaseClient; secret: string } | null {

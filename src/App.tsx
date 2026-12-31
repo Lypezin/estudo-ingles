@@ -22,7 +22,7 @@ import { SKILL_TREE } from './data/skills';
 import { evaluateAllSkills } from './lib/adaptive';
 import { isCardDue } from './lib/fsrs';
 import { analyzeScheduleForToday } from './lib/timezone';
-import { formatClock } from './lib/utils';
+import { formatClock, playGentleChime } from './lib/utils';
 import { getTimerElapsedSec, useLexisStore } from './store/useLexisStore';
 import { TodayCockpit } from './components/TodayCockpit';
 import type { LearnSubView } from './components/LearnHub';
@@ -104,13 +104,53 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Ticker para a pílula global do cronômetro na barra superior
+  // Ticker global + alerta sonoro/notificação local e pausa automática ao zerar (funciona em qualquer aba!)
   const [timerNow, setTimerNow] = useState(() => Date.now());
+  const chimeFiredForRef = useRef<string | null>(null);
   useEffect(() => {
     if (!state.activeTimer?.startedAt) return;
+    setTimerNow(Date.now());
     const id = window.setInterval(() => setTimerNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [state.activeTimer?.startedAt]);
+
+  useEffect(() => {
+    const t = state.activeTimer;
+    if (!t || !t.startedAt) return;
+    const elapsed = getTimerElapsedSec(t, timerNow);
+    const remaining = t.durationSec - elapsed;
+    const key = `${t.sessionId}:${t.stageId}:${t.startedAt}`;
+    if (remaining <= 0 && chimeFiredForRef.current !== key) {
+      chimeFiredForRef.current = key;
+      playGentleChime();
+      store.pauseGlobalTimer();
+      store.notify(`Etapa concluída: ${t.label}.`);
+      if (
+        state.settings.notificationsEnabled &&
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        Notification.permission === 'granted'
+      ) {
+        try {
+          new Notification('Inglês 2027 — Etapa concluída', {
+            body: `${t.label} finalizada. Pronto para avançar no estudo guiado.`
+          });
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, [state.activeTimer, state.settings.notificationsEnabled, store, timerNow]);
+
+  // Trava scroll da página enquanto modais de busca/configurações estão abertos
+  useEffect(() => {
+    if (!searchOpen && !settingsOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [searchOpen, settingsOpen]);
 
   const currentSession = SESSION_BY_ID[selectedSessionId] || SESSIONS[0];
   const currentLevel: CefrLevel = WEEKS[currentSession.week]?.tier || 'A1';
@@ -130,6 +170,30 @@ export function App() {
   );
 
   const goTop = () => window.scrollTo({ top: 0, behavior: 'smooth' });
+
+  // Limpa filtros transitórios de deep-link ao navegar diretamente pelas abas principais
+  const handleSelectMainTab = (nextTab: NavTab) => {
+    setDeepLink((d) => {
+      const hasTransient =
+        Boolean(d.vocabSearch) ||
+        Boolean(d.practiceSkill) ||
+        d.practiceWeek !== undefined ||
+        Boolean(d.immersionTextId) ||
+        Boolean(d.immersionSceneId);
+      if (!hasTransient) return d;
+      return {
+        ...d,
+        tick: d.tick + 1,
+        vocabSearch: undefined,
+        practiceSkill: undefined,
+        practiceWeek: undefined,
+        immersionTextId: undefined,
+        immersionSceneId: undefined
+      };
+    });
+    setTab(nextTab);
+    goTop();
+  };
 
   const openSession = (id: string) => {
     userPickedSessionRef.current = true;
@@ -290,14 +354,23 @@ export function App() {
           immersion: { label: 'Immersion', short: 'Media' },
           progress: { label: 'Progress', short: 'Progress' }
         }
-      : {
-          today: { label: 'Hoje', short: 'Hoje' },
-          learn: { label: 'Aprender', short: 'Aprender' },
-          practice: { label: 'Praticar', short: 'Praticar' },
-          vocab: { label: 'Vocabulário', short: 'Vocab' },
-          immersion: { label: 'Imersão', short: 'Imersão' },
-          progress: { label: 'Evolução', short: 'Evolução' }
-        };
+      : lang === 'pt_reduced'
+        ? {
+            today: { label: 'Hoje', short: 'Hoje' },
+            learn: { label: 'Trilha', short: 'Trilha' },
+            practice: { label: 'Treino', short: 'Treino' },
+            vocab: { label: 'Vocab', short: 'Vocab' },
+            immersion: { label: 'Mídia', short: 'Mídia' },
+            progress: { label: 'Painel', short: 'Painel' }
+          }
+        : {
+            today: { label: 'Hoje', short: 'Hoje' },
+            learn: { label: 'Aprender', short: 'Aprender' },
+            practice: { label: 'Praticar', short: 'Praticar' },
+            vocab: { label: 'Vocabulário', short: 'Vocab' },
+            immersion: { label: 'Imersão', short: 'Imersão' },
+            progress: { label: 'Evolução', short: 'Evolução' }
+          };
 
   const navItems: { id: NavTab; label: string; short: string; icon: typeof Compass; pill?: string; hot?: boolean }[] = [
     { id: 'today', ...navLabels.today, icon: Compass },
@@ -325,7 +398,7 @@ export function App() {
       {/* BARRA SUPERIOR LIMPA + CRONÔMETRO GLOBAL + BUSCA + CONFIG */}
       <header className="studio-nav">
         <div className="studio-nav-inner">
-          <button className="studio-brand" onClick={() => setTab('today')}>
+          <button className="studio-brand" onClick={() => handleSelectMainTab('today')}>
             <span className="brand-mark">EN</span>
             <span>
               <span className="brand-name">Inglês 2027</span>
@@ -340,7 +413,7 @@ export function App() {
                 <button
                   key={item.id}
                   className={`nav-pill-btn ${tab === item.id ? 'active' : ''}`}
-                  onClick={() => setTab(item.id)}
+                  onClick={() => handleSelectMainTab(item.id)}
                 >
                   <Icon size={15} />
                   <span>{item.label}</span>
@@ -367,7 +440,7 @@ export function App() {
                 {!activeTimer.startedAt && (
                   <button
                     className="global-timer-close"
-                    onClick={store.clearGlobalTimer}
+                    onClick={store.resetGlobalTimer}
                     aria-label="Fechar cronômetro"
                     title="Fechar cronômetro"
                   >
@@ -574,6 +647,7 @@ export function App() {
               onOpenDiagnostic={openDiagnostic}
               onOpenMonthlyAssessment={openMonthlyAssessment}
               onOpenSkillPractice={openSkillPractice}
+              onNotify={store.notify}
             />
           )}
 
@@ -608,8 +682,11 @@ export function App() {
         {navItems.map((item) => {
           const Icon = item.icon;
           return (
-            <button key={item.id} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)}>
-              <Icon size={17} />
+            <button key={item.id} className={tab === item.id ? 'active' : ''} onClick={() => handleSelectMainTab(item.id)}>
+              <span className="mobile-nav-icon-wrap">
+                <Icon size={17} />
+                {item.hot && <span className="mobile-nav-badge" aria-hidden="true" />}
+              </span>
               <span>{item.short}</span>
             </button>
           );

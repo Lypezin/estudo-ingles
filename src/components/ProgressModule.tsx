@@ -45,6 +45,15 @@ const SKILL_BORDER_COLOR: Record<SkillStatus, string> = {
   needs_review: 'var(--err)'
 };
 
+const SKILL_STATUS_PT: Record<SkillStatus, string> = {
+  not_started: 'Não iniciada',
+  introduced: 'Introduzida',
+  learning: 'Em aprendizado',
+  consolidating: 'Em consolidação',
+  mastered: 'Dominada',
+  needs_review: 'Precisa revisar'
+};
+
 export function ProgressModule({
   state,
   skillProgress,
@@ -175,6 +184,7 @@ export function ProgressModule({
     } else if (
       (b2C1SkillsMastered >= 4 && consolidatedVocab >= 600 && (avgReadComp === null || avgReadComp >= 75)) ||
       latestAssessment?.estimatedLevel === 'B2' ||
+      latestAssessment?.estimatedLevel === 'C1' ||
       latestPlacement?.level === 'B2' ||
       latestPlacement?.level === 'C1'
     ) {
@@ -252,16 +262,16 @@ export function ProgressModule({
 
   // Mapa de calor dos últimos 364 dias (America/Sao_Paulo)
   const heatmapCols = useMemo(() => {
-    const today = new Date(`${todayIso}T12:00:00-03:00`);
-    const start = new Date(today);
-    start.setDate(start.getDate() - 363);
+    const todayUtc = new Date(`${todayIso}T12:00:00Z`);
+    const start = new Date(todayUtc);
+    start.setUTCDate(start.getUTCDate() - 363);
     const cols: { date: string; level: number; tip: string }[][] = [];
     let curCol: { date: string; level: number; tip: string }[] = [];
 
     for (let i = 0; i < 364; i++) {
       const d = new Date(start);
-      d.setDate(start.getDate() + i);
-      const iso = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      d.setUTCDate(start.getUTCDate() + i);
+      const iso = d.toISOString().slice(0, 10);
       const act = state.activity[iso];
       const totalMin = (act?.studyMin || 0) + (act?.immersionMin || 0) + (act?.reviews || 0) * 0.5;
       const lvl = totalMin >= 90 ? 4 : totalMin >= 55 ? 3 : totalMin >= 20 ? 2 : totalMin > 0 ? 1 : 0;
@@ -498,7 +508,7 @@ export function ProgressModule({
                           borderColor: SKILL_BORDER_COLOR[st]
                         }}
                         onClick={() => onOpenSkillPractice(sk.id)}
-                        title={`${sk.name} · ${st} · ${acc}%`}
+                        title={`${sk.name} · ${SKILL_STATUS_PT[st]} · ${acc}%`}
                       >
                         <span>{sk.name}</span>
                         {skillProgress[sk.id]?.attempts > 0 && (
@@ -522,7 +532,7 @@ export function ProgressModule({
             <h3 style={{ fontSize: 19, marginTop: 2 }}>Conquistas</h3>
           </div>
           <span className="badge b-neutral">
-            {metrics.achievements.filter((m) => m.unlocked).length} / {metrics.achievements.length} desbloqueados
+            {metrics.achievements.filter((m) => m.unlocked).length} / {metrics.achievements.length} desbloqueadas
           </span>
         </div>
         <div className="milestone-grid">

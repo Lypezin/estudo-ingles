@@ -4,18 +4,13 @@ export function pad(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-export function todayISO(): string {
-  return saoPauloTodayISO();
-}
-
-export function isoToLocalDay(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return saoPauloTodayISO(d);
+export function plural(count: number, singular: string, pluralForm: string): string {
+  return `${count} ${count === 1 ? singular : pluralForm}`;
 }
 
 /**
- * Calcula sequência de dias ativos protegendo os dias de descanso configurados (domingo = 0 por padrão).
+ * Calcula sequência de dias ativos protegendo os dias de descanso configurados (domingo = 0 por padrão),
+ * sempre no calendário de America/Sao_Paulo independente do fuso do dispositivo.
  */
 export function computeStudyStreak(
   activity: Record<string, { studyMin?: number; immersionMin?: number; reviews?: number; wordsRead?: number; exercisesDone?: number }>,
@@ -34,37 +29,37 @@ export function computeStudyStreak(
   };
 
   const todayKey = saoPauloTodayISO(now);
-  const today = new Date(`${todayKey}T12:00:00-03:00`);
+  const todayUtc = new Date(`${todayKey}T12:00:00Z`);
   const todayAct = activity[todayKey];
   const todayMin = (todayAct?.studyMin || 0) + (todayAct?.immersionMin || 0);
 
   let current = 0;
-  const cursor = new Date(today);
+  const cursor = new Date(todayUtc);
   if (!isActive(todayKey)) {
-    cursor.setDate(cursor.getDate() - 1);
+    cursor.setUTCDate(cursor.getUTCDate() - 1);
   }
   for (let i = 0; i < 400; i++) {
-    const iso = `${cursor.getFullYear()}-${pad(cursor.getMonth() + 1)}-${pad(cursor.getDate())}`;
+    const iso = cursor.toISOString().slice(0, 10);
     if (isActive(iso)) {
       current++;
-    } else if (!restDays.includes(cursor.getDay())) {
+    } else if (!restDays.includes(cursor.getUTCDay())) {
       break;
     }
-    cursor.setDate(cursor.getDate() - 1);
+    cursor.setUTCDate(cursor.getUTCDate() - 1);
   }
 
   let longest = 0;
   let run = 0;
-  const start = new Date(today);
-  start.setDate(start.getDate() - 399);
+  const start = new Date(todayUtc);
+  start.setUTCDate(start.getUTCDate() - 399);
   for (let i = 0; i < 400; i++) {
     const d = new Date(start);
-    d.setDate(start.getDate() + i);
-    const iso = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    d.setUTCDate(start.getUTCDate() + i);
+    const iso = d.toISOString().slice(0, 10);
     if (isActive(iso)) {
       run++;
       if (run > longest) longest = run;
-    } else if (!restDays.includes(d.getDay())) {
+    } else if (!restDays.includes(d.getUTCDay())) {
       run = 0;
     }
   }

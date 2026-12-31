@@ -4,6 +4,7 @@ import { buildStructuredAssessment, EXERCISE_BANK } from '../data/exercises/bank
 import { DIAGNOSTIC_QUESTIONS } from '../data/exercises/diagnostic';
 import { GAME_LAB_SCENARIOS } from '../data/gameLab';
 import { GRAMMAR_COMPARISONS } from '../data/grammarComparisons';
+import { MEDIA_CATALOG, PLACEMENT_QUESTIONS } from '../data/immersionGuide';
 import { getDeepLessonForWeek } from '../data/lessons';
 import { SUBTITLE_SCENES } from '../data/readerLibrary';
 import { GRADED_READINGS } from '../data/readings';
@@ -109,6 +110,27 @@ describe('Validador de Integridade dos Conteúdos Educacionais (Seção 33)', ()
       ...EXPANDED_VOCAB_PACKS.flatMap((p) => p.cards)
     ];
     expect(allCards.length).toBeGreaterThanOrEqual(270);
+
+    // Garante zero termos duplicados entre starter decks e pacotes extras
+    const seenTerms = new Set<string>();
+    const dupTerms: string[] = [];
+    for (const c of allCards) {
+      const key = c.term.trim().toLowerCase();
+      if (seenTerms.has(key)) dupTerms.push(c.term);
+      seenTerms.add(key);
+    }
+    expect(dupTerms, `Termos duplicados no vocabulário: ${dupTerms.join(', ')}`).toEqual([]);
+
+    // Garante cobertura de mídia em todos os 5 níveis x 4 formatos e distribuição balanceada em PLACEMENT_QUESTIONS
+    for (const lv of ['A1', 'A2', 'B1', 'B2', 'C1'] as const) {
+      for (const kind of ['Filme', 'Série', 'Jogo', 'YouTube & Leitura'] as const) {
+        expect(
+          MEDIA_CATALOG.some((m) => m.level === lv && m.kind === kind),
+          `Catálogo sem item de ${kind} para nível ${lv}`
+        ).toBe(true);
+      }
+    }
+    expect(new Set(PLACEMENT_QUESTIONS.map((q) => q.a)).size).toBeGreaterThanOrEqual(3);
 
     const bySkill = new Map<string, number>();
     for (const q of EXERCISE_BANK) {
