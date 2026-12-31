@@ -1,17 +1,37 @@
 import type { ParsedEpubBook } from './epubParser';
 
 const DB_NAME = 'ingles2027_idb_v1';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_EPUB_BOOKS = 'epub_books';
+const STORE_ARCHIVE = 'archive_records';
 
 const LOOKUP_CACHE_KEY = 'ingles2027_lookup_cache_v1';
 const TRANSLATE_CACHE_KEY = 'ingles2027_translate_cache_v1';
+
+export type ArchiveBucket =
+  | 'activityEvents'
+  | 'exerciseAttempts'
+  | 'reviewLogs'
+  | 'readingHistory'
+  | 'subtitleHistory'
+  | 'listeningHistory'
+  | 'quickInbox'
+  | 'savedTexts';
+
+export interface ArchivedRecordRow {
+  id: string; // `${bucket}::${recordId}`
+  bucket: ArchiveBucket;
+  recordId: string;
+  at: string;
+  payload: unknown;
+}
 
 export interface OfflineStorageStats {
   localStorageKb: number;
   cacheEntries: number;
   epubCount: number;
   epubChapters: number;
+  archivedRecordsCount?: number;
 }
 
 function openLocalDb(): Promise<IDBDatabase | null> {
@@ -27,6 +47,10 @@ function openLocalDb(): Promise<IDBDatabase | null> {
         const db = req.result;
         if (!db.objectStoreNames.contains(STORE_EPUB_BOOKS)) {
           db.createObjectStore(STORE_EPUB_BOOKS, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(STORE_ARCHIVE)) {
+          const arch = db.createObjectStore(STORE_ARCHIVE, { keyPath: 'id' });
+          arch.createIndex('by_bucket', 'bucket', { unique: false });
         }
       };
 
@@ -137,6 +161,154 @@ export async function deleteEpubBook(id: string): Promise<void> {
   });
 }
 
+// =============================================================================
+// ARQUIVAMENTO DE HISTÓRICO EM INDEXEDDB (SEÇÃO 7.7 — SEM PERDA SILENCIOSA)
+// =============================================================================
+export async function restoreArchivedRows(rows: ArchivedRecordRow[]): Promise<number> {
+  if (!rows.length) return 0;
+  const db = await openLocalDb();
+  if (!db) return 0;
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_ARCHIVE, 'readwrite');
+      const store = tx.objectStore(STORE_ARCHIVE);
+      let written = 0;
+      for (const row of rows) {
+        if (!row || typeof row.id !== 'string' || typeof row.bucket !== 'string') continue;
+        store.put(row);
+        written++;
+      }
+      tx.oncomplete = () => {
+        db.close();
+        resolve(written);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(0);
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve(0);
+      };
+    } catch {
+      try {
+        db.close();
+      } catch {
+        // ignore
+      }
+      resolve(0);
+    }
+  });
+}
+
+export async function archiveRecordsBatch<T extends { id?: string; at?: string; endedAt?: string; createdAt?: string; date?: string }>(
+  bucket: ArchiveBucket,
+  records: T[]
+): Promise<number> {
+  if (!records.length) return 0;
+  const db = await openLocalDb();
+  if (!db) return 0;
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_ARCHIVE, 'readwrite');
+      const store = tx.objectStore(STORE_ARCHIVE);
+      let written = 0;
+      for (let i = 0; i < records.length; i++) {
+        const rec = records[i];
+        const recordId = rec.id || `${bucket}-${rec.at || rec.endedAt || rec.createdAt || rec.date || i}-${i}`;
+        const row: ArchivedRecordRow = {
+          id: `${bucket}::${recordId}`,
+          bucket,
+          recordId,
+          at: rec.at || rec.endedAt || rec.createdAt || rec.date || new Date().toISOString(),
+          payload: rec
+        };
+        store.put(row);
+        written++;
+      }
+      tx.oncomplete = () => {
+        db.close();
+        resolve(written);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(0);
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve(0);
+      };
+    } catch {
+      try {
+        db.close();
+      } catch {
+        // ignore
+      }
+      resolve(0);
+    }
+  });
+}
+
+export async function listArchivedRecords(bucket?: ArchiveBucket): Promise<ArchivedRecordRow[]> {
+  const db = await openLocalDb();
+  if (!db) return [];
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_ARCHIVE, 'readonly');
+      const store = tx.objectStore(STORE_ARCHIVE);
+      const req = bucket ? store.index('by_bucket').getAll(bucket) : store.getAll();
+      req.onsuccess = () => {
+        const rows = Array.isArray(req.result) ? (req.result as ArchivedRecordRow[]) : [];
+        rows.sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+        db.close();
+        resolve(rows);
+      };
+      req.onerror = () => {
+        db.close();
+        resolve([]);
+      };
+    } catch {
+      try {
+        db.close();
+      } catch {
+        // ignore
+      }
+      resolve([]);
+    }
+  });
+}
+
+export async function countArchivedRecords(): Promise<number> {
+  const db = await openLocalDb();
+  if (!db) return 0;
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_ARCHIVE, 'readonly');
+      const req = tx.objectStore(STORE_ARCHIVE).count();
+      req.onsuccess = () => {
+        const total = typeof req.result === 'number' ? req.result : 0;
+        db.close();
+        resolve(total);
+      };
+      req.onerror = () => {
+        db.close();
+        resolve(0);
+      };
+    } catch {
+      try {
+        db.close();
+      } catch {
+        // ignore
+      }
+      resolve(0);
+    }
+  });
+}
+
 function countJsonObjectEntries(storageKey: string): number {
   try {
     if (typeof localStorage === 'undefined') return 0;
@@ -160,7 +332,6 @@ function computeLocalStorageKb(): number {
       const key = localStorage.key(i);
       if (key === null) continue;
       const val = localStorage.getItem(key) || '';
-      // UTF-16 code units (2 bytes/char) usados na cota do localStorage dos navegadores
       totalBytes += (key.length + val.length) * 2;
     }
     return Math.round((totalBytes / 1024) * 10) / 10;
@@ -174,7 +345,10 @@ export async function getStorageStats(): Promise<OfflineStorageStats> {
   const cacheEntries =
     countJsonObjectEntries(LOOKUP_CACHE_KEY) + countJsonObjectEntries(TRANSLATE_CACHE_KEY);
 
-  const books = await listSavedEpubBooks();
+  const [books, archivedRecordsCount] = await Promise.all([
+    listSavedEpubBooks(),
+    countArchivedRecords()
+  ]);
   const epubCount = books.length;
   const epubChapters = books.reduce((sum, b) => sum + (b.chapters?.length || 0), 0);
 
@@ -182,7 +356,8 @@ export async function getStorageStats(): Promise<OfflineStorageStats> {
     localStorageKb,
     cacheEntries,
     epubCount,
-    epubChapters
+    epubChapters,
+    archivedRecordsCount
   };
 }
 

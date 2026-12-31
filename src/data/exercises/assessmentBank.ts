@@ -1,4 +1,4 @@
-import type { CefrLevel } from '../../types';
+import type { AssessmentEvidenceStatus, CefrLevel } from '../../types';
 import {
   ASSESSMENT_MONTHS_1_TO_6,
   hydrateAssessmentItems,
@@ -587,36 +587,191 @@ export function buildStructuredAssessment(
   return { title, targetLevel, form, items };
 }
 
+export interface AssessmentClassificationOptions {
+  answeredCount?: number;
+  totalCount?: number;
+  byArea?: Record<string, { correct: number; total: number }>;
+  byLevel?: Partial<Record<CefrLevel, { correct: number; total: number }>>;
+  priorDemonstratedLevel?: CefrLevel | null;
+  isRetest?: boolean;
+}
+
+export interface AssessmentClassificationResult {
+  demonstratedLevel: CefrLevel | null;
+  consolidatingLevel: CefrLevel | null;
+  recommendedNextLevel: CefrLevel;
+  evidenceStatus: AssessmentEvidenceStatus;
+  limitationNote: string;
+}
+
 /**
- * Classificação rigorosa pós-avaliação (Seção 6.6):
- * Separa nível demonstrado, em consolidação e próximo recomendado sem inflar nível acima do alvo avaliado.
+ * Classificação estritamente baseada em evidências (Seção 7.1):
+ * - NUNCA promove ou atribui nível inferior não demonstrado (ex.: 0% em C1 JAMAIS retorna B2!).
+ * - Exige participação mínima (>= 50% respondidas) para gerar classificação válida.
+ * - Detecta desempenho irregular (uma competência alta com outra crítica < 40%) sem declarar domínio pleno.
+ * - Preserva evidência histórica anterior sem promoção artificial em caso de falha ou reteste parcial.
  */
 export function classifyAssessmentPerformance(
   targetLevel: CefrLevel,
-  pct: number
-): {
-  demonstratedLevel: CefrLevel;
-  consolidatingLevel: CefrLevel;
-  recommendedNextLevel: CefrLevel;
-} {
-  const idx = LEVEL_ORDER.indexOf(targetLevel);
-  if (pct >= 80) {
+  pct: number,
+  options: AssessmentClassificationOptions = {}
+): AssessmentClassificationResult {
+  const {
+    answeredCount,
+    totalCount,
+    byArea,
+    byLevel,
+    priorDemonstratedLevel = null,
+    isRetest = false
+  } = options;
+
+  const targetIdx = LEVEL_ORDER.indexOf(targetLevel);
+  const safePct = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
+
+  // 1. Avaliação parcialmente respondida (< 50% das questões) ou 0 questões
+  if (
+    (totalCount !== undefined && totalCount <= 0) ||
+    (answeredCount !== undefined && totalCount !== undefined && answeredCount < Math.ceil(totalCount * 0.5))
+  ) {
     return {
-      demonstratedLevel: targetLevel,
-      consolidatingLevel: targetLevel,
-      recommendedNextLevel: LEVEL_ORDER[Math.min(LEVEL_ORDER.length - 1, idx + 1)]
+      demonstratedLevel: priorDemonstratedLevel,
+      consolidatingLevel: priorDemonstratedLevel,
+      recommendedNextLevel: priorDemonstratedLevel
+        ? LEVEL_ORDER[Math.min(LEVEL_ORDER.length - 1, LEVEL_ORDER.indexOf(priorDemonstratedLevel) + 1)]
+        : 'A1',
+      evidenceStatus: 'insufficient',
+      limitationNote:
+        'Avaliação respondida parcialmente — não há evidência suficiente para classificar o nível atual.'
     };
   }
-  if (pct >= 60) {
+
+  // 2. Avaliação multinível com evidência separada por faixa CEFR (ex.: Final / Diagnóstico)
+  if (byLevel) {
+    const testedLevels = LEVEL_ORDER.filter((lv) => (byLevel[lv]?.total || 0) > 0);
+    if (testedLevels.length >= 2) {
+      let proven: CefrLevel | null = null;
+      let highestAttemptedPass: CefrLevel | null = null;
+      let lowerFloorBroken = false;
+
+      for (const lv of testedLevels) {
+        const stats = byLevel[lv]!;
+        const lvPct = Math.round((stats.correct / stats.total) * 100);
+        if (lvPct >= 75 && !lowerFloorBroken) {
+          proven = lv;
+          highestAttemptedPass = lv;
+        } else if (lvPct < 60) {
+          lowerFloorBroken = true;
+        } else if (lvPct >= 60 && !highestAttemptedPass) {
+          highestAttemptedPass = lv;
+        }
+      }
+
+      if (!proven && safePct === 0) {
+        return {
+          demonstratedLevel: priorDemonstratedLevel,
+          consolidatingLevel: priorDemonstratedLevel,
+          recommendedNextLevel: priorDemonstratedLevel
+            ? LEVEL_ORDER[Math.min(LEVEL_ORDER.length - 1, LEVEL_ORDER.indexOf(priorDemonstratedLevel) + 1)]
+            : 'A1',
+          evidenceStatus: 'insufficient',
+          limitationNote:
+            'Nenhuma resposta correta registrada. Não é possível demonstrar nível acima da base inicial.'
+        };
+      }
+
+      const effectiveDemo =
+        proven && priorDemonstratedLevel
+          ? LEVEL_ORDER[Math.max(LEVEL_ORDER.indexOf(proven), LEVEL_ORDER.indexOf(priorDemonstratedLevel))]
+          : proven || priorDemonstratedLevel;
+
+      const cons = proven
+        ? proven
+        : highestAttemptedPass || (testedLevels[0] ?? 'A1');
+      const nextIdx = effectiveDemo
+        ? Math.min(LEVEL_ORDER.length - 1, LEVEL_ORDER.indexOf(effectiveDemo) + 1)
+        : Math.min(LEVEL_ORDER.length - 1, LEVEL_ORDER.indexOf(cons));
+
+      return {
+        demonstratedLevel: effectiveDemo,
+        consolidatingLevel: cons,
+        recommendedNextLevel: LEVEL_ORDER[nextIdx],
+        evidenceStatus: proven ? 'sufficient' : 'insufficient',
+        limitationNote: proven
+          ? isRetest
+            ? `Nível ${proven} confirmado em reteste. Estimativa pedagógica interna (não é certificação oficial CEFR).`
+            : `Evidência consistente até ${proven} nas faixas avaliadas.`
+          : 'Acertos concentrados apenas em faixas iniciais ou abaixo do critério de 75%.'
+      };
+    }
+  }
+
+  // 3. Verifica irregularidade forte por competência (ex.: 100% em Vocabulário e 0% em Gramática/Leitura)
+  const areaPcts = byArea
+    ? Object.entries(byArea)
+        .filter(([, st]) => st.total > 0)
+        .map(([area, st]) => ({ area, pct: Math.round((st.correct / st.total) * 100) }))
+    : [];
+  const weakAreas = areaPcts.filter((a) => a.pct < 40);
+  const strongAreas = areaPcts.filter((a) => a.pct >= 80);
+  const isIrregular = areaPcts.length >= 2 && strongAreas.length >= 1 && weakAreas.length >= 1;
+
+  // 4. Desempenho zero ou abaixo de 60% no nível alvo: NUNCA fabrica nível inferior!
+  if (safePct < 60) {
+    const nextRec: CefrLevel = priorDemonstratedLevel
+      ? LEVEL_ORDER[Math.min(LEVEL_ORDER.length - 1, LEVEL_ORDER.indexOf(priorDemonstratedLevel) + 1)]
+      : targetIdx === 0
+        ? 'A1'
+        : 'A1';
     return {
-      demonstratedLevel: LEVEL_ORDER[Math.max(0, idx - 1)],
-      consolidatingLevel: targetLevel,
-      recommendedNextLevel: targetLevel
+      demonstratedLevel: priorDemonstratedLevel,
+      consolidatingLevel: priorDemonstratedLevel,
+      recommendedNextLevel: nextRec,
+      evidenceStatus: isIrregular ? 'irregular' : 'insufficient',
+      limitationNote:
+        safePct === 0
+          ? `0% de acertos em ${targetLevel}: evidência insuficiente para demonstrar ${targetLevel} ou inferir níveis inferiores sem teste próprio.`
+          : `Desempenho abaixo de 60% em ${targetLevel} (${safePct}%): não comprova domínio em ${targetLevel} nem promove níveis anteriores.`
     };
   }
+
+  // 5. Entre 60% e 79% — em consolidação no nível alvo, sem promover domínio pleno
+  if (safePct < 80) {
+    return {
+      demonstratedLevel: priorDemonstratedLevel,
+      consolidatingLevel: targetLevel,
+      recommendedNextLevel: targetLevel,
+      evidenceStatus: isIrregular ? 'irregular' : 'sufficient',
+      limitationNote: isIrregular
+        ? `Desempenho irregular em ${targetLevel}: forte em ${strongAreas.map((a) => a.area).join(', ')}, mas crítico em ${weakAreas.map((a) => a.area).join(', ')}.`
+        : `Em consolidação no nível ${targetLevel} (${safePct}%). Reforce antes de avançar.`
+    };
+  }
+
+  // 6. >= 80%, mas com lacuna grave em uma área específica -> irregular (não promove domínio pleno ainda)
+  if (isIrregular) {
+    return {
+      demonstratedLevel: priorDemonstratedLevel,
+      consolidatingLevel: targetLevel,
+      recommendedNextLevel: targetLevel,
+      evidenceStatus: 'irregular',
+      limitationNote: `Média alta (${safePct}%), porém desempenho irregular: competência ${weakAreas.map((a) => a.area).join(', ')} abaixo de 40%.`
+    };
+  }
+
+  // 7. >= 80% equilibrado entre competências -> nível alvo demonstrado
+  const promotedDemo =
+    priorDemonstratedLevel && LEVEL_ORDER.indexOf(priorDemonstratedLevel) > targetIdx
+      ? priorDemonstratedLevel
+      : targetLevel;
+  const nextRec = LEVEL_ORDER[Math.min(LEVEL_ORDER.length - 1, LEVEL_ORDER.indexOf(promotedDemo) + 1)];
+
   return {
-    demonstratedLevel: LEVEL_ORDER[Math.max(0, idx - 1)],
-    consolidatingLevel: LEVEL_ORDER[Math.max(0, idx - 1)],
-    recommendedNextLevel: targetLevel
+    demonstratedLevel: promotedDemo,
+    consolidatingLevel: targetLevel,
+    recommendedNextLevel: nextRec,
+    evidenceStatus: 'sufficient',
+    limitationNote: isRetest
+      ? `Desempenho equilibrado em reteste (${safePct}%). Revalide em contextos inéditos ao longo do tempo.`
+      : `Evidência equilibrada em ${targetLevel} (${safePct}%). Estimativa interna sujeita à retenção ao longo do ano.`
   };
 }

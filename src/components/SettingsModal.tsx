@@ -27,11 +27,12 @@ import {
   parseAndPreviewBackup,
   type BackupPreview
 } from '../lib/syncMerge';
+import type { ArchivedRecordRow, OfflineStorageStats } from '../lib/localDb';
 import {
   clearOfflineLookupCache,
   getStorageStats,
-  listSavedEpubBooks,
-  type OfflineStorageStats
+  listArchivedRecords,
+  listSavedEpubBooks
 } from '../lib/localDb';
 import type { ParsedEpubBook } from '../lib/epubParser';
 import { downloadTextFile, speakEnglish } from '../lib/utils';
@@ -45,7 +46,12 @@ interface Props {
   onClose: () => void;
   onToggleTheme: () => void;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
-  onApplyBackupImport: (parsedState: Partial<AppState>, mode: 'merge' | 'replace', epubBooks?: ParsedEpubBook[]) => void;
+  onApplyBackupImport: (
+    parsedState: Partial<AppState>,
+    mode: 'merge' | 'replace',
+    epubBooks?: ParsedEpubBook[],
+    archivedRecords?: ArchivedRecordRow[]
+  ) => void;
   onRestorePreviousBackup?: () => void;
   onOpenDiagnostic?: () => void;
   onGoToday?: () => void;
@@ -81,7 +87,8 @@ export function SettingsModal({
     localStorageKb: 0,
     cacheEntries: 0,
     epubCount: 0,
-    epubChapters: 0
+    epubChapters: 0,
+    archivedRecordsCount: 0
   });
   const [loadingStorage, setLoadingStorage] = useState(false);
 
@@ -139,13 +146,13 @@ export function SettingsModal({
 
   const handleExportFullWithEpubs = async () => {
     try {
-      const epubs = await listSavedEpubBooks();
-      const json = buildBackupJson(state, epubs);
+      const [epubs, archived] = await Promise.all([listSavedEpubBooks(), listArchivedRecords()]);
+      const json = buildBackupJson(state, epubs, archived);
       const dateTag = saoPauloTodayISO();
-      downloadTextFile(json, `ingles-2027-backup-completo-epubs-${dateTag}.json`, 'application/json;charset=utf-8');
-      onNotify(`Backup completo exportado (+${epubs.length} livro(s) EPUB do IndexedDB).`);
+      downloadTextFile(json, `ingles-2027-backup-completo-idb-${dateTag}.json`, 'application/json;charset=utf-8');
+      onNotify(`Backup completo exportado (+${epubs.length} EPUB e +${archived.length} registro(s) arquivado(s)).`);
     } catch {
-      onNotify('Não foi possível ler os livros EPUB do IndexedDB.');
+      onNotify('Não foi possível ler os dados complementares do IndexedDB.');
     }
   };
 
@@ -479,9 +486,9 @@ export function SettingsModal({
               <button className="btn btn-primary btn-sm" onClick={handleExportJson}>
                 <Download size={14} /> Exportar Backup (.JSON)
               </button>
-              {storageStats.epubCount > 0 && (
+              {(storageStats.epubCount > 0 || (storageStats.archivedRecordsCount || 0) > 0) && (
                 <button className="btn btn-soft btn-sm" onClick={() => void handleExportFullWithEpubs()}>
-                  <Download size={14} /> Exportar Completo (+ {storageStats.epubCount} EPUB)
+                  <Download size={14} /> Exportar Completo (+{storageStats.epubCount} EPUB · +{storageStats.archivedRecordsCount || 0} arq.)
                 </button>
               )}
               <label className="btn btn-soft btn-sm" style={{ cursor: 'pointer' }}>
@@ -520,6 +527,7 @@ export function SettingsModal({
                 <div style={{ fontSize: 13, color: 'var(--ink-soft)', marginBottom: 10 }}>
                   Sessões concluídas: <b>{backupPreview.sessionsDone}</b> · Cartões Anki: <b>{backupPreview.cardsCount}</b> · Palavras no Dicionário: <b>{backupPreview.lexiconCount}</b> · Eventos de estudo: <b>{backupPreview.eventsCount}</b> · Tentativas: <b>{backupPreview.attemptsCount}</b> · Erros: <b>{backupPreview.errorsCount}</b> · Minha Imersão: <b>{backupPreview.immersionCount}</b>
                   {backupPreview.epubBooksCount > 0 ? <> · Livros EPUB: <b>{backupPreview.epubBooksCount}</b></> : null}
+                  {backupPreview.archivedCount > 0 ? <> · Arquivo histórico: <b>{backupPreview.archivedCount}</b></> : null}
                 </div>
                 {backupPreview.warnings.length > 0 && (
                   <div style={{ fontSize: 12, color: 'var(--gold)', marginBottom: 10 }}>
@@ -530,7 +538,7 @@ export function SettingsModal({
                   <button
                     className="btn btn-ok btn-sm"
                     onClick={() => {
-                      onApplyBackupImport(backupPreview.parsedState, 'merge', backupPreview.epubBooks);
+                      onApplyBackupImport(backupPreview.parsedState, 'merge', backupPreview.epubBooks, backupPreview.archivedRecords);
                       setBackupPreview(null);
                     }}
                   >
@@ -539,7 +547,7 @@ export function SettingsModal({
                   <button
                     className="btn btn-soft btn-sm"
                     onClick={() => {
-                      onApplyBackupImport(backupPreview.parsedState, 'replace', backupPreview.epubBooks);
+                      onApplyBackupImport(backupPreview.parsedState, 'replace', backupPreview.epubBooks, backupPreview.archivedRecords);
                       setBackupPreview(null);
                     }}
                   >
@@ -583,11 +591,11 @@ export function SettingsModal({
                 </div>
               </div>
               <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '9px 11px' }}>
-                <div className="kpi-label">Cache de dicionário</div>
+                <div className="kpi-label">Cache e arquivo histórico</div>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: 15, fontWeight: 700, marginTop: 2 }}>
-                  {loadingStorage ? '…' : `${storageStats.cacheEntries} entrada${storageStats.cacheEntries === 1 ? '' : 's'}`}
+                  {loadingStorage ? '…' : `${storageStats.cacheEntries} cache · ${storageStats.archivedRecordsCount || 0} arq.`}
                 </div>
-                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Consultas e traduções</div>
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Dicionário e registros antigos no IDB</div>
               </div>
             </div>
 

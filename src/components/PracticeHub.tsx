@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type {
   AppState,
+  AssessmentEvidenceStatus,
   CefrLevel,
   DeckName,
   ErrorCause,
@@ -67,6 +68,7 @@ interface Props {
     explanation: string;
   }) => void;
   onToggleErrorResolved: (questionId: string) => void;
+  onUpdateErrorCause?: (questionId: string, cause: ErrorCause) => void;
   onSavePlacement: (res: {
     level: CefrLevel;
     demonstratedLevel?: CefrLevel;
@@ -85,10 +87,14 @@ interface Props {
     score: number;
     total: number;
     pct: number;
-    estimatedLevel: CefrLevel;
-    demonstratedLevel?: CefrLevel;
-    consolidatingLevel?: CefrLevel;
+    answeredCount?: number;
+    isRetest?: boolean;
+    estimatedLevel: CefrLevel | null;
+    demonstratedLevel?: CefrLevel | null;
+    consolidatingLevel?: CefrLevel | null;
     recommendedNextLevel?: CefrLevel;
+    evidenceStatus?: AssessmentEvidenceStatus;
+    limitationNote?: string;
     byCategory: Record<string, { correct: number; total: number }>;
     weakSkills: string[];
     strongSkills: string[];
@@ -108,7 +114,14 @@ const CAUSE_LABELS: Record<ErrorCause, string> = {
   verb_tense: 'Tempo verbal',
   literal_translation: 'Tradução literal',
   detail_attention: 'Atenção a detalhe',
-  idiom: 'Expressão idiomática'
+  idiom: 'Expressão idiomática',
+  negation: 'Negação',
+  quantity: 'Quantidade',
+  pronoun_ref: 'Referência pronominal',
+  sarcasm: 'Sarcasmo / Ironia',
+  inference: 'Inferência',
+  phrasal_verb: 'Phrasal verb',
+  listening: 'Compreensão auditiva'
 };
 
 export function PracticeHub({
@@ -124,6 +137,7 @@ export function PracticeHub({
   initialAsmtPeriod = 1,
   onRecordAttempt,
   onToggleErrorResolved,
+  onUpdateErrorCause,
   onSavePlacement,
   onSaveAssessment,
   onOpenLessonWeek,
@@ -350,10 +364,13 @@ export function PracticeHub({
     score: number;
     total: number;
     pct: number;
-    level: CefrLevel;
-    demonstratedLevel: CefrLevel;
-    consolidatingLevel: CefrLevel;
+    level: CefrLevel | null;
+    demonstratedLevel: CefrLevel | null;
+    consolidatingLevel: CefrLevel | null;
     recommendedNextLevel: CefrLevel;
+    evidenceStatus?: AssessmentEvidenceStatus;
+    limitationNote?: string;
+    isRetest?: boolean;
     byCategory: Record<string, { correct: number; total: number }>;
     weakItems: string[];
     suggestedWeek: number;
@@ -374,9 +391,22 @@ export function PracticeHub({
   const structuredAsmt = useMemo(() => {
     if (asmtMode === 'monthly') return buildStructuredAssessment('monthly', safeAsmtPeriod, asmtForm);
     if (asmtMode === 'quarterly') return buildStructuredAssessment('quarterly', safeAsmtPeriod, asmtForm);
-    if (asmtMode === 'final') return buildStructuredAssessment('final', 1, 'A');
+    if (asmtMode === 'final') return buildStructuredAssessment('final', 1, asmtForm);
     return null;
   }, [asmtMode, safeAsmtPeriod, asmtForm]);
+
+  const currentPeriodKey =
+    asmtMode === 'final' ? 'final-2027' : asmtMode === 'monthly' || asmtMode === 'quarterly' ? `${asmtMode}-${safeAsmtPeriod}` : '';
+
+  const previousAttemptsForPeriod = useMemo(
+    () => (currentPeriodKey ? (state.assessments || []).filter((a) => a.periodKey === currentPeriodKey) : []),
+    [state.assessments, currentPeriodKey]
+  );
+
+  const alreadyTookExactForm = useMemo(
+    () => previousAttemptsForPeriod.some((a) => (a.form || 'A') === asmtForm),
+    [previousAttemptsForPeriod, asmtForm]
+  );
 
   const activeAsmtQuestions = useMemo(() => {
     const raw =
@@ -448,11 +478,15 @@ export function PracticeHub({
       });
     } else if (structuredAsmt) {
       let score = 0;
+      let answeredCount = 0;
       const byCategory: Record<string, { correct: number; total: number }> = {};
+      const byLevel: Partial<Record<CefrLevel, { correct: number; total: number }>> = {};
       const weakSet = new Set<string>();
       const strongSet = new Set<string>();
       for (const q of activeAsmtQuestions) {
-        const ok = asmtAnswers[q.id] === q.shuffledCorrect;
+        const picked = asmtAnswers[q.id];
+        if (picked !== undefined) answeredCount++;
+        const ok = picked === q.shuffledCorrect;
         if (ok) {
           score++;
           strongSet.add(q.skillId);
@@ -462,10 +496,37 @@ export function PracticeHub({
         if (!byCategory[q.area]) byCategory[q.area] = { correct: 0, total: 0 };
         byCategory[q.area].total++;
         if (ok) byCategory[q.area].correct++;
+
+        if (!byLevel[q.level]) byLevel[q.level] = { correct: 0, total: 0 };
+        byLevel[q.level]!.total++;
+        if (ok) byLevel[q.level]!.correct++;
       }
       const total = activeAsmtQuestions.length || 1;
       const pct = Math.round((score / total) * 100);
-      const cls = classifyAssessmentPerformance(structuredAsmt.targetLevel, pct);
+      const levelOrder: CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1'];
+      let priorDemonstratedLevel: CefrLevel | null = null;
+      for (const prev of state.assessments || []) {
+        if (prev.evidenceStatus === 'insufficient') continue;
+        const lv = prev.demonstratedLevel ?? prev.estimatedLevel;
+        if (lv && (!priorDemonstratedLevel || levelOrder.indexOf(lv) > levelOrder.indexOf(priorDemonstratedLevel))) {
+          priorDemonstratedLevel = lv;
+        }
+      }
+      if (!priorDemonstratedLevel && state.placement?.demonstratedLevel) {
+        priorDemonstratedLevel = state.placement.demonstratedLevel;
+      }
+
+      const periodKey = asmtMode === 'final' ? 'final-2027' : `${asmtMode}-${safeAsmtPeriod}`;
+      const isRetest = (state.assessments || []).some((a) => a.periodKey === periodKey);
+
+      const cls = classifyAssessmentPerformance(structuredAsmt.targetLevel, pct, {
+        answeredCount,
+        totalCount: total,
+        byArea: byCategory,
+        byLevel,
+        priorDemonstratedLevel,
+        isRetest
+      });
       const prevSameKind = (state.assessments || []).find((a) => a.kind === asmtMode);
       const suggestedWeek =
         asmtMode === 'final'
@@ -481,28 +542,30 @@ export function PracticeHub({
         demonstratedLevel: cls.demonstratedLevel,
         consolidatingLevel: cls.consolidatingLevel,
         recommendedNextLevel: cls.recommendedNextLevel,
+        evidenceStatus: cls.evidenceStatus,
+        limitationNote: cls.limitationNote,
+        isRetest,
         byCategory,
         weakItems: weakNames,
         suggestedWeek,
-        summary:
-          pct >= 80
-            ? `Domínio demonstrado em ${cls.demonstratedLevel} nas 4 áreas inéditas! Próximo alvo recomendado: ${cls.recommendedNextLevel}.`
-            : pct >= 60
-              ? `Em consolidação em ${cls.consolidatingLevel} (${pct}%). Reforce os pontos destacados antes de acelerar para ${cls.recommendedNextLevel}.`
-              : `Abaixo de 60% no bloco ${structuredAsmt.targetLevel} — nível demonstrado atual: ${cls.demonstratedLevel}. Reforce as habilidades sinalizadas abaixo.`,
+        summary: cls.limitationNote,
         prevPct: prevSameKind ? prevSameKind.pct : null
       });
       onSaveAssessment({
         kind: asmtMode,
-        periodKey: asmtMode === 'final' ? 'final-2027' : `${asmtMode}-${safeAsmtPeriod}`,
+        periodKey,
         form: structuredAsmt.form,
         score,
         total,
         pct,
+        answeredCount,
+        isRetest,
         estimatedLevel: cls.demonstratedLevel,
         demonstratedLevel: cls.demonstratedLevel,
         consolidatingLevel: cls.consolidatingLevel,
         recommendedNextLevel: cls.recommendedNextLevel,
+        evidenceStatus: cls.evidenceStatus,
+        limitationNote: cls.limitationNote,
         byCategory,
         weakSkills: Array.from(weakSet),
         strongSkills: Array.from(strongSet).filter((s) => !weakSet.has(s)),
@@ -540,6 +603,28 @@ export function PracticeHub({
       {/* ==================== 1. CENTRAL DE EXERCÍCIOS ==================== */}
       {subView === 'exercises' && (
         <div className="card">
+          {alreadyTookExactForm && !asmtSubmitted && (
+            <div className="callout-trap" style={{ margin: '0 0 12px', fontSize: 13 }}>
+              <div className="row-between">
+                <span>
+                  Você já concluiu a <b>Forma {asmtForm}</b> deste período — repetir o mesmo formulário conta como revisão, não como questão inédita.
+                </span>
+                {asmtForm === 'A' && (
+                  <button
+                    className="btn btn-soft btn-sm"
+                    onClick={() => {
+                      setAsmtForm('B');
+                      setAsmtAnswers({});
+                      setAsmtPage(0);
+                    }}
+                  >
+                    Mudar para Forma B (Reteste inédito)
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="row-between" style={{ marginBottom: 14 }}>
             <div className="row-gap">
               <button
@@ -865,7 +950,25 @@ export function PracticeHub({
                         <span className={`badge ${err.resolved ? 'b-ok' : 'b-exam'}`}>
                           {err.resolved ? 'Superado' : `Ativo (${err.count}x)`}
                         </span>
-                        <span className="badge b-neutral">{err.level} · {CAUSE_LABELS[err.probableCause]}</span>
+                        <span className="badge b-neutral">
+                          {err.level} · {CAUSE_LABELS[err.probableCause] || err.probableCause}
+                          {err.causeManuallyEdited ? ' (ajustado)' : ''}
+                        </span>
+                        {onUpdateErrorCause && (
+                          <select
+                            className="select"
+                            style={{ width: 'auto', padding: '2px 7px', fontSize: 11.5 }}
+                            value={err.probableCause}
+                            aria-label={`Corrigir causa provável de ${err.topic}`}
+                            onChange={(e) => onUpdateErrorCause(err.questionId, e.target.value as ErrorCause)}
+                          >
+                            {(Object.keys(CAUSE_LABELS) as ErrorCause[]).map((causeKey) => (
+                              <option key={causeKey} value={causeKey}>
+                                Causa: {CAUSE_LABELS[causeKey]}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                         <strong style={{ fontSize: 14 }}>{err.topic}</strong>
                       </div>
                       <div className="row-gap">
@@ -1055,6 +1158,28 @@ export function PracticeHub({
       {/* ==================== 4. DIAGNÓSTICO (30Q / 15Q) E AVALIAÇÕES MENSAIS/TRIMESTRAIS ==================== */}
       {subView === 'assessments' && (
         <div className="card">
+          {alreadyTookExactForm && !asmtSubmitted && (
+            <div className="callout-trap" style={{ margin: '0 0 12px', fontSize: 13 }}>
+              <div className="row-between">
+                <span>
+                  Você já concluiu a <b>Forma {asmtForm}</b> deste período — repetir o mesmo formulário conta como revisão, não como questão inédita.
+                </span>
+                {asmtForm === 'A' && (
+                  <button
+                    className="btn btn-soft btn-sm"
+                    onClick={() => {
+                      setAsmtForm('B');
+                      setAsmtAnswers({});
+                      setAsmtPage(0);
+                    }}
+                  >
+                    Mudar para Forma B (Reteste inédito)
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="row-between" style={{ marginBottom: 14 }}>
             <div className="row-gap">
               <button
@@ -1103,7 +1228,7 @@ export function PracticeHub({
             </div>
 
             <div className="row-gap">
-              {(asmtMode === 'monthly' || asmtMode === 'quarterly') && (
+              {(asmtMode === 'monthly' || asmtMode === 'quarterly' || asmtMode === 'final') && (
                 <select
                   className="select"
                   style={{ width: 'auto', padding: '5px 10px' }}
@@ -1115,10 +1240,10 @@ export function PracticeHub({
                     setLastSubmittedReport(null);
                     setAsmtPage(0);
                   }}
-                  title="Forma B usa questões alternativas inéditas para segunda tentativa"
+                  title="Forma B usa questões alternativas inéditas reservadas exclusivamente para reteste"
                 >
                   <option value="A">Forma A (Principal)</option>
-                  <option value="B">Forma B (Alternativa)</option>
+                  <option value="B">Forma B (Reteste inédito)</option>
                 </select>
               )}
               {asmtMode === 'monthly' && (
@@ -1171,6 +1296,28 @@ export function PracticeHub({
               </button>
             </div>
           </div>
+
+          {alreadyTookExactForm && !asmtSubmitted && (
+            <div className="callout-trap" style={{ margin: '0 0 12px', fontSize: 13 }}>
+              <div className="row-between">
+                <span>
+                  Você já concluiu a <b>Forma {asmtForm}</b> deste período — repetir o mesmo formulário conta como revisão, não como questão inédita.
+                </span>
+                {asmtForm === 'A' && (
+                  <button
+                    className="btn btn-soft btn-sm"
+                    onClick={() => {
+                      setAsmtForm('B');
+                      setAsmtAnswers({});
+                      setAsmtPage(0);
+                    }}
+                  >
+                    Mudar para Forma B (Reteste inédito)
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="row-between" style={{ marginBottom: 14 }}>
             <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', margin: 0 }}>
@@ -1295,8 +1442,13 @@ export function PracticeHub({
                   </h3>
                 </div>
                 <div className="row-gap">
-                  <span className="badge b-ok">Demonstrado: {lastSubmittedReport.demonstratedLevel}</span>
-                  <span className="badge b-text">Consolidação: {lastSubmittedReport.consolidatingLevel}</span>
+                  {lastSubmittedReport.isRetest && <span className="badge b-game">Reteste</span>}
+                  <span className={`badge ${lastSubmittedReport.demonstratedLevel ? 'b-ok' : 'b-exam'}`}>
+                    Demonstrado: {lastSubmittedReport.demonstratedLevel || 'Evidência insuficiente'}
+                  </span>
+                  <span className="badge b-text">
+                    Consolidação: {lastSubmittedReport.consolidatingLevel || 'Base inicial'}
+                  </span>
                   <span className="badge b-neutral">Próximo alvo: {lastSubmittedReport.recommendedNextLevel}</span>
                   {lastSubmittedReport.prevPct !== null && lastSubmittedReport.prevPct !== undefined && (
                     <span className="badge b-neutral">

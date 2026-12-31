@@ -530,7 +530,7 @@ describe('Sincronização Multi-Dispositivo, Migração Legada e Backups', () =>
 
     const json = buildBackupJson(state);
     const preview = parseAndPreviewBackup(json);
-    expect(preview.format).toBe('ingles27_v6');
+    expect(preview.format).toBe('ingles27_v7');
     expect(preview.sessionsDone).toBe(1);
     expect(preview.cardsCount).toBe(state.cards.length);
 

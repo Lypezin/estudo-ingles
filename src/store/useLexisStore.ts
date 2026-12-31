@@ -7,10 +7,12 @@ import type {
   ErrorNotebookEntry,
   ExerciseAttempt,
   GlobalTimerState,
+  HistoricalRollup,
   ImmersionRecord,
   LexiconEntry,
   LexiconSense,
   LexiconStatus,
+  ListeningHistoryEntry,
   MonthEval,
   PlacementResult,
   QuickInboxItem,
@@ -30,7 +32,8 @@ import { buildStarterCards } from '../data/starterDecks';
 import { scheduleCard } from '../lib/fsrs';
 import { DEFAULT_MASTERY_THRESHOLDS } from '../lib/adaptive';
 import { getSessionTimedSeconds, syncActivityWithEvents } from '../lib/activityLedger';
-import { saveEpubBook } from '../lib/localDb';
+import { archiveRecordsBatch, restoreArchivedRows, saveEpubBook, type ArchivedRecordRow } from '../lib/localDb';
+import { SyncCoordinator } from '../lib/syncController';
 import {
   loadPreRestoreSafetyBackup,
   mergeAppStates,
@@ -120,6 +123,12 @@ export function createDefaultState(): AppState {
     deletedLexiconWords: [],
     deletedImmersionIds: [],
     deletedReviewLogIds: [],
+    deletedPauseIds: [],
+    deletedQuickInboxIds: [],
+    deletedSavedTextIds: [],
+    stepDoneUpdatedAt: {},
+    notesUpdatedAt: {},
+    quizTombstones: {},
     sessionTrackedSec: {},
     activityEvents: [],
     reviewLogs: [],
@@ -135,6 +144,7 @@ export function createDefaultState(): AppState {
     errorNotebook: {},
     readingHistory: [],
     subtitleHistory: [],
+    listeningHistory: [],
     readingBookmarks: {},
     immersionLog: [],
     mediaPositions: {},
@@ -216,6 +226,12 @@ export function hydrateState(parsed: Partial<AppState>): AppState {
     deletedLexiconWords: Array.isArray(parsed.deletedLexiconWords) ? parsed.deletedLexiconWords : [],
     deletedImmersionIds: Array.isArray(parsed.deletedImmersionIds) ? parsed.deletedImmersionIds : [],
     deletedReviewLogIds: Array.isArray(parsed.deletedReviewLogIds) ? parsed.deletedReviewLogIds : [],
+    deletedPauseIds: Array.isArray(parsed.deletedPauseIds) ? parsed.deletedPauseIds : [],
+    deletedQuickInboxIds: Array.isArray(parsed.deletedQuickInboxIds) ? parsed.deletedQuickInboxIds : [],
+    deletedSavedTextIds: Array.isArray(parsed.deletedSavedTextIds) ? parsed.deletedSavedTextIds : [],
+    stepDoneUpdatedAt: parsed.stepDoneUpdatedAt || {},
+    notesUpdatedAt: parsed.notesUpdatedAt || {},
+    quizTombstones: parsed.quizTombstones || {},
     sessionDoneTombstones: parsed.sessionDoneTombstones || {},
     sessionTrackedSec: parsed.sessionTrackedSec || {},
     activityEvents,
@@ -229,6 +245,8 @@ export function hydrateState(parsed: Partial<AppState>): AppState {
     errorNotebook: parsed.errorNotebook || {},
     readingHistory: Array.isArray(parsed.readingHistory) ? parsed.readingHistory : [],
     subtitleHistory: Array.isArray(parsed.subtitleHistory) ? parsed.subtitleHistory : [],
+    listeningHistory: Array.isArray(parsed.listeningHistory) ? parsed.listeningHistory : [],
+    historicalRollup: parsed.historicalRollup,
     readingBookmarks: parsed.readingBookmarks || {},
     immersionLog: Array.isArray(parsed.immersionLog) ? parsed.immersionLog : [],
     mediaPositions: parsed.mediaPositions || {},
@@ -337,6 +355,120 @@ function bumpActivity(
   };
 }
 
+/**
+ * Arquiva excedentes de histórico em IndexedDB e preserva agregações no `historicalRollup`
+ * (Seção 7.7 — nunca descarta registros antigos silenciosamente!).
+ */
+export function compactHistoryWithRollup(s: AppState): { state: AppState; archivedCount: number } {
+  const rollup: HistoricalRollup = {
+    archivedEvents: s.historicalRollup?.archivedEvents || 0,
+    archivedStudyMin: s.historicalRollup?.archivedStudyMin || 0,
+    archivedImmersionMin: s.historicalRollup?.archivedImmersionMin || 0,
+    archivedAttempts: s.historicalRollup?.archivedAttempts || 0,
+    archivedAttemptsCorrect: s.historicalRollup?.archivedAttemptsCorrect || 0,
+    archivedReviews: s.historicalRollup?.archivedReviews || 0,
+    archivedReviewsPass: s.historicalRollup?.archivedReviewsPass || 0,
+    archivedReadings: s.historicalRollup?.archivedReadings || 0,
+    archivedWordsRead: s.historicalRollup?.archivedWordsRead || 0,
+    archivedSubtitles: s.historicalRollup?.archivedSubtitles || 0,
+    archivedListening: s.historicalRollup?.archivedListening || 0,
+    lastArchivedAt: s.historicalRollup?.lastArchivedAt
+  };
+
+  let next = s;
+  let archivedCount = 0;
+  const nowIso = new Date().toISOString();
+
+  if ((s.activityEvents?.length || 0) > 4000) {
+    const keep = s.activityEvents!.slice(0, 4000);
+    const overflow = s.activityEvents!.slice(4000);
+    for (const ev of overflow) {
+      if (ev.deleted) continue;
+      rollup.archivedEvents++;
+      const min = ev.durationMin || Math.round(ev.durationSec / 60);
+      if (ev.kind === 'immersion') rollup.archivedImmersionMin += min;
+      else rollup.archivedStudyMin += min;
+    }
+    void archiveRecordsBatch('activityEvents', overflow);
+    archivedCount += overflow.length;
+    next = { ...next, activityEvents: keep };
+  }
+
+  if (s.exerciseAttempts.length > 5000) {
+    const keep = s.exerciseAttempts.slice(0, 5000);
+    const overflow = s.exerciseAttempts.slice(5000);
+    for (const att of overflow) {
+      rollup.archivedAttempts++;
+      if (att.correct && !att.revealedBeforeAnswer) rollup.archivedAttemptsCorrect++;
+    }
+    void archiveRecordsBatch('exerciseAttempts', overflow);
+    archivedCount += overflow.length;
+    next = { ...next, exerciseAttempts: keep };
+  }
+
+  if (s.reviewLogs.length > 5000) {
+    const keep = s.reviewLogs.slice(0, 5000);
+    const overflow = s.reviewLogs.slice(5000);
+    for (const log of overflow) {
+      rollup.archivedReviews++;
+      if (log.rating >= 2) rollup.archivedReviewsPass++;
+    }
+    void archiveRecordsBatch('reviewLogs', overflow);
+    archivedCount += overflow.length;
+    next = { ...next, reviewLogs: keep };
+  }
+
+  if (s.readingHistory.length > 500) {
+    const keep = s.readingHistory.slice(0, 500);
+    const overflow = s.readingHistory.slice(500);
+    for (const r of overflow) {
+      rollup.archivedReadings++;
+      rollup.archivedWordsRead += r.wordCount || 0;
+    }
+    void archiveRecordsBatch('readingHistory', overflow);
+    archivedCount += overflow.length;
+    next = { ...next, readingHistory: keep };
+  }
+
+  if (s.subtitleHistory.length > 500) {
+    const keep = s.subtitleHistory.slice(0, 500);
+    const overflow = s.subtitleHistory.slice(500);
+    rollup.archivedSubtitles += overflow.length;
+    void archiveRecordsBatch('subtitleHistory', overflow);
+    archivedCount += overflow.length;
+    next = { ...next, subtitleHistory: keep };
+  }
+
+  if ((s.listeningHistory?.length || 0) > 500) {
+    const keep = s.listeningHistory!.slice(0, 500);
+    const overflow = s.listeningHistory!.slice(500);
+    rollup.archivedListening += overflow.length;
+    void archiveRecordsBatch('listeningHistory', overflow);
+    archivedCount += overflow.length;
+    next = { ...next, listeningHistory: keep };
+  }
+
+  if ((s.quickInbox?.length || 0) > 300) {
+    // Arquiva itens já processados primeiro antes de tocar em pendentes
+    const pending = s.quickInbox!.filter((i) => !i.processed);
+    const processed = s.quickInbox!.filter((i) => i.processed);
+    const keepProcessed = processed.slice(0, Math.max(0, 300 - pending.length));
+    const overflow = processed.slice(keepProcessed.length);
+    if (overflow.length > 0) {
+      void archiveRecordsBatch('quickInbox', overflow);
+      archivedCount += overflow.length;
+      next = { ...next, quickInbox: [...pending, ...keepProcessed] };
+    }
+  }
+
+  if (archivedCount > 0) {
+    rollup.lastArchivedAt = nowIso;
+    next = { ...next, historicalRollup: rollup };
+  }
+
+  return { state: next, archivedCount };
+}
+
 interface ReviewUndoSnapshot {
   card: SRSCard;
   logId: string;
@@ -351,6 +483,7 @@ export function useLexisStore() {
   const [corruptedBackupAvailable, setCorruptedBackupAvailable] = useState<boolean>(
     () => Boolean(initialBootRef.current!.corruptedRaw)
   );
+  const [storageError, setStorageError] = useState<string | null>(null);
   const [hasSafetyBackup, setHasSafetyBackup] = useState<boolean>(() => Boolean(loadPreRestoreSafetyBackup()));
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
@@ -365,9 +498,9 @@ export function useLexisStore() {
 
   const pushTimer = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
-  const lastRemoteUpdatedAtRef = useRef<string | null>(null);
   const skipNextPush = useRef(true);
   const readyForPush = useRef(false);
+  const storageErrorRef = useRef<string | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -383,7 +516,42 @@ export function useLexisStore() {
     document.documentElement.classList.toggle('night', isNight);
   }, [state.theme]);
 
-  // Reconciliação segura multi-dispositivo (merge por campo e por registro, sem sobrescrita destrutiva)
+  // Coordenador serializado single-flight de sincronização (Seção 7.4)
+  const syncCoordRef = useRef<SyncCoordinator | null>(null);
+  if (!syncCoordRef.current) {
+    syncCoordRef.current = new SyncCoordinator({
+      adapter: {
+        pull: pullPersonalCloud,
+        push: pushPersonalCloud
+      },
+      hydrate: hydrateState,
+      getLocalState: () => stateRef.current,
+      commitMergedState: (merged) => {
+        skipNextPush.current = true;
+        stateRef.current = merged;
+        setState(merged);
+      },
+      hasPendingOfflineFlag: () => {
+        try {
+          return localStorage.getItem(PENDING_SYNC_KEY) === '1';
+        } catch {
+          return false;
+        }
+      },
+      setPendingOfflineFlag: (pending) => {
+        try {
+          if (pending) localStorage.setItem(PENDING_SYNC_KEY, '1');
+          else localStorage.removeItem(PENDING_SYNC_KEY);
+        } catch {
+          // ignore
+        }
+      },
+      isOnline: () => (typeof navigator === 'undefined' ? true : navigator.onLine),
+      hasLocalStorageError: () => Boolean(storageErrorRef.current)
+    });
+  }
+
+  // Reconciliação segura multi-dispositivo (serializada, sem perder edições locais durante rede)
   const syncFromCloud = useCallback(async (silent = true) => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setSyncStatus('offline');
@@ -401,44 +569,21 @@ export function useLexisStore() {
       window.clearTimeout(pushTimer.current);
       pushTimer.current = null;
     }
-    try {
-      const { payload: cloud, updatedAt: remoteTs } = await pullPersonalCloud();
-      const local = stateRef.current;
-
-      if (cloud) {
-        const hydratedRemote = hydrateState(cloud);
-        const merged = mergeAppStates(local, hydratedRemote);
-        const hasPendingOffline = localStorage.getItem(PENDING_SYNC_KEY) === '1';
-        const localDiffersFromRemote = JSON.stringify(merged) !== JSON.stringify(hydratedRemote);
-
-        skipNextPush.current = true;
-        setState(merged);
-        stateRef.current = merged;
-
-        if (localDiffersFromRemote || hasPendingOffline) {
-          await pushPersonalCloud(merged);
-          lastRemoteUpdatedAtRef.current = merged.updatedAt;
-          localStorage.removeItem(PENDING_SYNC_KEY);
-          if (!silent) notify('Alterações reconciliadas e salvas na nuvem.');
-        } else {
-          lastRemoteUpdatedAtRef.current = remoteTs || hydratedRemote.updatedAt;
-          if (!silent) notify('Progresso atualizado da nuvem.');
-        }
-      } else {
-        const initial: AppState = { ...local, updatedAt: new Date().toISOString() };
-        skipNextPush.current = true;
-        setState(initial);
-        await pushPersonalCloud(initial);
-        lastRemoteUpdatedAtRef.current = initial.updatedAt;
-        localStorage.removeItem(PENDING_SYNC_KEY);
-      }
-
-      readyForPush.current = true;
+    const outcome = await syncCoordRef.current!.pullAndReconcile();
+    readyForPush.current = true;
+    if (outcome.status === 'synced') {
       setSyncStatus('synced');
       setLastSyncAt(new Date().toISOString());
-    } catch {
-      readyForPush.current = true;
-      setSyncStatus(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error');
+      if (!silent) {
+        notify(outcome.pushed ? 'Alterações reconciliadas e salvas na nuvem.' : 'Progresso atualizado da nuvem.');
+      }
+    } else if (outcome.status === 'offline') {
+      setSyncStatus('offline');
+    } else if (outcome.status === 'storage_error') {
+      setSyncStatus('error');
+      if (!silent) notify('Armazenamento local cheio — libere espaço ou exporte backup antes de sincronizar.');
+    } else {
+      setSyncStatus('error');
       if (!silent) notify('Não foi possível sincronizar agora. Suas alterações continuam salvas localmente.');
     }
   }, [notify]);
@@ -446,21 +591,61 @@ export function useLexisStore() {
   useEffect(() => {
     syncFromCloud(true);
     const onVis = () => {
-      if (document.visibilityState === 'visible') syncFromCloud(true);
+      if (document.visibilityState === 'visible') {
+        void syncFromCloud(true);
+      } else if (stateRef.current.activeTimer?.startedAt) {
+        // Garante gravação imediata do timestamp local ao trocar de aba
+        try {
+          localStorage.setItem(LOCAL_KEY, JSON.stringify(stateRef.current));
+        } catch {
+          // ignore
+        }
+      }
+    };
+    const onPageHide = () => {
+      // Seção 7.5: preserva o segmento cronometrado em curso antes do fechamento inesperado da aba
+      const cur = stateRef.current;
+      if (cur.activeTimer?.startedAt) {
+        const now = new Date();
+        const elapsed = getTimerElapsedSec(cur.activeTimer, now.getTime());
+        const flushed = flushActiveTimerSegment(cur, now);
+        const snapshot: AppState = {
+          ...cur,
+          activityEvents: flushed.events,
+          activity: flushed.activity,
+          sessionTrackedSec: flushed.trackedSec,
+          activeTimer: {
+            ...cur.activeTimer,
+            accumulatedSec: elapsed,
+            startedAt: null,
+            segmentStartedAt: null
+          },
+          updatedAt: now.toISOString()
+        };
+        try {
+          localStorage.setItem(LOCAL_KEY, JSON.stringify(snapshot));
+        } catch {
+          // ignore
+        }
+      }
     };
     const onOnline = () => {
       setIsOnline(true);
-      syncFromCloud(true);
+      void syncFromCloud(true);
     };
     const onOffline = () => {
       setIsOnline(false);
       setSyncStatus('offline');
     };
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     return () => {
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       if (pushTimer.current) window.clearTimeout(pushTimer.current);
@@ -468,13 +653,27 @@ export function useLexisStore() {
     };
   }, [syncFromCloud]);
 
-  // Salva local + fila persistente offline + auto-push debounced
+  // Salva local com detecção explícita de QuotaExceededError + fila persistente offline + auto-push serializado
   useEffect(() => {
+    let writeFailed = false;
     try {
       localStorage.setItem(LOCAL_KEY, JSON.stringify(state));
-    } catch {
-      // ignore
+      if (storageErrorRef.current) {
+        storageErrorRef.current = null;
+        setStorageError(null);
+      }
+    } catch (err) {
+      writeFailed = true;
+      const msg =
+        err instanceof Error && /quota/i.test(`${err.name} ${err.message}`)
+          ? 'Armazenamento local cheio (QuotaExceededError). Exporte um backup .JSON e limpe o cache de dicionário nas Configurações.'
+          : 'Não foi possível salvar no armazenamento local do navegador. Exporte um backup .JSON imediatamente.';
+      storageErrorRef.current = msg;
+      setStorageError(msg);
+      setSyncStatus('error');
     }
+
+    if (writeFailed) return;
 
     if (skipNextPush.current) {
       skipNextPush.current = false;
@@ -495,46 +694,30 @@ export function useLexisStore() {
     setSyncStatus('syncing');
     if (pushTimer.current) window.clearTimeout(pushTimer.current);
     pushTimer.current = window.setTimeout(async () => {
-      try {
-        let toPush = stateRef.current;
-        // Verificação otimista de concorrência: se outro dispositivo gravou no intervalo, reconcilia antes de gravar
-        const remoteSnap = await pullPersonalCloud();
-        if (
-          remoteSnap.payload &&
-          remoteSnap.updatedAt &&
-          lastRemoteUpdatedAtRef.current &&
-          remoteSnap.updatedAt > lastRemoteUpdatedAtRef.current
-        ) {
-          const reconciled = mergeAppStates(toPush, hydrateState(remoteSnap.payload));
-          skipNextPush.current = true;
-          setState(reconciled);
-          stateRef.current = reconciled;
-          toPush = reconciled;
-        }
-        await pushPersonalCloud(toPush);
-        lastRemoteUpdatedAtRef.current = toPush.updatedAt;
-        localStorage.removeItem(PENDING_SYNC_KEY);
+      const outcome = await syncCoordRef.current!.pushDirty();
+      if (outcome.status === 'synced') {
         setSyncStatus('synced');
         setLastSyncAt(new Date().toISOString());
-      } catch {
-        try {
-          localStorage.setItem(PENDING_SYNC_KEY, '1');
-        } catch {
-          // ignore
-        }
+      } else if (outcome.status === 'offline') {
+        setSyncStatus('offline');
+      } else {
         setSyncStatus('error');
       }
     }, 750);
   }, [state]);
 
   const mutate = useCallback((updater: (prev: AppState) => AppState) => {
+    syncCoordRef.current?.markLocalMutation();
     setState((prev) => {
-      const next = updater(prev);
-      return {
-        ...next,
+      const updated = updater(prev);
+      const { state: compacted } = compactHistoryWithRollup(updated);
+      const next: AppState = {
+        ...compacted,
         rev: (prev.rev || 0) + 1,
         updatedAt: new Date().toISOString()
       };
+      stateRef.current = next;
+      return next;
     });
   }, []);
 
@@ -850,22 +1033,37 @@ export function useLexisStore() {
   }, [mutate]);
 
   const toggleStepDone = useCallback((sessionId: string, stepKey: number | string) => {
+    const nowIso = new Date().toISOString();
     mutate((s) => {
       const k = `${sessionId}:${stepKey}`;
-      return { ...s, stepDone: { ...s.stepDone, [k]: !s.stepDone[k] } };
+      return {
+        ...s,
+        stepDone: { ...s.stepDone, [k]: !s.stepDone[k] },
+        stepDoneUpdatedAt: { ...(s.stepDoneUpdatedAt || {}), [k]: nowIso }
+      };
     });
   }, [mutate]);
 
   const setStepDoneValue = useCallback((sessionId: string, stepKey: number | string, value: boolean) => {
+    const nowIso = new Date().toISOString();
     mutate((s) => {
       const k = `${sessionId}:${stepKey}`;
       if (!!s.stepDone[k] === value) return s;
-      return { ...s, stepDone: { ...s.stepDone, [k]: value } };
+      return {
+        ...s,
+        stepDone: { ...s.stepDone, [k]: value },
+        stepDoneUpdatedAt: { ...(s.stepDoneUpdatedAt || {}), [k]: nowIso }
+      };
     });
   }, [mutate]);
 
   const saveSessionNote = useCallback((sessionId: string, note: string) => {
-    mutate((s) => ({ ...s, notes: { ...s.notes, [sessionId]: note } }));
+    const nowIso = new Date().toISOString();
+    mutate((s) => ({
+      ...s,
+      notes: { ...s.notes, [sessionId]: note },
+      notesUpdatedAt: { ...(s.notesUpdatedAt || {}), [sessionId]: nowIso }
+    }));
   }, [mutate]);
 
   const logImmersion = useCallback((minutes: number, label: string) => {
@@ -897,14 +1095,23 @@ export function useLexisStore() {
   }, [mutate, notify]);
 
   const answerQuiz = useCallback((key: string, picked: number) => {
-    mutate((s) => ({ ...s, quiz: { ...s.quiz, [key]: picked } }));
+    mutate((s) => {
+      const nextTombs = { ...(s.quizTombstones || {}) };
+      delete nextTombs[key];
+      return { ...s, quiz: { ...s.quiz, [key]: picked }, quizTombstones: nextTombs };
+    });
   }, [mutate]);
 
   const resetQuizKeys = useCallback((keys: string[]) => {
+    const nowIso = new Date().toISOString();
     mutate((s) => {
       const nextQuiz = { ...s.quiz };
-      for (const k of keys) delete nextQuiz[k];
-      return { ...s, quiz: nextQuiz };
+      const nextTombs = { ...(s.quizTombstones || {}) };
+      for (const k of keys) {
+        delete nextQuiz[k];
+        nextTombs[k] = nowIso;
+      }
+      return { ...s, quiz: nextQuiz, quizTombstones: nextTombs };
     });
   }, [mutate]);
 
@@ -1019,9 +1226,30 @@ export function useLexisStore() {
     });
   }, [mutate]);
 
-  // ================= ANKI FSRS + UNDO + SUSPEND + BATCH + UNLOCK =================
+  const updateErrorCause = useCallback((questionId: string, probableCause: ErrorCause) => {
+    mutate((s) => {
+      const entry = s.errorNotebook[questionId];
+      if (!entry) return s;
+      return {
+        ...s,
+        errorNotebook: {
+          ...s.errorNotebook,
+          [questionId]: {
+            ...entry,
+            probableCause,
+            causeManuallyEdited: true,
+            lastReviewedAt: new Date().toISOString()
+          }
+        }
+      };
+    });
+    notify('Classificação do erro atualizada.');
+  }, [mutate, notify]);
+
+  // ================= ANKI FSRS + UNDO (SYNC-SAFE) + SUSPEND + BATCH + UNLOCK =================
   const reviewCard = useCallback((cardId: string, rating: Rating) => {
     const now = new Date();
+    const nowIso = now.toISOString();
     const logId = `rev-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`;
     const day = saoPauloTodayISO(now);
     const prevTarget = stateRef.current.cards.find((c) => c.id === cardId);
@@ -1032,11 +1260,18 @@ export function useLexisStore() {
       const target = s.cards.find((c) => c.id === cardId);
       if (!target) return s;
       const wasNew = target.state === 0;
-      const nextCards = s.cards.map((c) => (c.id === cardId ? scheduleCard(c, rating, now).card : c));
+      const scheduled = scheduleCard(target, rating, now).card;
+      const nextCard: SRSCard = {
+        ...scheduled,
+        cardRev: (target.cardRev || target.reps || 0) + 1,
+        lastLogId: logId,
+        updatedAt: nowIso
+      };
+      const nextCards = s.cards.map((c) => (c.id === cardId ? nextCard : c));
       const nextLogs = [
-        { id: logId, cardId, rating, at: now.toISOString(), wasNew, prevState: target.state },
+        { id: logId, cardId, rating, at: nowIso, wasNew, prevState: target.state },
         ...s.reviewLogs
-      ].slice(0, 5000);
+      ];
       return {
         ...s,
         cards: nextCards,
@@ -1049,15 +1284,28 @@ export function useLexisStore() {
   const undoLastReview = useCallback(() => {
     if (!lastReviewUndo) return;
     const snap = lastReviewUndo;
-    mutate((s) => ({
-      ...s,
-      cards: s.cards.map((c) => (c.id === snap.card.id ? snap.card : c)),
-      reviewLogs: s.reviewLogs.filter((l) => l.id !== snap.logId),
-      deletedReviewLogIds: Array.from(new Set([...(s.deletedReviewLogIds || []), snap.logId])).slice(-500),
-      activity: bumpActivity(s.activity, { reviews: -1 }, snap.day)
-    }));
+    const nowIso = new Date().toISOString();
+    mutate((s) => {
+      const current = s.cards.find((c) => c.id === snap.card.id);
+      const nextRev = Math.max(current?.cardRev || 0, snap.card.cardRev || 0, snap.card.reps + 1) + 1;
+      const restoredCard: SRSCard = {
+        ...snap.card,
+        cardRev: nextRev,
+        lastLogId: snap.card.lastLogId ?? null,
+        lastUndoneLogId: snap.logId,
+        lastUndoneAt: nowIso,
+        updatedAt: nowIso
+      };
+      return {
+        ...s,
+        cards: s.cards.map((c) => (c.id === snap.card.id ? restoredCard : c)),
+        reviewLogs: s.reviewLogs.filter((l) => l.id !== snap.logId),
+        deletedReviewLogIds: Array.from(new Set([...(s.deletedReviewLogIds || []), snap.logId])).slice(-1000),
+        activity: bumpActivity(s.activity, { reviews: -1 }, snap.day)
+      };
+    });
     setLastReviewUndo(null);
-    notify('Última revisão desfeita.');
+    notify('Última revisão desfeita (sincronização protegida).');
   }, [lastReviewUndo, mutate, notify]);
 
   const addCard = useCallback(
@@ -1433,6 +1681,7 @@ export function useLexisStore() {
           ...(s.readingBookmarks || {}),
           [textId]: {
             scrollPct: prev?.scrollPct || 0,
+            paragraphIndex: prev?.paragraphIndex,
             completed: prev?.completed || false,
             favorite: !prev?.favorite,
             updatedAt: new Date().toISOString()
@@ -1450,48 +1699,116 @@ export function useLexisStore() {
         payload.comprehensionPct !== null && payload.comprehensionPct >= 75
           ? payload.presentationWpm
           : null;
+      const realSec =
+        typeof payload.elapsedSec === 'number' && Number.isFinite(payload.elapsedSec)
+          ? Math.max(0, Math.round(payload.elapsedSec))
+          : 0;
+      const startedAtIso =
+        payload.startedAt || (realSec > 0 ? new Date(now.getTime() - realSec * 1000).toISOString() : nowIso);
       const entry: SubtitleHistoryEntry = {
         ...payload,
+        elapsedSec: realSec,
+        startedAt: startedAtIso,
         id: `sub-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
         verifiedWpm,
         at: nowIso
       };
-      const subEvent: StudyActivityEvent = {
-        id: `ev-sub-${entry.id}`,
-        kind: 'immersion',
-        date: saoPauloTodayISO(now),
-        startedAt: new Date(now.getTime() - 300000).toISOString(),
-        endedAt: nowIso,
-        durationSec: 300,
-        durationMin: 5,
-        contentId: payload.sceneId,
-        label: `Legendas: ${payload.title} (Passada ${payload.passNumber})`,
-        source: 'subtitle',
-        version: 1,
-        updatedAt: nowIso
-      };
       mutate((s) => {
-        const nextEvents = [subEvent, ...(s.activityEvents || [])].slice(0, 4000);
+        const nextEvents = [...(s.activityEvents || [])];
+        // Seção 7.5: NUNCA fabrica 5 minutos fixos — registra apenas tempo efetivamente medido (>= 5s)
+        // com intervalo real [startedAt, endedAt] para deduplicar sobreposição com o cronômetro global!
+        if (realSec >= 5) {
+          nextEvents.unshift({
+            id: `ev-sub-${entry.id}`,
+            kind: 'independent_subtitle',
+            date: saoPauloTodayISO(now),
+            startedAt: startedAtIso,
+            endedAt: nowIso,
+            durationSec: realSec,
+            durationMin: Math.round(realSec / 60),
+            contentId: payload.sceneId,
+            label: `Legendas: ${payload.title} (Passada ${payload.passNumber})`,
+            source: 'subtitle',
+            version: 1,
+            updatedAt: nowIso
+          });
+        }
         return {
           ...s,
           bestWpm: verifiedWpm ? Math.max(s.bestWpm || 0, verifiedWpm) : s.bestWpm,
-          subtitleHistory: [entry, ...(s.subtitleHistory || [])].slice(0, 500),
+          subtitleHistory: [entry, ...(s.subtitleHistory || [])],
           activityEvents: nextEvents,
-          activity: syncActivityWithEvents(s.activity, nextEvents)
+          activity: realSec >= 5 ? syncActivityWithEvents(s.activity, nextEvents) : s.activity
         };
       });
     },
     [mutate]
   );
 
+  const recordListeningSession = useCallback(
+    (payload: Omit<ListeningHistoryEntry, 'id' | 'at'>) => {
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const realSec = Math.max(0, Math.round(payload.elapsedSec || 0));
+      const startedAtIso = new Date(now.getTime() - realSec * 1000).toISOString();
+      const entry: ListeningHistoryEntry = {
+        ...payload,
+        elapsedSec: realSec,
+        id: `lst-${now.getTime()}-${Math.random().toString(36).slice(2, 6)}`,
+        at: nowIso
+      };
+      mutate((s) => {
+        const nextEvents = [...(s.activityEvents || [])];
+        if (realSec >= 5) {
+          nextEvents.unshift({
+            id: `ev-lst-${entry.id}`,
+            kind: 'independent_listening',
+            date: saoPauloTodayISO(now),
+            startedAt: startedAtIso,
+            endedAt: nowIso,
+            durationSec: realSec,
+            durationMin: Math.round(realSec / 60),
+            contentId: payload.activityId,
+            label: `Escuta: ${payload.title} (Passada ${payload.passNumber})`,
+            source: 'listening',
+            version: 1,
+            updatedAt: nowIso
+          });
+        }
+        return {
+          ...s,
+          listeningHistory: [entry, ...(s.listeningHistory || [])],
+          activityEvents: nextEvents,
+          activity: realSec >= 5 ? syncActivityWithEvents(s.activity, nextEvents) : s.activity
+        };
+      });
+      notify(
+        payload.independentListening
+          ? `Escuta independente registrada (${payload.comprehensionPct ?? 0}% sem transcrição).`
+          : `Sessão de compreensão auditiva salva (com apoio textual).`
+      );
+    },
+    [mutate, notify]
+  );
+
   const saveCustomText = useCallback((title: string, level: string, content: string): string => {
     const id = `txt-${Date.now()}`;
     mutate((s) => ({
       ...s,
-      savedTexts: [{ id, title, level, content, createdAt: new Date().toISOString() }, ...s.savedTexts].slice(0, 50)
+      savedTexts: [{ id, title, level, content, createdAt: new Date().toISOString() }, ...s.savedTexts],
+      deletedSavedTextIds: (s.deletedSavedTextIds || []).filter((x) => x !== id)
     }));
     notify('Texto salvo na sua biblioteca.');
     return id;
+  }, [mutate, notify]);
+
+  const deleteCustomText = useCallback((id: string) => {
+    mutate((s) => ({
+      ...s,
+      savedTexts: s.savedTexts.filter((t) => t.id !== id),
+      deletedSavedTextIds: Array.from(new Set([...(s.deletedSavedTextIds || []), id])).slice(-500)
+    }));
+    notify('Texto removido da biblioteca.');
   }, [mutate, notify]);
 
   const upsertImmersionRecord = useCallback(
@@ -1635,7 +1952,8 @@ export function useLexisStore() {
   const deleteQuickInboxItem = useCallback((id: string) => {
     mutate((s) => ({
       ...s,
-      quickInbox: (s.quickInbox || []).filter((x) => x.id !== id)
+      quickInbox: (s.quickInbox || []).filter((x) => x.id !== id),
+      deletedQuickInboxIds: Array.from(new Set([...(s.deletedQuickInboxIds || []), id])).slice(-1000)
     }));
   }, [mutate]);
 
@@ -1696,7 +2014,8 @@ export function useLexisStore() {
   const deletePausePeriod = useCallback((id: string) => {
     mutate((s) => ({
       ...s,
-      pausePeriods: (s.pausePeriods || []).filter((p) => p.id !== id)
+      pausePeriods: (s.pausePeriods || []).filter((p) => p.id !== id),
+      deletedPauseIds: Array.from(new Set([...(s.deletedPauseIds || []), id])).slice(-500)
     }));
   }, [mutate]);
 
@@ -1722,7 +2041,9 @@ export function useLexisStore() {
         ...s,
         assessments: [full, ...(s.assessments || [])].slice(0, 100)
       }));
-      notify(`Avaliação salva: ${res.pct}% (estimativa ${res.estimatedLevel}).`);
+      notify(
+        `Avaliação salva: ${res.pct}% (${res.estimatedLevel ? `demonstrado ${res.estimatedLevel}` : 'evidência insuficiente'}).`
+      );
     },
     [mutate, notify]
   );
@@ -1759,7 +2080,12 @@ export function useLexisStore() {
   }, [mutate]);
 
   const applyBackupImport = useCallback(
-    (parsedState: Partial<AppState>, mode: 'merge' | 'replace', epubBooks?: ParsedEpubBook[]) => {
+    (
+      parsedState: Partial<AppState>,
+      mode: 'merge' | 'replace',
+      epubBooks?: ParsedEpubBook[],
+      archivedRecords?: ArchivedRecordRow[]
+    ) => {
       // Salva cópia automática de segurança antes de qualquer restauração
       savePreRestoreSafetyBackup(stateRef.current);
       setHasSafetyBackup(true);
@@ -1768,10 +2094,13 @@ export function useLexisStore() {
       if (epubBooks && epubBooks.length > 0) {
         void Promise.all(epubBooks.map((b) => saveEpubBook(b)));
       }
+      if (archivedRecords && archivedRecords.length > 0) {
+        void restoreArchivedRows(archivedRecords);
+      }
       notify(
         mode === 'replace'
-          ? `Backup restaurado completamente${epubBooks?.length ? ` (+${epubBooks.length} EPUBs)` : ''}.`
-          : `Backup mesclado preservando dados locais${epubBooks?.length ? ` (+${epubBooks.length} EPUBs)` : ''}.`
+          ? `Backup restaurado completamente${epubBooks?.length ? ` (+${epubBooks.length} EPUBs)` : ''}${archivedRecords?.length ? ` (+${archivedRecords.length} arquivados)` : ''}.`
+          : `Backup mesclado preservando dados locais${epubBooks?.length ? ` (+${epubBooks.length} EPUBs)` : ''}${archivedRecords?.length ? ` (+${archivedRecords.length} arquivados)` : ''}.`
       );
     },
     [mutate, notify]
@@ -1811,6 +2140,10 @@ export function useLexisStore() {
     }
   }, []);
 
+  const dismissStorageError = useCallback(() => {
+    setStorageError(null);
+  }, []);
+
   return {
     state,
     syncStatus,
@@ -1819,6 +2152,7 @@ export function useLexisStore() {
     toast,
     canUndoReview: !!lastReviewUndo,
     corruptedBackupAvailable,
+    storageError,
     hasSafetyBackup,
     notify,
     toggleTheme,
@@ -1841,6 +2175,7 @@ export function useLexisStore() {
     updateEval,
     recordExerciseAttempt,
     toggleErrorResolved,
+    updateErrorCause,
     reviewCard,
     undoLastReview,
     addCard,
@@ -1858,7 +2193,9 @@ export function useLexisStore() {
     saveReadingPosition,
     toggleReadingFavorite,
     recordSubtitleSession,
+    recordListeningSession,
     saveCustomText,
+    deleteCustomText,
     upsertImmersionRecord,
     deleteImmersionRecord,
     saveMediaPosition,
@@ -1878,6 +2215,7 @@ export function useLexisStore() {
     restorePreviousBackup,
     downloadCorruptedBackup,
     dismissCorruptedWarning,
+    dismissStorageError,
     syncFromCloud
   };
 }

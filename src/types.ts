@@ -41,6 +41,10 @@ export interface SRSCard {
   createdAt: string;
   updatedAt?: string;
   userEdited?: boolean;
+  cardRev?: number; // revisão monotônica por cartão (garante que Desfazer sobreviva ao sync)
+  lastLogId?: string | null; // ID do log da última revisão aplicada ao cartão
+  lastUndoneLogId?: string | null;
+  lastUndoneAt?: string | null;
 }
 
 export interface ReviewRecord {
@@ -91,7 +95,14 @@ export type ErrorCause =
   | 'verb_tense'
   | 'literal_translation'
   | 'detail_attention'
-  | 'idiom';
+  | 'idiom'
+  | 'negation'
+  | 'quantity'
+  | 'pronoun_ref'
+  | 'sarcasm'
+  | 'inference'
+  | 'phrasal_verb'
+  | 'listening';
 
 export interface ExerciseItem {
   id: string;
@@ -138,6 +149,7 @@ export interface ErrorNotebookEntry {
   pickedText: string;
   correctText: string;
   probableCause: ErrorCause;
+  causeManuallyEdited?: boolean;
   explanation: string;
   count: number;
   resolved: boolean;
@@ -155,7 +167,10 @@ export type SkillStatus =
   | 'learning'
   | 'consolidating'
   | 'mastered'
-  | 'needs_review';
+  | 'needs_review'
+  | 'insufficient_evidence';
+
+export type RetentionStage = 'none' | 'immediate' | 'recognition' | 'retention' | 'transfer' | 'sustained';
 
 export interface SkillNode {
   id: string;
@@ -179,6 +194,9 @@ export interface SkillProgress {
   accuracyPct: number;
   lastReviewedAt: string | null;
   nextRecommendedAt: string | null;
+  retentionStage?: RetentionStage;
+  retentionIntervalDays?: number;
+  dueForRetentionCheck?: boolean;
 }
 
 // =============================================================================
@@ -275,7 +293,40 @@ export interface SubtitleHistoryEntry {
   comprehensionPct: number | null;
   verifiedWpm: number | null;
   lookupsCount: number;
+  elapsedSec?: number;
+  startedAt?: string;
   at: string;
+}
+
+export interface ListeningHistoryEntry {
+  id: string;
+  activityId: string;
+  title: string;
+  level: CefrLevel;
+  passNumber: 1 | 2 | 3;
+  elapsedSec: number;
+  comprehensionPct: number | null;
+  independentListening: boolean; // true APENAS se respondeu sem transcrição visível
+  usedTranscript: boolean;
+  usedTranslation: boolean;
+  lookupsCount: number;
+  audioSource: 'synthetic' | 'local_file';
+  at: string;
+}
+
+export interface HistoricalRollup {
+  archivedEvents: number;
+  archivedStudyMin: number;
+  archivedImmersionMin: number;
+  archivedAttempts: number;
+  archivedAttemptsCorrect: number;
+  archivedReviews: number;
+  archivedReviewsPass: number;
+  archivedReadings: number;
+  archivedWordsRead: number;
+  archivedSubtitles: number;
+  archivedListening: number;
+  lastArchivedAt?: string;
 }
 
 // =============================================================================
@@ -358,6 +409,7 @@ export type StudyEventKind =
   | 'immersion'
   | 'independent_reading'
   | 'independent_subtitle'
+  | 'independent_listening'
   | 'anki_review'
   | 'exercise_block';
 
@@ -374,7 +426,7 @@ export interface StudyActivityEvent {
   stageId?: SessionStageId;
   contentId?: string;
   label?: string;
-  source: 'timer' | 'manual' | 'reader' | 'subtitle' | 'immersion' | 'anki' | 'exercise';
+  source: 'timer' | 'manual' | 'reader' | 'subtitle' | 'listening' | 'immersion' | 'anki' | 'exercise';
   version: number;
   deleted?: boolean;
   updatedAt: string;
@@ -398,6 +450,8 @@ export interface MonthEval {
   note?: string;
 }
 
+export type AssessmentEvidenceStatus = 'sufficient' | 'insufficient' | 'irregular';
+
 export interface StructuredAssessmentResult {
   id: string;
   kind: 'diagnostic' | 'monthly' | 'quarterly' | 'final';
@@ -405,11 +459,15 @@ export interface StructuredAssessmentResult {
   form?: 'A' | 'B';
   score: number;
   total: number;
+  answeredCount?: number;
   pct: number;
-  estimatedLevel: CefrLevel; // alias compatível de demonstratedLevel
-  demonstratedLevel?: CefrLevel;
-  consolidatingLevel?: CefrLevel;
+  estimatedLevel: CefrLevel | null; // null quando evidência insuficiente
+  demonstratedLevel?: CefrLevel | null;
+  consolidatingLevel?: CefrLevel | null;
   recommendedNextLevel?: CefrLevel;
+  evidenceStatus?: AssessmentEvidenceStatus;
+  isRetest?: boolean;
+  limitationNote?: string;
   byCategory: Record<string, { correct: number; total: number }>;
   weakSkills: string[];
   strongSkills: string[];
@@ -512,14 +570,20 @@ export interface AppState {
   sessionDoneTombstones?: Record<string, string>;
   sessionRecords: Record<string, SessionRecord>;
   stepDone: Record<string, boolean>;
+  stepDoneUpdatedAt?: Record<string, string>;
   notes: Record<string, string>;
+  notesUpdatedAt?: Record<string, string>;
   quiz: Record<string, number>;
+  quizTombstones?: Record<string, string>;
   evals: Record<number, MonthEval>;
   cards: SRSCard[];
   deletedCardIds: string[];
   deletedLexiconWords?: string[];
   deletedImmersionIds?: string[];
   deletedReviewLogIds?: string[];
+  deletedPauseIds?: string[];
+  deletedQuickInboxIds?: string[];
+  deletedSavedTextIds?: string[];
   sessionTrackedSec?: Record<string, number>;
   activityEvents?: StudyActivityEvent[];
   reviewLogs: ReviewRecord[];
@@ -536,6 +600,8 @@ export interface AppState {
   errorNotebook: Record<string, ErrorNotebookEntry>;
   readingHistory: ReadingHistoryEntry[];
   subtitleHistory: SubtitleHistoryEntry[];
+  listeningHistory?: ListeningHistoryEntry[];
+  historicalRollup?: HistoricalRollup;
   readingBookmarks: Record<string, { scrollPct: number; paragraphIndex?: number; favorite: boolean; completed: boolean; updatedAt: string }>;
   immersionLog: ImmersionRecord[];
   mediaPositions: Record<string, { timeSec: number; delaySec: number; ptDelaySec?: number; bookmarks: { timeSec: number; label: string }[]; updatedAt: string }>;

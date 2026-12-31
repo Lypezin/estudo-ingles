@@ -52,7 +52,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
     // Define o ponto de comparação mais recente (diagnóstico mais novo ou avaliação estruturada mais recente)
     let latestSnapshot: {
       sourceLabel: string;
-      level: CefrLevel;
+      level: CefrLevel | null;
       score: number;
       total: number;
       pct: number;
@@ -144,10 +144,11 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
     const doneSessions = SESSIONS.filter((s) => state.done[s.id]).length;
     const sessionsPct = Math.round((doneSessions / SESSIONS.length) * 100);
 
-    let totalStudyMin = 0;
+    const rollup = state.historicalRollup;
+    let totalStudyMin = rollup?.archivedStudyMin || 0;
     let totalPlannedMin = 0;
-    let totalImmersionMin = 0;
-    let totalReviews = 0;
+    let totalImmersionMin = rollup?.archivedImmersionMin || 0;
+    let totalReviews = rollup?.archivedReviews || 0;
     let activeDays = 0;
 
     Object.values(state.activity || {}).forEach((a) => {
@@ -252,7 +253,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
 
     if (report.latestSnapshot) {
       lines.push(
-        `- **${report.latestSnapshot.sourceLabel}:** Nível **${report.latestSnapshot.level}** — ${report.latestSnapshot.score}/${report.latestSnapshot.total} (${report.latestSnapshot.pct}%) em ${brDate(isoToSaoPauloDay(report.latestSnapshot.at))}`
+        `- **${report.latestSnapshot.sourceLabel}:** ${report.latestSnapshot.level ? `Nível **${report.latestSnapshot.level}**` : '**Evidência insuficiente**'} — ${report.latestSnapshot.score}/${report.latestSnapshot.total} (${report.latestSnapshot.pct}%) em ${brDate(isoToSaoPauloDay(report.latestSnapshot.at))}`
       );
     } else {
       lines.push('- **Comparativo Mais Recente:** Realize um novo diagnóstico ou uma avaliação mensal/trimestral para calcular a evolução.');
@@ -398,7 +399,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
                 {report.latestSnapshot ? (
                   <>
                     <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: 'var(--brand-ink)' }}>
-                      Nível {report.latestSnapshot.level}
+                      {report.latestSnapshot.level ? `Nível ${report.latestSnapshot.level}` : 'Evidência insuficiente'}
                     </div>
                     <div style={{ fontSize: 12.5, color: 'var(--ink-soft)', marginTop: 2 }}>
                       {report.latestSnapshot.score}/{report.latestSnapshot.total} ({report.latestSnapshot.pct}%) ·{' '}

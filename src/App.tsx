@@ -577,6 +577,22 @@ export function App() {
         </div>
       )}
 
+      {/* BANNER DE ERRO REAL DE ARMAZENAMENTO LOCAL (SEÇÃO 7.8 — NUNCA SILENCIOSO) */}
+      {store.storageError && (
+        <div className="offline-banner" role="alert" style={{ background: 'var(--err-soft)', borderColor: 'var(--err)', color: 'var(--ink)' }}>
+          <AlertTriangle size={14} color="var(--err)" />
+          <span>{store.storageError}</span>
+          <div className="row-gap" style={{ marginLeft: 'auto' }}>
+            <button className="btn btn-soft btn-sm" onClick={() => setSettingsOpen(true)}>
+              Abrir Backups / Limpar Cache
+            </button>
+            <button className="btn btn-ghost btn-sm" onClick={store.dismissStorageError}>
+              Fechar aviso
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* BANNER DE RECUPERAÇÃO DE ESTADO LOCAL CORROMPIDO (SEÇÃO 6.3) */}
       {store.corruptedBackupAvailable && (
         <div className="offline-banner" role="alert" style={{ background: 'var(--err-soft)', borderColor: 'var(--err)', color: 'var(--ink)' }}>
@@ -715,6 +731,7 @@ export function App() {
               initialAsmtPeriod={deepLink.practiceAsmtPeriod}
               onRecordAttempt={store.recordExerciseAttempt}
               onToggleErrorResolved={store.toggleErrorResolved}
+              onUpdateErrorCause={store.updateErrorCause}
               onSavePlacement={store.savePlacement}
               onSaveAssessment={store.saveAssessmentResult}
               onOpenLessonWeek={openDeepLesson}

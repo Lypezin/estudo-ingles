@@ -104,6 +104,8 @@ export function SubtitleTrainer({
   const [finished, setFinished] = useState(false);
   const [withVoice, setWithVoice] = useState(true);
   const [lookupsCount, setLookupsCount] = useState(0);
+  const [activeElapsedSec, setActiveElapsedSec] = useState(0);
+  const sceneStartedAtRef = useRef<string | null>(null);
 
   // 3 modos de legenda PT: Visível -> Borrada -> Oculta + Loop da fala (L)
   const [ptMode, setPtMode] = useState<PtDisplayMode>(() => {
@@ -158,6 +160,8 @@ export function SubtitleTrainer({
     setFinished(false);
     setLineIdx(0);
     setAnswers({});
+    setActiveElapsedSec(0);
+    sceneStartedAtRef.current = null;
     recordedRunRef.current = false;
     window.speechSynthesis?.cancel();
     if (mode === 1) {
@@ -361,13 +365,32 @@ export function SubtitleTrainer({
     };
   }, [playing, lineIdx, scene, wpm, withVoice, loopLine, loopTick]);
 
+  // Cronômetro real da cena (Seção 7.5): conta apenas segundos ativos visíveis (nunca grava 5 min fixos)
+  useEffect(() => {
+    const shouldTick = playing || (finished && shuffledQuestions.length > 0 && !recordedRunRef.current);
+    if (!shouldTick) return;
+    if (!sceneStartedAtRef.current) {
+      sceneStartedAtRef.current = new Date().toISOString();
+    }
+    const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      setActiveElapsedSec((sec) => Math.min(3600, sec + 1));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [playing, finished, shuffledQuestions.length]);
+
   const startScene = () => {
     setFinished(false);
     setAnswers({});
     setClickedWord('');
     setHasStarted(true);
+    if (!sceneStartedAtRef.current) {
+      sceneStartedAtRef.current = new Date().toISOString();
+    }
     if (lineIdx >= scene.lines.length - 1) {
       setLineIdx(0);
+      setActiveElapsedSec(0);
+      sceneStartedAtRef.current = new Date().toISOString();
       recordedRunRef.current = false;
     }
     setPlaying(true);
@@ -380,6 +403,8 @@ export function SubtitleTrainer({
     setLoopLine(false);
     setLineIdx(0);
     setLookupsCount(0);
+    setActiveElapsedSec(0);
+    sceneStartedAtRef.current = null;
     setAnswers({});
     setClickedWord('');
     recordedRunRef.current = false;
@@ -394,6 +419,8 @@ export function SubtitleTrainer({
     setShowFullScript(false);
     setLineIdx(0);
     setLookupsCount(0);
+    setActiveElapsedSec(0);
+    sceneStartedAtRef.current = null;
     setAnswers({});
     setClickedWord('');
     recordedRunRef.current = false;
@@ -506,7 +533,9 @@ export function SubtitleTrainer({
         passNumber: passMode,
         presentationWpm: wpm,
         comprehensionPct: score.pct,
-        lookupsCount
+        lookupsCount,
+        elapsedSec: activeElapsedSec,
+        startedAt: sceneStartedAtRef.current || undefined
       });
       if (score.pct >= 75) {
         onNotify(`Cena concluída com ${score.pct}% de compreensão · ${wpm} WPM validado.`);
@@ -522,7 +551,9 @@ export function SubtitleTrainer({
         passNumber: passMode,
         presentationWpm: wpm,
         comprehensionPct: null,
-        lookupsCount
+        lookupsCount,
+        elapsedSec: activeElapsedSec,
+        startedAt: sceneStartedAtRef.current || undefined
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -574,7 +605,7 @@ export function SubtitleTrainer({
           </button>
         </div>
         <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-          Consultas nesta cena: <b>{lookupsCount}</b>
+          Tempo real: <b style={{ fontFamily: 'var(--font-mono)' }}>{Math.floor(activeElapsedSec / 60)}:{String(activeElapsedSec % 60).padStart(2, '0')}</b> · Consultas nesta cena: <b>{lookupsCount}</b>
         </span>
       </div>
 

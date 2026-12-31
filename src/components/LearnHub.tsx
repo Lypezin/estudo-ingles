@@ -70,6 +70,7 @@ interface Props {
 const STATUS_META: Record<SkillStatus, { label: string; cls: string }> = {
   not_started: { label: 'Não iniciada', cls: 'b-neutral' },
   introduced: { label: 'Introduzida', cls: 'b-text' },
+  insufficient_evidence: { label: 'Evidência insuficiente', cls: 'b-neutral' },
   learning: { label: 'Em aprendizado', cls: 'b-game' },
   consolidating: { label: 'Em consolidação', cls: 'b-movie' },
   mastered: { label: 'Dominada', cls: 'b-ok' },
@@ -489,6 +490,13 @@ export function LearnHub({
                 <div>Tentativas: <b>{selectedSkillProg?.attempts || 0}</b> · Precisão ponderada: <b>{selectedSkillProg?.accuracyPct || 0}%</b></div>
                 <div>Questões inéditas acertadas sem dica: <b>{selectedSkillProg?.unseenCorrect || 0} / {state.settings.masteryThresholds.minUnseenAttempts}</b></div>
                 <div>Dias distintos revisados: <b>{selectedSkillProg?.distinctDays || 0} / {state.settings.masteryThresholds.minDistinctDays}</b></div>
+                {selectedSkillProg?.retentionStage && selectedSkillProg.retentionStage !== 'none' && (
+                  <div>
+                    Retenção espaçada: <b>{selectedSkillProg.retentionStage}</b>
+                    {selectedSkillProg.retentionIntervalDays ? ` · próximo intervalo ${selectedSkillProg.retentionIntervalDays}d` : ''}
+                    {selectedSkillProg.dueForRetentionCheck ? ' (checagem vencida)' : ''}
+                  </div>
+                )}
               </div>
             </div>
 

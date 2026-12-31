@@ -24,9 +24,10 @@ interface Props {
   onNotify?: (msg: string) => void;
 }
 
-type PeriodWindow = 'week' | 'month' | 'quarter' | 'year';
+type PeriodWindow = 'today' | 'week' | 'month' | 'quarter' | 'year' | 'custom';
 
-const WINDOW_DAYS: Record<PeriodWindow, { label: string; days: number }> = {
+const WINDOW_DAYS: Record<Exclude<PeriodWindow, 'custom'>, { label: string; days: number }> = {
+  today: { label: 'Hoje', days: 1 },
   week: { label: 'Semana (7d)', days: 7 },
   month: { label: 'Mês (30d)', days: 30 },
   quarter: { label: 'Trimestre (90d)', days: 90 },
@@ -36,6 +37,7 @@ const WINDOW_DAYS: Record<PeriodWindow, { label: string; days: number }> = {
 const SKILL_CELL_COLOR: Record<SkillStatus, string> = {
   not_started: 'var(--bg-elevated)',
   introduced: 'var(--blue-soft)',
+  insufficient_evidence: 'var(--bg-elevated)',
   learning: 'var(--gold-soft)',
   consolidating: 'var(--brand-soft)',
   mastered: 'var(--ok-soft)',
@@ -45,6 +47,7 @@ const SKILL_CELL_COLOR: Record<SkillStatus, string> = {
 const SKILL_BORDER_COLOR: Record<SkillStatus, string> = {
   not_started: 'var(--border)',
   introduced: 'var(--blue)',
+  insufficient_evidence: 'var(--border-strong)',
   learning: 'var(--gold)',
   consolidating: 'var(--brand)',
   mastered: 'var(--ok)',
@@ -54,6 +57,7 @@ const SKILL_BORDER_COLOR: Record<SkillStatus, string> = {
 const SKILL_STATUS_PT: Record<SkillStatus, string> = {
   not_started: 'Não iniciada',
   introduced: 'Introduzida',
+  insufficient_evidence: 'Evidência insuficiente',
   learning: 'Em aprendizado',
   consolidating: 'Em consolidação',
   mastered: 'Dominada',
@@ -89,6 +93,8 @@ export function ProgressModule({
   const todayIso = saoPauloTodayISO();
   const uiCopy = useMemo(() => getUiCopy(state.settings.interfaceLang), [state.settings.interfaceLang]);
   const [newLogDate, setNewLogDate] = useState(todayIso);
+  const [customStart, setCustomStart] = useState('2027-01-01');
+  const [customEnd, setCustomEnd] = useState(todayIso);
 
   const visibleEvents = useMemo(
     () =>
@@ -100,19 +106,38 @@ export function ProgressModule({
   );
 
   // ================= 1. ESFORÇO, 2. DESEMPENHO, 3. DOMÍNIO =================
-  const metrics = useMemo(() => {
-    const windowDays = WINDOW_DAYS[period].days;
-    const todayDate = new Date(`${todayIso}T12:00:00-03:00`);
-    const cutoffCurrent = new Date(todayDate.getTime() - windowDays * 86400000);
-    const cutoffPrev = new Date(todayDate.getTime() - windowDays * 2 * 86400000);
+  const periodLabel = period === 'custom' ? `${brDate(customStart)}–${brDate(customEnd)}` : WINDOW_DAYS[period].label;
 
-    let totalStudyMin = 0;
+  const metrics = useMemo(() => {
+    const todayDate = new Date(`${todayIso}T12:00:00-03:00`);
+    let cutoffCurrent: Date;
+    let cutoffEnd: Date = todayDate;
+    let cutoffPrev: Date;
+    if (period === 'custom') {
+      const sIso = customStart <= customEnd ? customStart : customEnd;
+      const eIso = customStart <= customEnd ? customEnd : customStart;
+      cutoffCurrent = new Date(`${sIso}T00:00:00-03:00`);
+      cutoffEnd = new Date(`${eIso}T23:59:59-03:00`);
+      const spanMs = Math.max(86400000, cutoffEnd.getTime() - cutoffCurrent.getTime());
+      cutoffPrev = new Date(cutoffCurrent.getTime() - spanMs);
+    } else if (period === 'today') {
+      cutoffCurrent = new Date(`${todayIso}T00:00:00-03:00`);
+      cutoffEnd = new Date(`${todayIso}T23:59:59-03:00`);
+      cutoffPrev = new Date(cutoffCurrent.getTime() - 86400000);
+    } else {
+      const windowDays = WINDOW_DAYS[period].days;
+      cutoffCurrent = new Date(todayDate.getTime() - windowDays * 86400000);
+      cutoffPrev = new Date(todayDate.getTime() - windowDays * 2 * 86400000);
+    }
+
+    const rollup = state.historicalRollup;
+    let totalStudyMin = rollup?.archivedStudyMin || 0;
     let totalTimedMin = 0;
     let totalManualMin = 0;
     let totalIndependentMin = 0;
     let totalPlannedMin = 0;
-    let totalImmersionMin = 0;
-    let totalReviews = 0;
+    let totalImmersionMin = rollup?.archivedImmersionMin || 0;
+    let totalReviews = rollup?.archivedReviews || 0;
     let activeDays = 0;
 
     let periodStudyMin = 0;
@@ -138,7 +163,7 @@ export function ProgressModule({
       if (sMin > 0 || iMin > 0 || rev > 0 || (a?.exercisesDone || 0) > 0) activeDays++;
 
       const dt = new Date(`${day}T12:00:00-03:00`);
-      if (dt >= cutoffCurrent && dt <= todayDate) {
+      if (dt >= cutoffCurrent && dt <= cutoffEnd) {
         periodStudyMin += sMin;
         periodImmersionMin += iMin;
         periodReviews += rev;
@@ -151,10 +176,11 @@ export function ProgressModule({
     const doneSessions = SESSIONS.filter((s) => state.done[s.id]).length;
     const streak = computeStudyStreak(state.activity, state.settings.restDays, new Date(), state.pausePeriods || []);
 
-    // Desempenho real em exercícios
+    // Desempenho real em exercícios (incluindo tentativas arquivadas no historicalRollup)
     const attempts = state.exerciseAttempts || [];
-    const totalAttempts = attempts.length;
-    const correctAttempts = attempts.filter((a) => a.correct && !a.revealedBeforeAnswer).length;
+    const totalAttempts = attempts.length + (rollup?.archivedAttempts || 0);
+    const correctAttempts =
+      attempts.filter((a) => a.correct && !a.revealedBeforeAnswer).length + (rollup?.archivedAttemptsCorrect || 0);
     const exerciseAccPct = totalAttempts ? Math.round((correctAttempts / totalAttempts) * 100) : null;
     const firstTryList = attempts.filter((a) => a.firstAttempt);
     const firstTryPct = firstTryList.length
@@ -362,7 +388,7 @@ export function ProgressModule({
         weekAccPct
       }
     };
-  }, [state, skillProgress, period, todayIso]);
+  }, [state, skillProgress, period, todayIso, customStart, customEnd]);
 
   // Mapa de calor dos últimos 364 dias (America/Sao_Paulo)
   const heatmapCols = useMemo(() => {
@@ -422,8 +448,8 @@ export function ProgressModule({
           <h1 className="page-title">{uiCopy.progressTitle}</h1>
           <p className="page-desc">{uiCopy.progressDesc}</p>
         </div>
-        <div className="row-gap">
-          {(Object.keys(WINDOW_DAYS) as PeriodWindow[]).map((w) => (
+        <div className="row-gap" style={{ flexWrap: 'wrap' }}>
+          {(Object.keys(WINDOW_DAYS) as Exclude<PeriodWindow, 'custom'>[]).map((w) => (
             <button
               key={w}
               className={`chip ${period === w ? 'active' : ''}`}
@@ -432,6 +458,18 @@ export function ProgressModule({
               {WINDOW_DAYS[w].label}
             </button>
           ))}
+          <button
+            className={`chip ${period === 'custom' ? 'active' : ''}`}
+            onClick={() => setPeriod('custom')}
+          >
+            Personalizado
+          </button>
+          {period === 'custom' && (
+            <div className="row-gap" style={{ gap: 6 }}>
+              <input type="date" className="input" style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }} value={customStart} onChange={(e) => setCustomStart(e.target.value)} aria-label="Data inicial" />
+              <input type="date" className="input" style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }} value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} aria-label="Data final" />
+            </div>
+          )}
         </div>
       </div>
 
@@ -481,7 +519,7 @@ export function ProgressModule({
         <div className="row-between" style={{ marginBottom: 14 }}>
           <div className="row-gap">
             <Activity size={17} color="var(--brand)" />
-            <h3 style={{ fontSize: 19 }}>Esforço ({WINDOW_DAYS[period].label})</h3>
+            <h3 style={{ fontSize: 19 }}>Esforço ({periodLabel})</h3>
           </div>
           <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
             Vs. período anterior: <b>{deltaStudy >= 0 ? `+${deltaStudy}` : deltaStudy} min</b>
@@ -546,7 +584,9 @@ export function ProgressModule({
             <div className="kpi-label">Avaliações</div>
             <div className="kpi-val">{state.assessments?.length || 0}</div>
             <div className="kpi-sub">
-              {metrics.latestAssessment ? `Última: ${metrics.latestAssessment.pct}% (${metrics.latestAssessment.estimatedLevel})` : 'Nenhuma realizada ainda'}
+              {metrics.latestAssessment
+                ? `Última: ${metrics.latestAssessment.pct}% (${metrics.latestAssessment.estimatedLevel || 'Evidência insuf.'})`
+                : 'Nenhuma realizada ainda'}
             </div>
           </div>
         </div>

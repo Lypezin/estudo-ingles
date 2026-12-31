@@ -363,7 +363,7 @@ describe('Simulação Anual Completa de 2027 (365 Dias · 8 Perfis de Estudante 
       }
     ]);
     const preview = parseAndPreviewBackup(json);
-    expect(preview.format).toBe('ingles27_v6');
+    expect(preview.format).toBe('ingles27_v7');
     expect(preview.epubBooksCount).toBe(1);
 
     const restored = hydrateState(preview.parsedState);

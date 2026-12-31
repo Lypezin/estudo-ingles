@@ -2,13 +2,16 @@ import type {
   AppState,
   DailyActivity,
   ErrorNotebookEntry,
+  HistoricalRollup,
   ImmersionRecord,
   LexiconEntry,
   SRSCard,
   StudyActivityEvent
 } from '../types';
 import type { ParsedEpubBook } from './epubParser';
+import type { ArchivedRecordRow } from './localDb';
 import { mergeActivityEvents, syncActivityWithEvents } from './activityLedger';
+import { isoToSaoPauloDay } from './timezone';
 
 const PRE_RESTORE_BACKUP_KEY = 'ingles2027_pre_restore_backup_v1';
 const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -77,14 +80,99 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     done[sid] = true;
   }
 
-  // 2. Passos e notas (união; para notas não vazias, mantém a mais recente)
-  const stepDone = { ...(local.stepDone || {}), ...(remote.stepDone || {}) };
-  const notes: Record<string, string> = { ...(local.notes || {}) };
-  for (const [k, v] of Object.entries(remote.notes || {})) {
-    if (!notes[k] || (v && remoteIsNewer)) notes[k] = v;
+  // 2. Passos, notas e quiz com reconciliação LWW por chave + tombstones (exclusões nunca ressuscitam!)
+  const stepDoneUpdatedAt: Record<string, string> = { ...(local.stepDoneUpdatedAt || {}) };
+  const stepDone: Record<string, boolean> = { ...(local.stepDone || {}) };
+  const allStepKeys = new Set<string>([
+    ...Object.keys(local.stepDone || {}),
+    ...Object.keys(remote.stepDone || {}),
+    ...Object.keys(local.stepDoneUpdatedAt || {}),
+    ...Object.keys(remote.stepDoneUpdatedAt || {})
+  ]);
+  for (const k of allStepKeys) {
+    const lTs = local.stepDoneUpdatedAt?.[k];
+    const rTs = remote.stepDoneUpdatedAt?.[k];
+    if (lTs && rTs) {
+      if (newerTime(rTs, lTs) > 0) {
+        stepDone[k] = !!remote.stepDone?.[k];
+        stepDoneUpdatedAt[k] = rTs;
+      } else {
+        stepDone[k] = !!local.stepDone?.[k];
+        stepDoneUpdatedAt[k] = lTs;
+      }
+    } else if (rTs && !lTs) {
+      stepDone[k] = !!remote.stepDone?.[k];
+      stepDoneUpdatedAt[k] = rTs;
+    } else if (lTs && !rTs) {
+      stepDone[k] = !!local.stepDone?.[k];
+      stepDoneUpdatedAt[k] = lTs;
+    } else {
+      stepDone[k] = Boolean(local.stepDone?.[k] || remote.stepDone?.[k]);
+    }
   }
 
-  // 3. Cartões SRS (respeitando tombstones deletedCardIds e mantendo maior histórico/última revisão)
+  const notesUpdatedAt: Record<string, string> = { ...(local.notesUpdatedAt || {}) };
+  const notes: Record<string, string> = { ...(local.notes || {}) };
+  const allNoteKeys = new Set<string>([
+    ...Object.keys(local.notes || {}),
+    ...Object.keys(remote.notes || {}),
+    ...Object.keys(local.notesUpdatedAt || {}),
+    ...Object.keys(remote.notesUpdatedAt || {})
+  ]);
+  for (const k of allNoteKeys) {
+    const lTs = local.notesUpdatedAt?.[k];
+    const rTs = remote.notesUpdatedAt?.[k];
+    if (lTs && rTs) {
+      if (newerTime(rTs, lTs) > 0) {
+        notes[k] = remote.notes?.[k] ?? '';
+        notesUpdatedAt[k] = rTs;
+      } else {
+        notes[k] = local.notes?.[k] ?? '';
+        notesUpdatedAt[k] = lTs;
+      }
+    } else if (rTs && !lTs) {
+      notes[k] = remote.notes?.[k] ?? '';
+      notesUpdatedAt[k] = rTs;
+    } else if (lTs && !rTs) {
+      notes[k] = local.notes?.[k] ?? '';
+      notesUpdatedAt[k] = lTs;
+    } else if (!notes[k] && remote.notes?.[k]) {
+      notes[k] = remote.notes[k];
+    } else if (remote.notes?.[k] && remoteIsNewer) {
+      notes[k] = remote.notes[k];
+    }
+  }
+
+  const quizTombstones: Record<string, string> = { ...(local.quizTombstones || {}) };
+  for (const [k, ts] of Object.entries(remote.quizTombstones || {})) {
+    if (!quizTombstones[k] || newerTime(ts, quizTombstones[k]) > 0) quizTombstones[k] = ts;
+  }
+  const quiz: Record<string, number> = {};
+  const allQuizKeys = new Set<string>([...Object.keys(local.quiz || {}), ...Object.keys(remote.quiz || {})]);
+  for (const k of allQuizKeys) {
+    const tomb = quizTombstones[k];
+    const hasLocal = local.quiz?.[k] !== undefined;
+    const hasRemote = remote.quiz?.[k] !== undefined;
+    if (tomb) {
+      // Se um lado removeu via tombstone e o outro ainda tinha resposta antiga antes do tombstone, mantém removido
+      if (!hasLocal && hasRemote && newerTime(tomb, remote.updatedAt) >= 0) continue;
+      if (!hasRemote && hasLocal && newerTime(tomb, local.updatedAt) >= 0) continue;
+    }
+    if (hasLocal && hasRemote) {
+      quiz[k] = remoteIsNewer ? remote.quiz[k] : local.quiz[k];
+    } else if (hasLocal) {
+      quiz[k] = local.quiz[k];
+    } else if (hasRemote) {
+      quiz[k] = remote.quiz[k];
+    }
+  }
+
+  // 3. Revisões desfeitas (deletedReviewLogIds) + Cartões SRS com revisão monotônica cardRev (Seção 7.2)
+  const deletedReviewSet = new Set<string>([
+    ...(local.deletedReviewLogIds || []),
+    ...(remote.deletedReviewLogIds || [])
+  ]);
+
   const deletedSet = new Set<string>([...(local.deletedCardIds || []), ...(remote.deletedCardIds || [])]);
   const cardMap = new Map<string, SRSCard>();
   for (const c of local.cards || []) {
@@ -96,25 +184,39 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     if (!lc) {
       cardMap.set(rc.id, rc);
     } else {
+      const lPointsToUndone = Boolean(lc.lastLogId && deletedReviewSet.has(lc.lastLogId));
+      const rPointsToUndone = Boolean(rc.lastLogId && deletedReviewSet.has(rc.lastLogId));
+      if (rPointsToUndone && !lPointsToUndone) {
+        // Estado remoto ainda carrega uma revisão que foi explicitamente desfeita — preserva local!
+        continue;
+      }
+      if (lPointsToUndone && !rPointsToUndone) {
+        cardMap.set(rc.id, rc);
+        continue;
+      }
+      const lRev = lc.cardRev || 0;
+      const rRev = rc.cardRev || 0;
+      if (rRev !== lRev) {
+        if (rRev > lRev) cardMap.set(rc.id, rc);
+        continue;
+      }
       const rTime = Math.max(
         rc.lastReview ? new Date(rc.lastReview).getTime() : 0,
-        rc.updatedAt ? new Date(rc.updatedAt).getTime() : 0
+        rc.updatedAt ? new Date(rc.updatedAt).getTime() : 0,
+        rc.lastUndoneAt ? new Date(rc.lastUndoneAt).getTime() : 0
       );
       const lTime = Math.max(
         lc.lastReview ? new Date(lc.lastReview).getTime() : 0,
-        lc.updatedAt ? new Date(lc.updatedAt).getTime() : 0
+        lc.updatedAt ? new Date(lc.updatedAt).getTime() : 0,
+        lc.lastUndoneAt ? new Date(lc.lastUndoneAt).getTime() : 0
       );
-      if (rc.reps > lc.reps || (rc.reps === lc.reps && rTime > lTime)) {
+      if (rTime > lTime || (rTime === lTime && rc.reps > lc.reps)) {
         cardMap.set(rc.id, rc);
       }
     }
   }
 
   // 3b. Histórico de revisões respeitando deletedReviewLogIds (desfazer revisão sobrevive ao sync!)
-  const deletedReviewSet = new Set<string>([
-    ...(local.deletedReviewLogIds || []),
-    ...(remote.deletedReviewLogIds || [])
-  ]);
   const mergedReviewLogs = dedupeById(local.reviewLogs, remote.reviewLogs, 5000).filter(
     (log) => !log.id || !deletedReviewSet.has(log.id)
   );
@@ -122,11 +224,23 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
   // 4. Eventos de atividade (modelo idempotente por ID) + reconciliação de contadores diários
   const mergedEvents = mergeActivityEvents(local.activityEvents || [], remote.activityEvents || []);
 
+  // Reconcilia contagem diária de revisões com base nos logs válidos quando houve undo/exclusão
+  const activeReviewsByDay: Record<string, number> = {};
+  const touchedReviewDays = new Set<string>();
+  for (const log of [...(local.reviewLogs || []), ...(remote.reviewLogs || [])]) {
+    if (log.at) touchedReviewDays.add(isoToSaoPauloDay(log.at));
+  }
+  for (const log of mergedReviewLogs) {
+    if (!log.at) continue;
+    const d = isoToSaoPauloDay(log.at);
+    activeReviewsByDay[d] = (activeReviewsByDay[d] || 0) + 1;
+  }
+
   const baseActivity: Record<string, DailyActivity> = { ...(local.activity || {}) };
   for (const [day, ra] of Object.entries(remote.activity || {})) {
     const la = baseActivity[day];
     if (!la) {
-      baseActivity[day] = ra;
+      baseActivity[day] = { ...ra };
     } else {
       baseActivity[day] = {
         studyMin: Math.max(la.studyMin || 0, ra.studyMin || 0),
@@ -139,6 +253,15 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
         wordsRead: Math.max(la.wordsRead || 0, ra.wordsRead || 0),
         exercisesDone: Math.max(la.exercisesDone || 0, ra.exercisesDone || 0)
       };
+    }
+  }
+  // Para dias tocados por deletedReviewLogIds, usa exatamente o total de logs ativos do dia (sem ressuscitar contagem desfeita)
+  if (deletedReviewSet.size > 0) {
+    for (const day of touchedReviewDays) {
+      const prev = baseActivity[day];
+      if (prev) {
+        baseActivity[day] = { ...prev, reviews: activeReviewsByDay[day] || 0 };
+      }
     }
   }
   const activity = syncActivityWithEvents(baseActivity, mergedEvents);
@@ -208,9 +331,18 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     if (!cur || newerTime(it.updatedAt, cur.updatedAt) > 0) immMap.set(it.id, it);
   }
 
-  // 8. Textos salvos, bookmarks, posições de mídia, feedback, caixa de captura e campanha
-  const textMap = new Map(local.savedTexts.map((t) => [t.id, t]));
-  for (const t of remote.savedTexts || []) if (!textMap.has(t.id)) textMap.set(t.id, t);
+  // 8. Textos salvos, bookmarks, posições de mídia, feedback, caixa de captura, pausas e campanha (com tombstones — Seção 7.3)
+  const deletedSavedTextSet = new Set<string>([
+    ...(local.deletedSavedTextIds || []),
+    ...(remote.deletedSavedTextIds || [])
+  ]);
+  const textMap = new Map<string, AppState['savedTexts'][number]>();
+  for (const t of local.savedTexts || []) {
+    if (!deletedSavedTextSet.has(t.id)) textMap.set(t.id, t);
+  }
+  for (const t of remote.savedTexts || []) {
+    if (!deletedSavedTextSet.has(t.id) && !textMap.has(t.id)) textMap.set(t.id, t);
+  }
 
   const evals = { ...(local.evals || {}) };
   for (const [mKey, ev] of Object.entries(remote.evals || {})) {
@@ -253,14 +385,52 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     if (!cur || newerTime(sp.completedAt, cur.completedAt) > 0) storyProgress[chId] = sp;
   }
 
-  const inboxMap = new Map((local.quickInbox || []).map((i) => [i.id, i]));
+  const deletedQuickInboxSet = new Set<string>([
+    ...(local.deletedQuickInboxIds || []),
+    ...(remote.deletedQuickInboxIds || [])
+  ]);
+  const inboxMap = new Map<string, NonNullable<AppState['quickInbox']>[number]>();
+  for (const item of local.quickInbox || []) {
+    if (!deletedQuickInboxSet.has(item.id)) inboxMap.set(item.id, item);
+  }
   for (const item of remote.quickInbox || []) {
+    if (deletedQuickInboxSet.has(item.id)) continue;
     const cur = inboxMap.get(item.id);
     if (!cur || (item.processed && !cur.processed)) inboxMap.set(item.id, item);
   }
 
-  const pauseMap = new Map((local.pausePeriods || []).map((p) => [p.id, p]));
-  for (const p of remote.pausePeriods || []) pauseMap.set(p.id, p);
+  const deletedPauseSet = new Set<string>([
+    ...(local.deletedPauseIds || []),
+    ...(remote.deletedPauseIds || [])
+  ]);
+  const pauseMap = new Map<string, NonNullable<AppState['pausePeriods']>[number]>();
+  for (const p of local.pausePeriods || []) {
+    if (!deletedPauseSet.has(p.id)) pauseMap.set(p.id, p);
+  }
+  for (const p of remote.pausePeriods || []) {
+    if (!deletedPauseSet.has(p.id)) pauseMap.set(p.id, p);
+  }
+
+  const lr = local.historicalRollup;
+  const rr = remote.historicalRollup;
+  const historicalRollup: HistoricalRollup | undefined =
+    lr || rr
+      ? {
+          archivedEvents: Math.max(lr?.archivedEvents || 0, rr?.archivedEvents || 0),
+          archivedStudyMin: Math.max(lr?.archivedStudyMin || 0, rr?.archivedStudyMin || 0),
+          archivedImmersionMin: Math.max(lr?.archivedImmersionMin || 0, rr?.archivedImmersionMin || 0),
+          archivedAttempts: Math.max(lr?.archivedAttempts || 0, rr?.archivedAttempts || 0),
+          archivedAttemptsCorrect: Math.max(lr?.archivedAttemptsCorrect || 0, rr?.archivedAttemptsCorrect || 0),
+          archivedReviews: Math.max(lr?.archivedReviews || 0, rr?.archivedReviews || 0),
+          archivedReviewsPass: Math.max(lr?.archivedReviewsPass || 0, rr?.archivedReviewsPass || 0),
+          archivedReadings: Math.max(lr?.archivedReadings || 0, rr?.archivedReadings || 0),
+          archivedWordsRead: Math.max(lr?.archivedWordsRead || 0, rr?.archivedWordsRead || 0),
+          archivedSubtitles: Math.max(lr?.archivedSubtitles || 0, rr?.archivedSubtitles || 0),
+          archivedListening: Math.max(lr?.archivedListening || 0, rr?.archivedListening || 0),
+          lastArchivedAt:
+            newerTime(lr?.lastArchivedAt, rr?.lastArchivedAt) >= 0 ? lr?.lastArchivedAt : rr?.lastArchivedAt
+        }
+      : undefined;
 
   // Deriva knownWords do lexicon reconciliado
   const knownSet = new Set<string>();
@@ -280,7 +450,7 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
 
   return {
     ...primary,
-    version: Math.max(local.version || 0, remote.version || 0, 6),
+    version: Math.max(local.version || 0, remote.version || 0, 7),
     rev: Math.max(local.rev || 0, remote.rev || 0),
     cardsInitialized: Boolean(
       local.cardsInitialized ||
@@ -293,14 +463,20 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     sessionDoneTombstones,
     sessionRecords,
     stepDone,
+    stepDoneUpdatedAt,
     notes,
-    quiz: { ...(local.quiz || {}), ...(remote.quiz || {}) },
+    notesUpdatedAt,
+    quiz,
+    quizTombstones,
     evals,
     cards: Array.from(cardMap.values()),
-    deletedCardIds: Array.from(deletedSet).slice(-500),
-    deletedLexiconWords: Array.from(deletedLexSet).slice(-1000),
-    deletedImmersionIds: Array.from(deletedImmSet).slice(-500),
-    deletedReviewLogIds: Array.from(deletedReviewSet).slice(-500),
+    deletedCardIds: Array.from(deletedSet).slice(-1000),
+    deletedLexiconWords: Array.from(deletedLexSet).slice(-2000),
+    deletedImmersionIds: Array.from(deletedImmSet).slice(-1000),
+    deletedReviewLogIds: Array.from(deletedReviewSet).slice(-1000),
+    deletedPauseIds: Array.from(deletedPauseSet).slice(-500),
+    deletedQuickInboxIds: Array.from(deletedQuickInboxSet).slice(-1000),
+    deletedSavedTextIds: Array.from(deletedSavedTextSet).slice(-500),
     sessionTrackedSec,
     activityEvents: mergedEvents,
     reviewLogs: mergedReviewLogs,
@@ -317,6 +493,8 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     errorNotebook,
     readingHistory: dedupeById(local.readingHistory, remote.readingHistory, 500),
     subtitleHistory: dedupeById(local.subtitleHistory, remote.subtitleHistory, 500),
+    listeningHistory: dedupeById(local.listeningHistory || [], remote.listeningHistory || [], 500),
+    historicalRollup,
     readingBookmarks,
     immersionLog: Array.from(immMap.values()).sort((a, b) => newerTime(b.updatedAt, a.updatedAt)),
     mediaPositions,
@@ -330,7 +508,7 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
       : remoteIsNewer
         ? remote.activeTimer
         : local.activeTimer,
-    savedTexts: Array.from(textMap.values()).slice(0, 50)
+    savedTexts: Array.from(textMap.values()).slice(0, 200)
   };
 }
 
@@ -349,9 +527,11 @@ export interface BackupPreview {
   savedTextsCount: number;
   eventsCount: number;
   epubBooksCount: number;
+  archivedCount: number;
   warnings: string[];
   parsedState: Partial<AppState>;
   epubBooks?: ParsedEpubBook[];
+  archivedRecords?: ArchivedRecordRow[];
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -482,14 +662,25 @@ export function parseAndPreviewBackup(rawJson: string): BackupPreview {
   let parsedState: Record<string, unknown> | null = null;
   let format = String(data.format || 'desconhecido');
   let epubBooks: ParsedEpubBook[] | undefined;
+  let archivedRecords: ArchivedRecordRow[] | undefined;
 
   if (
-    (data.format === 'ingles27_v6' || data.format === 'ingles27_v5' || data.format === 'lexis27_v3') &&
+    (data.format === 'ingles27_v7' || data.format === 'ingles27_v6' || data.format === 'ingles27_v5' || data.format === 'lexis27_v3') &&
     isPlainObject(data.state)
   ) {
     parsedState = data.state;
     if (data.epubBooks !== undefined) {
       epubBooks = validateEpubBooks(data.epubBooks);
+    }
+    if (Array.isArray(data.archivedRecords)) {
+      archivedRecords = data.archivedRecords.filter(
+        (r: unknown): r is ArchivedRecordRow =>
+          isPlainObject(r) &&
+          typeof r.id === 'string' &&
+          typeof r.bucket === 'string' &&
+          typeof r.recordId === 'string' &&
+          typeof r.at === 'string'
+      );
     }
   } else if (data.format === 'ingles27_v2' && isPlainObject(data.state)) {
     parsedState = {
@@ -524,20 +715,29 @@ export function parseAndPreviewBackup(rawJson: string): BackupPreview {
     savedTextsCount: Array.isArray(typed.savedTexts) ? typed.savedTexts.length : 0,
     eventsCount,
     epubBooksCount: epubBooks?.length || 0,
+    archivedCount: archivedRecords?.length || 0,
     warnings,
     parsedState: typed,
-    epubBooks
+    epubBooks,
+    archivedRecords
   };
 }
 
-export function buildBackupJson(state: AppState, epubBooks?: ParsedEpubBook[]): string {
+export function buildBackupJson(
+  state: AppState,
+  epubBooks?: ParsedEpubBook[],
+  archivedRecords?: ArchivedRecordRow[]
+): string {
   const payload: Record<string, unknown> = {
-    format: 'ingles27_v6',
+    format: 'ingles27_v7',
     exportedAt: new Date().toISOString(),
     state
   };
   if (epubBooks && epubBooks.length > 0) {
     payload.epubBooks = epubBooks;
+  }
+  if (archivedRecords && archivedRecords.length > 0) {
+    payload.archivedRecords = archivedRecords;
   }
   return JSON.stringify(payload, null, 2);
 }
