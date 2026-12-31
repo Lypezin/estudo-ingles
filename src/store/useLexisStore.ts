@@ -898,6 +898,24 @@ export function useLexisStore() {
     [mutate, notify]
   );
 
+  const deleteLexiconWord = useCallback(
+    (rawWord: string) => {
+      const w = normalizeWord(rawWord);
+      if (!w) return;
+      mutate((s) => {
+        const nextLex = { ...(s.lexicon || {}) };
+        delete nextLex[w];
+        return {
+          ...s,
+          lexicon: nextLex,
+          knownWords: (s.knownWords || []).filter((x) => normalizeWord(x) !== w)
+        };
+      });
+      notify(`"${w}" removida do dicionário pessoal.`);
+    },
+    [mutate, notify]
+  );
+
   const toggleKnownWord = useCallback(
     (rawWord: string) => {
       const w = normalizeWord(rawWord);
@@ -1175,6 +1193,7 @@ export function useLexisStore() {
     toggleSuspendCard,
     batchUpdateCards,
     upsertLexiconWord,
+    deleteLexiconWord,
     toggleKnownWord,
     markWordsBatchStatus,
     recordReadingSession,

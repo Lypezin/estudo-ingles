@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   GitBranch,
@@ -94,6 +94,18 @@ export function LearnHub({
   const [lessonWeek, setLessonWeek] = useState<number>(initialWeek);
   const [treeLevel, setTreeLevel] = useState<'ALL' | CefrLevel>('ALL');
   const [selectedSkillId, setSelectedSkillId] = useState<string>(initialSkillId || SKILL_TREE[0].id);
+
+  useEffect(() => {
+    setSubView(initialSubView);
+  }, [initialSubView]);
+
+  useEffect(() => {
+    setLessonWeek(initialWeek);
+  }, [initialWeek]);
+
+  useEffect(() => {
+    if (initialSkillId) setSelectedSkillId(initialSkillId);
+  }, [initialSkillId]);
 
   // Gramática para interpretação
   const [cmpAnswers, setCmpAnswers] = useState<Record<string, number>>({});

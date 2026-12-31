@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Layers, BookA, PackagePlus, Volume2, Plus, Check, Undo2, PauseCircle, PlayCircle, CopyCheck } from 'lucide-react';
+import { Layers, BookA, PackagePlus, Volume2, Plus, Check, Undo2, PauseCircle, PlayCircle, CopyCheck, Trash2 } from 'lucide-react';
 import type { AppState, DeckName, LexiconStatus, Rating, SRSCard } from '../types';
 import { EXPANDED_VOCAB_PACKS } from '../data/vocab/expandedPacks';
 import { ALL_DECKS } from '../data/starterDecks';
@@ -28,6 +28,7 @@ interface Props {
     meaning?: string;
     example?: { en: string; pt?: string; source: string };
   }) => void;
+  onDeleteLexicon?: (word: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -56,6 +57,7 @@ export function VocabHub({
   onBatchUpdateCards,
   onToggleAutoSpeak,
   onUpsertLexicon,
+  onDeleteLexicon,
   onNotify
 }: Props) {
   const [subView, setSubView] = useState<VocabSubView>(initialSubView);
@@ -356,6 +358,16 @@ export function VocabHub({
                         >
                           <Plus size={13} /> Anki
                         </button>
+                        {onDeleteLexicon && (
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => onDeleteLexicon(entry.word)}
+                            title="Remover do dicionário pessoal"
+                            aria-label={`Remover ${entry.display}`}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
                       </div>
                     </div>
                     {entry.meaning && <div style={{ fontSize: 14, color: 'var(--ink-soft)', marginBottom: 4 }}>{entry.meaning}</div>}

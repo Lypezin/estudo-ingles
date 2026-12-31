@@ -418,7 +418,7 @@ export const MOVIE_STUDY_PHASES = [
       'Assista a episódios e filmes inteiros sem pausar, mirando leitura periférica (absorva blocos de 3 a 4 palavras por vez).',
       'Ative legendas [CC] quando disponíveis: marcações como [scoffs], [deadpan] e [sighs] treinam sua percepção de ironia e subtexto.',
       'Anote expressões novas apenas no fim da sessão (ou usando atalho rápido) para não quebrar a imersão.',
-      'Registre o tempo em Passo 04 (Lazer em inglês): 45 minutos de série com legenda EN valem muito na sua meta anual.'
+      'Registre o tempo na Etapa 05 (Fechamento / Imersão extra): 45 minutos de série com legenda EN valem muito na sua meta anual.'
     ]
   }
 ];

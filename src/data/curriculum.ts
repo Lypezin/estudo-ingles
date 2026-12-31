@@ -35,7 +35,7 @@ export const WEEKS: Record<number, WeekCurriculum> = {
   0: {
     w: 0, tier: 'A1', title: 'Setup e Calibragem Inicial', focus: 'diagnóstico · Anki FSRS · radar dos 5 detalhes',
     guide: 'A trilha divide 2027 em duas metades: nos meses 1 a 6 você fecha toda a gramática essencial de leitura (A1 ao B1+); nos meses 7 a 12 você acelera em vocabulário, jogos, filmes e textos autênticos rumo ao B2 alto e C1.',
-    trap: 'Para chegar ao B2 alto ou C1, combine o estudo diário com 30 a 60 minutos de lazer real em inglês (jogos, séries ou leitura), registrando esse tempo no Passo 04.',
+    trap: 'Para chegar ao B2 alto ou C1, combine o estudo diário com 30 a 60 minutos de lazer real em inglês (jogos, séries ou leitura), registrando esse tempo na Etapa 05 (Fechamento).',
     ex: {
       t: ['I replaced my PC because it was slow, to run modern games smoothly.', 'Troquei meu PC porque estava lento (motivo), para rodar jogos modernos com fluidez (finalidade).'],
       g: ['Collect 5 herbs before sunset to unlock the healing potion.', 'Colete 5 ervas (ação e quantidade) antes do pôr do sol (prazo) para desbloquear a poção.'],
@@ -779,7 +779,7 @@ Object.assign(WEEKS, {
       g: ['"Diplomacy is a fragile bargain, Commander. Break faith once, and neither faction will heed your counsel."', '"Diplomacia é um acordo frágil, Comandante. Quebre a confiança uma vez e nenhuma facção dará ouvidos ao seu conselho."'],
       m: ["We're past the point of no return — every alliance we've forged gets tested tonight.", 'Passamos do ponto sem volta — cada aliança que forjamos será testada hoje à noite.']
     },
-    mission: 'Faça 2 sessões de 45 min de um jogo rico em texto 100% em inglês, registrando o tempo em Lazer em inglês (Passo 04).',
+    mission: 'Faça 2 sessões de 45 min de um jogo rico em texto 100% em inglês, registrando o tempo em Imersão extra (Etapa 05).',
     q: [
       { p: 'Diálogo de RPG: "Heed my warning, or pay the price." O que significa "heed"?', o: ['Ignorar', 'Dar ouvidos / prestar atenção cuidadosa a', 'Esconder'], a: 1, e: '"Heed" = dar atenção/seguir (muito comum em RPGs e literatura!).' },
       { p: 'Frase: "We\'re past the point of no return." Qual a situação?', o: ['Podemos cancelar e voltar fácil', 'Não há mais como voltar atrás', 'Ainda não começamos'], a: 1, e: '"Point of no return" = ponto sem volta.' }

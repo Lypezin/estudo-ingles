@@ -535,6 +535,7 @@ export function App() {
               onBatchUpdateCards={store.batchUpdateCards}
               onToggleAutoSpeak={store.toggleAutoSpeak}
               onUpsertLexicon={store.upsertLexiconWord}
+              onDeleteLexicon={store.deleteLexiconWord}
               onNotify={store.notify}
             />
           )}
