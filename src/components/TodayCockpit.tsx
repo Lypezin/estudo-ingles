@@ -38,7 +38,7 @@ import type {
 } from '../types';
 import { SESSIONS, SESSION_BY_ID, WEEKS } from '../data/curriculum';
 import { getDeepLessonForWeek } from '../data/lessons';
-import { EXERCISE_BANK } from '../data/exercises/bank';
+import { EXERCISE_BANK, EXERCISE_BY_ID } from '../data/exercises/bank';
 import { GRADED_READINGS } from '../data/readings';
 import { SKILL_BY_ID, SKILL_TREE } from '../data/skills';
 import { buildAdaptiveRecommendations, buildCumulativeExerciseQueue } from '../lib/adaptive';
@@ -100,6 +100,7 @@ interface Props {
   onOpenSubtitles: () => void;
   onOpenGameLab: () => void;
   onOpenDiagnostic: () => void;
+  onOpenMonthlyAssessment: (monthNum: number) => void;
   onOpenSkillPractice: (skillId: string) => void;
   onOpenErrorNotebook: () => void;
   onOpenSchedule: () => void;
@@ -135,6 +136,7 @@ export function TodayCockpit({
   onOpenSubtitles,
   onOpenGameLab,
   onOpenDiagnostic,
+  onOpenMonthlyAssessment,
   onOpenSkillPractice,
   onOpenErrorNotebook,
   onOpenSchedule,
@@ -216,18 +218,31 @@ export function TodayCockpit({
   );
 
   const dailyQuestions = useMemo(() => {
+    const targetCount = state.pace === '25' ? 2 : 3;
+    const prefix = `${session.id}:`;
+    // Ancora primeiro questões já respondidas nesta sessão (nunca desaparecem ao recarregar!)
+    const anchored = Object.keys(state.quiz || {})
+      .filter((k) => k.startsWith(prefix))
+      .map((k) => EXERCISE_BY_ID[k.slice(prefix.length)])
+      .filter((q): q is (typeof EXERCISE_BANK)[number] => !!q);
+    const anchoredIds = new Set(anchored.map((q) => q.id));
+
     const seed = session.id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-    const list = buildCumulativeExerciseQueue({
-      bank: EXERCISE_BANK,
-      currentWeek: session.week,
-      currentLevel: week.tier,
-      attempts: state.exerciseAttempts,
-      errorSkillIds,
-      skillProgress,
-      count: state.pace === '25' ? 2 : 3,
-      seed
-    });
-    return list.map((q) => {
+    const needed = Math.max(0, targetCount - anchored.length);
+    const extra = needed > 0
+      ? buildCumulativeExerciseQueue({
+          bank: EXERCISE_BANK.filter((q) => !anchoredIds.has(q.id)),
+          currentWeek: session.week,
+          currentLevel: week.tier,
+          attempts: state.exerciseAttempts,
+          errorSkillIds,
+          skillProgress,
+          count: needed,
+          seed
+        })
+      : [];
+
+    return [...anchored.slice(0, targetCount), ...extra].map((q) => {
       const sh = shuffleOptionsWithAnswer(q.options, q.correctIndex, `${session.id}:${q.id}`);
       return { ...q, shuffledOptions: sh.options, shuffledCorrectIndex: sh.correctIndex };
     });
@@ -330,7 +345,7 @@ export function TodayCockpit({
 
   const openComprehensionActivity = () => {
     if (session.isExam) {
-      onOpenDiagnostic();
+      onOpenMonthlyAssessment(session.m);
       return;
     }
     if (session.kind === 'game') {
@@ -828,7 +843,13 @@ export function TodayCockpit({
               </span>
               <div className="row-gap">
                 {answeredDailyCount > 0 && (
-                  <button className="btn btn-ghost btn-sm" onClick={() => onResetQuizKeys(dailyQuizKeys)}>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => {
+                      onResetQuizKeys(dailyQuizKeys);
+                      onSetStepValue(session.id, 'exercises', false);
+                    }}
+                  >
                     <RotateCcw size={13} /> Refazer
                   </button>
                 )}

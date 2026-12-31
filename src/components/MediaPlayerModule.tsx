@@ -21,6 +21,7 @@ interface Props {
 
 export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUpsertLexicon, onNotify }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pendingSeekRef = useRef<number | null>(null);
   const lookupAbortRef = useRef<AbortController | null>(null);
   const lookupSeqRef = useRef(0);
 
@@ -57,14 +58,11 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
     if (saved) {
       setDelaySec(saved.delaySec || 0);
       setBookmarks(saved.bookmarks || []);
-      window.setTimeout(() => {
-        if (videoRef.current && saved.timeSec > 2) {
-          videoRef.current.currentTime = saved.timeSec;
-        }
-      }, 250);
+      pendingSeekRef.current = saved.timeSec > 2 ? saved.timeSec : null;
     } else {
       setDelaySec(0);
       setBookmarks([]);
+      pendingSeekRef.current = null;
     }
     e.target.value = '';
     onNotify('Vídeo carregado localmente (nenhum arquivo é enviado para a nuvem).');
@@ -123,6 +121,36 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
     }
     videoRef.current.currentTime = Math.max(0, enCues[targetIdx].startSec - delaySec + 0.02);
   };
+
+  // Atalhos de teclado do player: Espaço = Play/Pause · ←/→ = Fala anterior/próxima · L = Loop · T = Legenda PT
+  useEffect(() => {
+    if (!videoUrl) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return;
+      if (document.querySelector('.modal-backdrop')) return;
+      const el = videoRef.current;
+      if (e.code === 'Space' && el) {
+        e.preventDefault();
+        if (el.paused) void el.play();
+        else el.pause();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        jumpCue(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        jumpCue(1);
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        setLoopCue((v) => !v);
+      } else if (e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        setShowPt((m) => (m === 'visible' ? 'blur' : m === 'blur' ? 'hidden' : 'visible'));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoUrl, enCues, activeEnIndex, adjustedTime, delaySec]);
 
   const inspectWord = async (raw: string) => {
     const clean = normalizeWord(raw);
@@ -206,6 +234,12 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
             ref={videoRef}
             src={videoUrl}
             controls
+            onLoadedMetadata={() => {
+              if (videoRef.current && pendingSeekRef.current !== null) {
+                videoRef.current.currentTime = Math.min(pendingSeekRef.current, videoRef.current.duration || pendingSeekRef.current);
+                pendingSeekRef.current = null;
+              }
+            }}
             onTimeUpdate={handleTimeUpdate}
             onPause={handlePauseOrSeekSave}
             onSeeked={handlePauseOrSeekSave}
@@ -290,7 +324,8 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
                 className="btn btn-soft btn-sm"
                 onClick={() => setShowPt((m) => (m === 'visible' ? 'blur' : m === 'blur' ? 'hidden' : 'visible'))}
               >
-                {showPt === 'hidden' ? <EyeOff size={14} /> : <Eye size={14} />} PT: {showPt}
+                {showPt === 'hidden' ? <EyeOff size={14} /> : <Eye size={14} />}{' '}
+                PT: {showPt === 'visible' ? 'Visível' : showPt === 'blur' ? 'Borrada' : 'Oculta'}
               </button>
               <button className="btn btn-soft btn-sm" onClick={addBookmark}>
                 <Bookmark size={14} /> Marcar trecho

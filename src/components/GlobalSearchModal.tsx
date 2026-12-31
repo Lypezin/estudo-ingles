@@ -25,9 +25,9 @@ export type SearchJumpTarget =
   | { kind: 'skill'; skillId: string }
   | { kind: 'grammar' }
   | { kind: 'reading'; textId: string }
-  | { kind: 'subtitle' }
-  | { kind: 'vocab_anki' }
-  | { kind: 'vocab_dict' }
+  | { kind: 'subtitle'; sceneId: string }
+  | { kind: 'vocab_anki'; query: string }
+  | { kind: 'vocab_dict'; query: string }
   | { kind: 'exercise_skill'; skillId: string }
   | { kind: 'immersion_lib' }
   | { kind: 'session'; sessionId: string };
@@ -128,7 +128,7 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
           group: 'Legenda',
           title: `${sc.level} · ${sc.title}`,
           sub: `${sc.genre} · ${sc.lines.length} falas`,
-          target: { kind: 'subtitle' }
+          target: { kind: 'subtitle', sceneId: sc.id }
         });
       }
     }
@@ -142,7 +142,7 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
           group: 'Anki',
           title: c.term,
           sub: `${c.meaning} · ${c.deck}`,
-          target: { kind: 'vocab_anki' }
+          target: { kind: 'vocab_anki', query: c.term }
         });
         cardCount++;
         if (cardCount >= 6) break;
@@ -158,7 +158,7 @@ export function GlobalSearchModal({ open, state, onClose, onJump }: Props) {
           group: 'Dicionário',
           title: entry.display,
           sub: entry.meaning || `Status: ${entry.status}`,
-          target: { kind: 'vocab_dict' }
+          target: { kind: 'vocab_dict', query: entry.display }
         });
         lexCount++;
         if (lexCount >= 5) break;

@@ -86,7 +86,7 @@ export function MyImmersionModule({ state, onUpsertRecord, onDeleteRecord }: Pro
               <input className="input" value={progressText} onChange={(e) => setProgressText(e.target.value)} placeholder="Ex: Ep 3/10 · Ato 1 · Cap 4" />
             </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
             <div className="field">
               <label>Categoria</label>
               <select className="select" value={category} onChange={(e) => setCategory(e.target.value as ImmersionCategory)}>
@@ -110,7 +110,7 @@ export function MyImmersionModule({ state, onUpsertRecord, onDeleteRecord }: Pro
               <input className="input" type="number" min={0} value={minutesLogged} onChange={(e) => setMinutesLogged(e.target.value)} />
             </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
             <div className="field">
               <label>Idioma</label>
               <input className="input" value={languageUsed} onChange={(e) => setLanguageUsed(e.target.value)} />

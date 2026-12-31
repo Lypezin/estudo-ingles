@@ -292,6 +292,29 @@ describe('Sincronização Multi-Dispositivo, Migração Legada e Backups', () =>
     expect(merged.activity['2027-01-10'].wordsRead).toBe(500);
   });
 
+  it('não ressuscita cronômetro já zerado localmente quando remoto está desatualizado', () => {
+    const base = createDefaultState();
+    const localCleared = {
+      ...base,
+      updatedAt: '2027-01-10T20:00:00.000Z',
+      activeTimer: null
+    };
+    const remoteOldTimer = {
+      ...base,
+      updatedAt: '2027-01-10T19:00:00.000Z',
+      activeTimer: {
+        sessionId: '2027-01-01',
+        stageId: 'vocab' as const,
+        label: 'Vocabulário',
+        durationSec: 600,
+        accumulatedSec: 30,
+        startedAt: null
+      }
+    };
+    const merged = mergeAppStates(localCleared, remoteOldTimer);
+    expect(merged.activeTimer).toBeNull();
+  });
+
   it('valida prévia de backup JSON, gera CSV e migra dados legados v1/v2 sem perda', () => {
     const state = createDefaultState();
     state.done['2027-01-01'] = true;

@@ -12,6 +12,7 @@ interface Props {
   skillProgress: Record<string, SkillProgress>;
   onUpdateEval: (month: number, field: keyof MonthEval, val: string) => void;
   onOpenDiagnostic: () => void;
+  onOpenMonthlyAssessment: (monthNum: number) => void;
   onOpenSkillPractice: (skillId: string) => void;
 }
 
@@ -47,6 +48,7 @@ export function ProgressModule({
   skillProgress,
   onUpdateEval,
   onOpenDiagnostic,
+  onOpenMonthlyAssessment,
   onOpenSkillPractice
 }: Props) {
   const [period, setPeriod] = useState<PeriodWindow>('month');
@@ -622,7 +624,16 @@ export function ProgressModule({
                   </span>
                   <h3 style={{ fontSize: 20 }}>{mo.name}</h3>
                 </div>
-                <span className="badge b-neutral">{done}/{ms.length}</span>
+                <div className="row-gap">
+                  <span className="badge b-neutral">{done}/{ms.length}</span>
+                  <button
+                    className="btn btn-soft btn-sm"
+                    onClick={() => onOpenMonthlyAssessment(mo.m)}
+                    title={`Abrir avaliação estruturada de 4 áreas do mês ${mo.m}`}
+                  >
+                    Prova Mês {mo.m} <ArrowRight size={12} />
+                  </button>
+                </div>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>

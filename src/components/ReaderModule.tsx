@@ -167,12 +167,26 @@ export function ReaderModule({
   const [libLevel, setLibLevel] = useState<'ALL' | CefrLevel | 'FAV'>('ALL');
   const [libSearch, setLibSearch] = useState('');
 
-  // Modos e controles de leitura
-  const [readingMode, setReadingMode] = useState<ReadingMode>('intensive');
+  // Modos e controles de leitura (respeita preferências globais)
+  const [readingMode, setReadingMode] = useState<ReadingMode>(
+    state.settings?.translationSupport === 'minimal' ? 'no_translation' : 'intensive'
+  );
   const [readingAloud, setReadingAloud] = useState(false);
   const [audioSpeed, setAudioSpeed] = useState<number>(state.settings?.audioRate || 0.9);
   const [highlightUnknown, setHighlightUnknown] = useState(true);
   const [fontSize, setFontSize] = useState<number>(state.settings?.fontScale || 18);
+
+  useEffect(() => {
+    if (state.settings?.fontScale) setFontSize(state.settings.fontScale);
+  }, [state.settings?.fontScale]);
+
+  useEffect(() => {
+    if (state.settings?.audioRate) setAudioSpeed(state.settings.audioRate);
+  }, [state.settings?.audioRate]);
+
+  useEffect(() => {
+    if (editMode) setReadingTimerOn(false);
+  }, [editMode]);
 
   // Cronômetro real de leitura (WPM só é validado com compreensão >= 75%)
   const [readingTimerOn, setReadingTimerOn] = useState(false);

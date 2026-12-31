@@ -28,6 +28,7 @@ import { buildCumulativeExerciseQueue } from '../lib/adaptive';
 import { shuffleOptionsWithAnswer } from '../lib/utils';
 
 export type PracticeSubView = 'exercises' | 'errors' | 'gamelab' | 'assessments';
+export type AssessmentMode = 'diag30' | 'diag15' | 'monthly' | 'quarterly';
 
 interface Props {
   state: AppState;
@@ -38,6 +39,8 @@ interface Props {
   initialSubView?: PracticeSubView;
   initialSkillFilter?: string;
   initialWeekFilter?: number;
+  initialAsmtMode?: AssessmentMode;
+  initialAsmtPeriod?: number;
   onRecordAttempt: (p: {
     questionId: string;
     skillId: string;
@@ -103,6 +106,8 @@ export function PracticeHub({
   initialSubView = 'exercises',
   initialSkillFilter,
   initialWeekFilter,
+  initialAsmtMode = 'diag30',
+  initialAsmtPeriod = 1,
   onRecordAttempt,
   onToggleErrorResolved,
   onSavePlacement,
@@ -132,8 +137,16 @@ export function PracticeHub({
     [state.errorNotebook]
   );
 
+  // Snapshot para evitar que a fila mude no meio da questão ao registrar uma tentativa!
+  const attemptsRef = useRef(state.exerciseAttempts);
+  attemptsRef.current = state.exerciseAttempts;
+  const unresolvedRef = useRef(unresolvedErrors);
+  unresolvedRef.current = unresolvedErrors;
+  const skillProgRef = useRef(skillProgress);
+  skillProgRef.current = skillProgress;
+
   const exerciseQueue: ExerciseItem[] = useMemo(() => {
-    const errorSkillIds = unresolvedErrors.map((e) => e.skillId);
+    const errorSkillIds = unresolvedRef.current.map((e) => e.skillId);
     if (practiceMode === 'skill' && filterSkill) {
       const exact = EXERCISE_BANK.filter((q) => q.skillId === filterSkill);
       if (exact.length) return exact;
@@ -150,9 +163,9 @@ export function PracticeHub({
         bank: EXERCISE_BANK.filter((q) => errorSkillIds.includes(q.skillId)),
         currentWeek,
         currentLevel,
-        attempts: state.exerciseAttempts,
+        attempts: attemptsRef.current,
         errorSkillIds,
-        skillProgress,
+        skillProgress: skillProgRef.current,
         count: 8,
         seed: roundSeed
       });
@@ -161,13 +174,13 @@ export function PracticeHub({
       bank: EXERCISE_BANK,
       currentWeek,
       currentLevel,
-      attempts: state.exerciseAttempts,
+      attempts: attemptsRef.current,
       errorSkillIds,
-      skillProgress,
+      skillProgress: skillProgRef.current,
       count: 8,
       seed: roundSeed
     });
-  }, [practiceMode, filterSkill, filterWeek, filterLevel, currentWeek, currentLevel, state.exerciseAttempts, unresolvedErrors, skillProgress, roundSeed]);
+  }, [practiceMode, filterSkill, filterWeek, filterLevel, currentWeek, currentLevel, roundSeed]);
 
   const activeQuestion = exerciseQueue[qIdx] || null;
   const activeShuffled = useMemo(() => {
@@ -242,11 +255,25 @@ export function PracticeHub({
   );
 
   // ================= 4. DIAGNÓSTICO (30Q / 15Q) & AVALIAÇÕES MENSAIS/TRIMESTRAIS =================
-  const [asmtMode, setAsmtMode] = useState<'diag30' | 'diag15' | 'monthly' | 'quarterly'>('diag30');
-  const [asmtPeriod, setAsmtPeriod] = useState<number>(1);
+  const [asmtMode, setAsmtMode] = useState<AssessmentMode>(initialAsmtMode);
+  const [asmtPeriod, setAsmtPeriod] = useState<number>(
+    initialAsmtMode === 'quarterly' ? Math.min(4, Math.max(1, initialAsmtPeriod)) : Math.min(12, Math.max(1, initialAsmtPeriod))
+  );
   const [asmtAnswers, setAsmtAnswers] = useState<Record<string, number>>({});
   const [asmtSubmitted, setAsmtSubmitted] = useState(false);
   const [asmtSeed, setAsmtSeed] = useState(1);
+  const [lastSubmittedReport, setLastSubmittedReport] = useState<{
+    title: string;
+    score: number;
+    total: number;
+    pct: number;
+    level: CefrLevel;
+    byCategory: Record<string, { correct: number; total: number }>;
+    weakItems: string[];
+    suggestedWeek: number;
+    summary: string;
+    prevPct?: number | null;
+  } | null>(null);
 
   const diagQuestions = useMemo(() => {
     if (asmtMode === 'diag15') {
@@ -256,11 +283,13 @@ export function PracticeHub({
     return DIAGNOSTIC_QUESTIONS;
   }, [asmtMode]);
 
+  const safeAsmtPeriod = asmtMode === 'quarterly' ? Math.min(4, Math.max(1, asmtPeriod)) : Math.min(12, Math.max(1, asmtPeriod));
+
   const structuredAsmt = useMemo(() => {
-    if (asmtMode === 'monthly') return buildStructuredAssessment('monthly', asmtPeriod);
-    if (asmtMode === 'quarterly') return buildStructuredAssessment('quarterly', asmtPeriod);
+    if (asmtMode === 'monthly') return buildStructuredAssessment('monthly', safeAsmtPeriod);
+    if (asmtMode === 'quarterly') return buildStructuredAssessment('quarterly', safeAsmtPeriod);
     return null;
-  }, [asmtMode, asmtPeriod]);
+  }, [asmtMode, safeAsmtPeriod]);
 
   const activeAsmtQuestions = useMemo(() => {
     const raw =
@@ -302,6 +331,20 @@ export function PracticeHub({
         normalizedAnswers[q.id] = picked === q.shuffledCorrect ? q.correctIndex : -1;
       }
       const res = evaluateDiagnostic(diagQuestions, normalizedAnswers);
+      const prevDiag = state.placementHistory?.[0];
+      const prevPct = prevDiag && prevDiag.total ? Math.round((prevDiag.score / prevDiag.total) * 100) : null;
+      setLastSubmittedReport({
+        title: asmtMode === 'diag30' ? 'Diagnóstico Completo (30q)' : 'Diagnóstico Rápido (15q)',
+        score: res.score,
+        total: res.total,
+        pct: res.pct,
+        level: res.level,
+        byCategory: res.byCategory,
+        weakItems: res.weakAreas,
+        suggestedWeek: res.suggestedWeek,
+        summary: res.summary,
+        prevPct
+      });
       onSavePlacement({
         level: res.level,
         score: res.score,
@@ -332,9 +375,29 @@ export function PracticeHub({
       const levels: CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1'];
       const targetIdx = levels.indexOf(structuredAsmt.targetLevel);
       const estIdx = pct >= 80 ? targetIdx : Math.max(0, targetIdx - 1);
+      const prevSameKind = (state.assessments || []).find((a) => a.kind === asmtMode);
+      const suggestedWeek = Math.max(0, (safeAsmtPeriod - 1) * (asmtMode === 'monthly' ? 4 : 13));
+      const weakNames = Array.from(weakSet).map((id) => SKILL_BY_ID[id]?.name || id);
+      setLastSubmittedReport({
+        title: structuredAsmt.title,
+        score,
+        total,
+        pct,
+        level: levels[estIdx],
+        byCategory,
+        weakItems: weakNames,
+        suggestedWeek,
+        summary:
+          pct >= 80
+            ? `Ótimo domínio nas 4 áreas de ${structuredAsmt.targetLevel}! Pronto para consolidar o próximo bloco.`
+            : pct >= 60
+              ? `Desempenho em consolidação (${pct}%). Reforce os assuntos destacados abaixo antes de acelerar.`
+              : `Desempenho abaixo de 60% — foque na recuperação das áreas fracas listadas abaixo.`,
+        prevPct: prevSameKind ? prevSameKind.pct : null
+      });
       onSaveAssessment({
         kind: asmtMode,
-        periodKey: `${asmtMode}-${asmtPeriod}`,
+        periodKey: `${asmtMode}-${safeAsmtPeriod}`,
         score,
         total,
         pct,
@@ -342,7 +405,7 @@ export function PracticeHub({
         byCategory,
         weakSkills: Array.from(weakSet),
         strongSkills: Array.from(strongSet).filter((s) => !weakSet.has(s)),
-        suggestedWeek: Math.max(0, (asmtPeriod - 1) * (asmtMode === 'monthly' ? 4 : 13))
+        suggestedWeek
       });
     }
   };
@@ -763,25 +826,31 @@ export function PracticeHub({
             <div className="row-gap">
               <button
                 className={`chip ${asmtMode === 'diag30' ? 'active' : ''}`}
-                onClick={() => { setAsmtMode('diag30'); setAsmtAnswers({}); setAsmtSubmitted(false); }}
+                onClick={() => { setAsmtMode('diag30'); setAsmtAnswers({}); setAsmtSubmitted(false); setLastSubmittedReport(null); }}
               >
                 Diagnóstico Completo (30q · A1→C1)
               </button>
               <button
                 className={`chip ${asmtMode === 'diag15' ? 'active' : ''}`}
-                onClick={() => { setAsmtMode('diag15'); setAsmtAnswers({}); setAsmtSubmitted(false); }}
+                onClick={() => { setAsmtMode('diag15'); setAsmtAnswers({}); setAsmtSubmitted(false); setLastSubmittedReport(null); }}
               >
                 Diagnóstico Rápido (15q)
               </button>
               <button
                 className={`chip ${asmtMode === 'monthly' ? 'active' : ''}`}
-                onClick={() => { setAsmtMode('monthly'); setAsmtAnswers({}); setAsmtSubmitted(false); }}
+                onClick={() => { setAsmtMode('monthly'); setAsmtAnswers({}); setAsmtSubmitted(false); setLastSubmittedReport(null); }}
               >
                 Avaliação Mensal
               </button>
               <button
                 className={`chip ${asmtMode === 'quarterly' ? 'active' : ''}`}
-                onClick={() => { setAsmtMode('quarterly'); setAsmtAnswers({}); setAsmtSubmitted(false); }}
+                onClick={() => {
+                  setAsmtMode('quarterly');
+                  setAsmtPeriod((p) => Math.min(4, Math.max(1, p)));
+                  setAsmtAnswers({});
+                  setAsmtSubmitted(false);
+                  setLastSubmittedReport(null);
+                }}
               >
                 Avaliação Trimestral
               </button>
@@ -885,23 +954,81 @@ export function PracticeHub({
                 Finalizar e corrigir avaliação
               </button>
             ) : (
-              <div className="row-gap">
-                {state.placement && (asmtMode === 'diag30' || asmtMode === 'diag15') && (
-                  <>
-                    <span className="badge b-ok">
-                      Resultado: {state.placement.level} ({state.placement.score}/{state.placement.total})
-                    </span>
-                    <button
-                      className="btn btn-primary btn-sm"
-                      onClick={() => onOpenWeekSession(state.placement?.suggestedWeek || 0)}
-                    >
-                      Ir para Semana {state.placement.suggestedWeek || 0} <ArrowRight size={14} />
-                    </button>
-                  </>
-                )}
-              </div>
+              <button
+                className="btn btn-soft btn-sm"
+                onClick={() => {
+                  setAsmtAnswers({});
+                  setAsmtSubmitted(false);
+                  setLastSubmittedReport(null);
+                  setAsmtSeed((s) => s + 1);
+                }}
+              >
+                <RotateCcw size={13} /> Nova tentativa embaralhada
+              </button>
             )}
           </div>
+
+          {asmtSubmitted && lastSubmittedReport && (
+            <div className="card-soft" style={{ marginTop: 16, borderColor: 'var(--brand)' }}>
+              <div className="row-between" style={{ marginBottom: 10 }}>
+                <div>
+                  <span className="kpi-label" style={{ color: 'var(--brand)' }}>RELATÓRIO DA AVALIAÇÃO</span>
+                  <h3 style={{ fontSize: 21, marginTop: 2 }}>
+                    {lastSubmittedReport.title} · {lastSubmittedReport.score}/{lastSubmittedReport.total} ({lastSubmittedReport.pct}%)
+                  </h3>
+                </div>
+                <div className="row-gap">
+                  <span className="badge b-ok">Estimativa: Nível {lastSubmittedReport.level}</span>
+                  {lastSubmittedReport.prevPct !== null && lastSubmittedReport.prevPct !== undefined && (
+                    <span className="badge b-neutral">
+                      Vs. anterior: {lastSubmittedReport.pct - lastSubmittedReport.prevPct >= 0 ? '+' : ''}
+                      {lastSubmittedReport.pct - lastSubmittedReport.prevPct}%
+                    </span>
+                  )}
+                </div>
+              </div>
+              <p style={{ fontSize: 14, color: 'var(--ink-soft)', marginBottom: 12 }}>{lastSubmittedReport.summary}</p>
+              <div className="grid-even" style={{ marginBottom: 12 }}>
+                {Object.entries(lastSubmittedReport.byCategory).map(([cat, vals]) => {
+                  const catPct = vals.total ? Math.round((vals.correct / vals.total) * 100) : 0;
+                  return (
+                    <div key={cat} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '8px 11px' }}>
+                      <div className="row-between" style={{ fontSize: 12.5 }}>
+                        <strong>{cat}</strong>
+                        <span className={`badge ${catPct >= 75 ? 'b-ok' : catPct >= 50 ? 'b-game' : 'b-exam'}`}>
+                          {vals.correct}/{vals.total} ({catPct}%)
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {lastSubmittedReport.weakItems.length > 0 && (
+                <div style={{ fontSize: 13, color: 'var(--err)', marginBottom: 12 }}>
+                  <b>Áreas prioritárias para reforço:</b> {lastSubmittedReport.weakItems.join(' · ')}
+                </div>
+              )}
+              <div className="row-gap">
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() => onOpenWeekSession(lastSubmittedReport.suggestedWeek)}
+                >
+                  Ir para Semana {lastSubmittedReport.suggestedWeek} <ArrowRight size={14} />
+                </button>
+                <button
+                  className="btn btn-soft btn-sm"
+                  onClick={() => {
+                    setPracticeMode('cumulative');
+                    setQIdx(0);
+                    setPickedOpt(null);
+                    setSubView('exercises');
+                  }}
+                >
+                  Praticar exercícios de reforço
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

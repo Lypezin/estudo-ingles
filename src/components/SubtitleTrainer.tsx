@@ -44,6 +44,7 @@ interface Props {
   bestWpm: number;
   cards: SRSCard[];
   currentLevel?: CefrLevel;
+  initialSceneId?: string;
   onRecordSubtitle: (p: Omit<SubtitleHistoryEntry, 'id' | 'at' | 'verifiedWpm'>) => void;
   onUpsertLexicon: (p: {
     word: string;
@@ -75,14 +76,17 @@ export function SubtitleTrainer({
   bestWpm,
   cards,
   currentLevel = 'A1',
+  initialSceneId,
   onRecordSubtitle,
   onUpsertLexicon,
   onAddCard,
   onNotify
 }: Props) {
+  const initialScene =
+    (initialSceneId && SUBTITLE_SCENES.find((s) => s.id === initialSceneId)) || SUBTITLE_SCENES[0];
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('ALL');
-  const [scene, setScene] = useState<SubtitleScene>(SUBTITLE_SCENES[0]);
-  const [wpm, setWpm] = useState<number>(SUBTITLE_SCENES[0].recommendedWpm);
+  const [scene, setScene] = useState<SubtitleScene>(initialScene);
+  const [wpm, setWpm] = useState<number>(initialScene.recommendedWpm);
   const [passMode, setPassMode] = useState<PassMode>(1);
   const [playing, setPlaying] = useState(false);
   const [hasStarted, setHasStarted] = useState(false);

@@ -12,6 +12,7 @@ interface Props {
   state: AppState;
   canUndoReview: boolean;
   initialSubView?: VocabSubView;
+  initialSearch?: string;
   onReview: (cardId: string, rating: Rating) => void;
   onUndoReview: () => void;
   onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; notes?: string; source: SRSCard['source'] }) => void;
@@ -44,6 +45,7 @@ export function VocabHub({
   state,
   canUndoReview,
   initialSubView = 'anki',
+  initialSearch = '',
   onReview,
   onUndoReview,
   onAddCard,
@@ -57,7 +59,7 @@ export function VocabHub({
   onNotify
 }: Props) {
   const [subView, setSubView] = useState<VocabSubView>(initialSubView);
-  const [dictQuery, setDictQuery] = useState('');
+  const [dictQuery, setDictQuery] = useState(initialSubView === 'dictionary' ? initialSearch : '');
   const [dictStatus, setDictStatus] = useState<'ALL' | LexiconStatus>('ALL');
   const [newWord, setNewWord] = useState('');
   const [newMeaning, setNewMeaning] = useState('');
@@ -65,6 +67,8 @@ export function VocabHub({
 
   // Ferramentas avançadas Anki Pro (desfazer, duplicatas, lote)
   const [showManageTools, setShowManageTools] = useState(false);
+  const [manageQuery, setManageQuery] = useState('');
+  const [manageFilter, setManageFilter] = useState<'all' | 'suspended' | 'duplicates'>('all');
   const [selectedCardIds, setSelectedCardIds] = useState<Record<string, boolean>>({});
   const [batchDeck, setBatchDeck] = useState<DeckName>('Minhas Minerações');
 
@@ -91,6 +95,17 @@ export function VocabHub({
     }
     return Array.from(byTerm.values()).filter((arr) => arr.length > 1);
   }, [state.cards]);
+
+  const duplicateIdSet = useMemo(() => new Set(duplicateGroups.flat().map((c) => c.id)), [duplicateGroups]);
+  const managedCards = useMemo(() => {
+    const q = manageQuery.trim().toLocaleLowerCase('pt-BR');
+    return state.cards.filter((c) => {
+      if (manageFilter === 'suspended' && !c.suspended) return false;
+      if (manageFilter === 'duplicates' && !duplicateIdSet.has(c.id)) return false;
+      if (!q) return true;
+      return `${c.term} ${c.meaning} ${c.deck}`.toLocaleLowerCase('pt-BR').includes(q);
+    });
+  }, [state.cards, manageQuery, manageFilter, duplicateIdSet]);
 
   const suspendedCount = state.cards.filter((c) => c.suspended).length;
   const chosenIds = Object.keys(selectedCardIds).filter((id) => selectedCardIds[id]);
@@ -175,19 +190,57 @@ export function VocabHub({
                 >
                   Suspender
                 </button>
+                <button
+                  className="btn btn-soft btn-sm"
+                  onClick={() => {
+                    onBatchUpdateCards(chosenIds, { suspended: false });
+                    setSelectedCardIds({});
+                  }}
+                >
+                  Reativar
+                </button>
+                <button
+                  className="btn btn-err btn-sm"
+                  onClick={() => {
+                    onBatchUpdateCards(chosenIds, { remove: true });
+                    setSelectedCardIds({});
+                  }}
+                >
+                  Excluir ({chosenIds.length})
+                </button>
               </div>
             )}
+          </div>
+
+          <div className="row-gap" style={{ marginBottom: 10 }}>
+            <input
+              type="search"
+              className="input"
+              style={{ flex: '1 1 220px', padding: '6px 10px', fontSize: 13 }}
+              value={manageQuery}
+              onChange={(e) => setManageQuery(e.target.value)}
+              placeholder="Filtrar todos os cartões por termo, tradução ou baralho…"
+            />
+            <button className={`chip ${manageFilter === 'all' ? 'active' : ''}`} onClick={() => setManageFilter('all')}>
+              Todos ({state.cards.length})
+            </button>
+            <button className={`chip ${manageFilter === 'suspended' ? 'active' : ''}`} onClick={() => setManageFilter('suspended')}>
+              Suspensos ({suspendedCount})
+            </button>
+            <button className={`chip ${manageFilter === 'duplicates' ? 'active' : ''}`} onClick={() => setManageFilter('duplicates')}>
+              Duplicatas ({duplicateIdSet.size})
+            </button>
           </div>
 
           {duplicateGroups.length > 0 && (
             <div className="callout-trap" style={{ margin: '0 0 12px' }}>
               <strong>{duplicateGroups.length} termo(s) com possíveis duplicatas:</strong>{' '}
-              {duplicateGroups.map((g) => g[0].term).join(', ')}. Use a busca abaixo para revisar ou excluir excessos.
+              {duplicateGroups.map((g) => g[0].term).join(', ')}. Clique no filtro “Duplicatas” acima para revisar.
             </div>
           )}
 
-          <div style={{ maxHeight: 260, overflowY: 'auto', display: 'grid', gap: 6 }}>
-            {state.cards.slice(0, 60).map((c) => (
+          <div style={{ maxHeight: 280, overflowY: 'auto', display: 'grid', gap: 6 }}>
+            {managedCards.map((c) => (
               <div key={c.id} className="row-between" style={{ padding: '7px 10px', borderRadius: 8, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
                 <label className="row-gap" style={{ cursor: 'pointer', fontSize: 13.5 }}>
                   <input
@@ -212,6 +265,7 @@ export function VocabHub({
       {subView === 'anki' && (
         <AnkiModule
           state={state}
+          initialSearch={initialSubView === 'anki' ? initialSearch : ''}
           onReview={onReview}
           onAddCard={onAddCard}
           onUpdateCard={onUpdateCard}

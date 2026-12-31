@@ -24,6 +24,7 @@ interface Props {
   initialSubView?: ImmersionSubView;
   initialGuideLevel?: CefrLevel;
   initialTextId?: string;
+  initialSceneId?: string;
   onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; source: SRSCard['source'] }) => void;
   onRecordReading: (p: Omit<ReadingHistoryEntry, 'id' | 'at' | 'verifiedWpm'>) => void;
   onToggleReadingFavorite: (textId: string) => void;
@@ -44,6 +45,7 @@ export function ImmersionHub({
   initialSubView = 'reader',
   initialGuideLevel,
   initialTextId,
+  initialSceneId,
   onAddCard,
   onRecordReading,
   onToggleReadingFavorite,
@@ -96,6 +98,7 @@ export function ImmersionHub({
           bestWpm={state.bestWpm}
           cards={state.cards}
           currentLevel={currentLevel}
+          initialSceneId={initialSceneId}
           onRecordSubtitle={onRecordSubtitle}
           onUpsertLexicon={onUpsertLexicon}
           onAddCard={onAddCard}

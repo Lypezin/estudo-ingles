@@ -26,7 +26,7 @@ import { formatClock } from './lib/utils';
 import { getTimerElapsedSec, useLexisStore } from './store/useLexisStore';
 import { TodayCockpit } from './components/TodayCockpit';
 import type { LearnSubView } from './components/LearnHub';
-import type { PracticeSubView } from './components/PracticeHub';
+import type { AssessmentMode, PracticeSubView } from './components/PracticeHub';
 import type { VocabSubView } from './components/VocabHub';
 import type { ImmersionSubView } from './components/ImmersionHub';
 import type { SearchJumpTarget } from './components/GlobalSearchModal';
@@ -46,13 +46,18 @@ interface DeepLinkState {
   tick: number;
   learnSub: LearnSubView;
   learnWeek?: number;
+  learnSkillId?: string;
   practiceSub: PracticeSubView;
   practiceSkill?: string;
   practiceWeek?: number;
+  practiceAsmtMode?: AssessmentMode;
+  practiceAsmtPeriod?: number;
   vocabSub: VocabSubView;
+  vocabSearch?: string;
   immersionSub: ImmersionSubView;
   immersionGuideLevel?: CefrLevel;
   immersionTextId?: string;
+  immersionSceneId?: string;
 }
 
 export function App() {
@@ -189,7 +194,25 @@ export function App() {
   };
 
   const openDiagnostic = () => {
-    setDeepLink((d) => ({ ...d, tick: d.tick + 1, practiceSub: 'assessments' }));
+    setDeepLink((d) => ({
+      ...d,
+      tick: d.tick + 1,
+      practiceSub: 'assessments',
+      practiceAsmtMode: 'diag30',
+      practiceAsmtPeriod: 1
+    }));
+    setTab('practice');
+    goTop();
+  };
+
+  const openMonthlyAssessment = (monthNum: number) => {
+    setDeepLink((d) => ({
+      ...d,
+      tick: d.tick + 1,
+      practiceSub: 'assessments',
+      practiceAsmtMode: 'monthly',
+      practiceAsmtPeriod: monthNum
+    }));
     setTab('practice');
     goTop();
   };
@@ -200,8 +223,8 @@ export function App() {
     goTop();
   };
 
-  const openSubtitles = () => {
-    setDeepLink((d) => ({ ...d, tick: d.tick + 1, immersionSub: 'subtitles' }));
+  const openSubtitles = (sceneId?: string) => {
+    setDeepLink((d) => ({ ...d, tick: d.tick + 1, immersionSub: 'subtitles', immersionSceneId: sceneId }));
     setTab('immersion');
     goTop();
   };
@@ -218,7 +241,7 @@ export function App() {
         openDeepLesson(target.week);
         break;
       case 'skill':
-        setDeepLink((d) => ({ ...d, tick: d.tick + 1, learnSub: 'tree' }));
+        setDeepLink((d) => ({ ...d, tick: d.tick + 1, learnSub: 'tree', learnSkillId: target.skillId }));
         setTab('learn');
         goTop();
         break;
@@ -231,15 +254,15 @@ export function App() {
         openReaderText(target.textId);
         break;
       case 'subtitle':
-        openSubtitles();
+        openSubtitles(target.sceneId);
         break;
       case 'vocab_anki':
-        setDeepLink((d) => ({ ...d, tick: d.tick + 1, vocabSub: 'anki' }));
+        setDeepLink((d) => ({ ...d, tick: d.tick + 1, vocabSub: 'anki', vocabSearch: target.query }));
         setTab('vocab');
         goTop();
         break;
       case 'vocab_dict':
-        setDeepLink((d) => ({ ...d, tick: d.tick + 1, vocabSub: 'dictionary' }));
+        setDeepLink((d) => ({ ...d, tick: d.tick + 1, vocabSub: 'dictionary', vocabSearch: target.query }));
         setTab('vocab');
         goTop();
         break;
@@ -437,6 +460,7 @@ export function App() {
             onOpenSubtitles={openSubtitles}
             onOpenGameLab={openGameLab}
             onOpenDiagnostic={openDiagnostic}
+            onOpenMonthlyAssessment={openMonthlyAssessment}
             onOpenSkillPractice={openSkillPractice}
             onOpenErrorNotebook={openErrorNotebook}
             onOpenSchedule={openSchedule}
@@ -459,11 +483,13 @@ export function App() {
               selectedMonth={selectedMonth}
               initialSubView={deepLink.learnSub}
               initialWeek={deepLink.learnWeek ?? currentSession.week}
+              initialSkillId={deepLink.learnSkillId}
               onSelectMonth={setSelectedMonth}
               onOpenSession={openSession}
               onToggleDone={(id) => store.toggleSessionDone(id)}
               onPracticeSkill={openSkillPractice}
               onPracticeWeek={openWeekPractice}
+              onRecordAttempt={store.recordExerciseAttempt}
               onAddCard={store.addCard}
               onNotify={store.notify}
             />
@@ -480,6 +506,8 @@ export function App() {
               initialSubView={deepLink.practiceSub}
               initialSkillFilter={deepLink.practiceSkill}
               initialWeekFilter={deepLink.practiceWeek}
+              initialAsmtMode={deepLink.practiceAsmtMode}
+              initialAsmtPeriod={deepLink.practiceAsmtPeriod}
               onRecordAttempt={store.recordExerciseAttempt}
               onToggleErrorResolved={store.toggleErrorResolved}
               onSavePlacement={store.savePlacement}
@@ -496,6 +524,7 @@ export function App() {
               state={state}
               canUndoReview={store.canUndoReview}
               initialSubView={deepLink.vocabSub}
+              initialSearch={deepLink.vocabSearch}
               onReview={store.reviewCard}
               onUndoReview={store.undoLastReview}
               onAddCard={store.addCard}
@@ -518,6 +547,7 @@ export function App() {
               initialSubView={deepLink.immersionSub}
               initialGuideLevel={deepLink.immersionGuideLevel}
               initialTextId={deepLink.immersionTextId}
+              initialSceneId={deepLink.immersionSceneId}
               onAddCard={store.addCard}
               onRecordReading={store.recordReadingSession}
               onToggleReadingFavorite={store.toggleReadingFavorite}
@@ -539,6 +569,7 @@ export function App() {
               skillProgress={skillProgress}
               onUpdateEval={store.updateEval}
               onOpenDiagnostic={openDiagnostic}
+              onOpenMonthlyAssessment={openMonthlyAssessment}
               onOpenSkillPractice={openSkillPractice}
             />
           )}

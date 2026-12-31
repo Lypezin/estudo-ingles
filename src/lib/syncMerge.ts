@@ -171,8 +171,12 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     immersionLog: Array.from(immMap.values()).sort((a, b) => newerTime(b.updatedAt, a.updatedAt)),
     mediaPositions: { ...(local.mediaPositions || {}), ...(remote.mediaPositions || {}) },
     recommendationFeedback: { ...(local.recommendationFeedback || {}), ...(remote.recommendationFeedback || {}) },
-    // Cronômetro ativo: prefere o que está rodando agora ou o do dispositivo local
-    activeTimer: local.activeTimer?.startedAt ? local.activeTimer : remote.activeTimer || local.activeTimer,
+    // Cronômetro ativo: se local está rodando, mantém local; se local é mais recente (incl. zerado/null), respeita local
+    activeTimer: local.activeTimer?.startedAt
+      ? local.activeTimer
+      : remoteIsNewer
+        ? remote.activeTimer
+        : local.activeTimer,
     savedTexts: Array.from(textMap.values()).slice(0, 50)
   };
 }

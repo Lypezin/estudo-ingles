@@ -29,6 +29,7 @@ import { downloadTextFile, speakEnglish } from '../lib/utils';
 
 interface Props {
   state: AppState;
+  initialSearch?: string;
   onReview: (cardId: string, rating: Rating) => void;
   onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; notes?: string; source: SRSCard['source'] }) => void;
   onUpdateCard: (cardId: string, patch: { deck: DeckName; term: string; context: string; meaning: string; notes: string }) => void;
@@ -123,6 +124,7 @@ function buildClozeRound(pool: SRSCard[], allCards: SRSCard[], seedIdx: number):
 
 export function AnkiModule({
   state,
+  initialSearch = '',
   onReview,
   onAddCard,
   onUpdateCard,
@@ -131,12 +133,15 @@ export function AnkiModule({
   onNotify
 }: Props) {
   const [selectedDeck, setSelectedDeck] = useState<'ALL' | DeckName>('ALL');
-  const [subView, setSubView] = useState<'study' | 'cloze' | 'match' | 'browse' | 'add'>('study');
+  const [subView, setSubView] = useState<'study' | 'cloze' | 'match' | 'browse' | 'add'>(
+    initialSearch ? 'browse' : 'study'
+  );
   const [flipped, setFlipped] = useState(false);
   const [clozeMode, setClozeMode] = useState(false);
+  const [recoveryHardMode, setRecoveryHardMode] = useState(false);
   const [extraNewAllowance, setExtraNewAllowance] = useState(0);
   const [onlyLeeches, setOnlyLeeches] = useState(false);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialSearch);
 
   // Clozemaster Pro state
   const [clozeIdx, setClozeIdx] = useState(0);
@@ -205,6 +210,12 @@ export function AnkiModule({
   const remainingNewToday = Math.max(0, dailyNewBase + extraNewAllowance - newStartedToday);
 
   const { queue, dueInDeck, newInQueue } = useMemo(() => {
+    if (recoveryHardMode) {
+      const hardCards = activeDeckCards
+        .filter((c) => c.lapses >= 2)
+        .sort((a, b) => b.lapses - a.lapses);
+      return { queue: hardCards, dueInDeck: hardCards.length, newInQueue: 0 };
+    }
     const dueLearning = activeDeckCards
       .filter((c) => (c.state === 1 || c.state === 3) && isCardDue(c, now))
       .sort((a, b) => new Date(a.due).getTime() - new Date(b.due).getTime());
@@ -228,7 +239,7 @@ export function AnkiModule({
       newInQueue: newCards.length
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeDeckCards, state.reviewLogs.length, remainingNewToday]);
+  }, [activeDeckCards, state.reviewLogs.length, remainingNewToday, recoveryHardMode]);
 
   const totalNewAvailable = activeDeckCards.filter((c) => c.state === 0).length;
   const leechCount = activeDeckCards.filter((c) => c.lapses >= 2).length;
@@ -278,7 +289,7 @@ export function AnkiModule({
   const evaluateMatchPair = (leftId: string, rightId: string) => {
     if (leftId === rightId) {
       const card = state.cards.find((c) => c.id === leftId);
-      if (state.autoSpeak && card) speakEnglish(card.term);
+      if (state.autoSpeak && card) sayEn(card.term);
       setMatchedIds((prev) => {
         const next = { ...prev, [leftId]: true };
         const solved = Object.keys(next).length;
@@ -325,7 +336,7 @@ export function AnkiModule({
   // Toca áudio automaticamente no Clozemaster quando Modo Escuta estiver ligado
   useEffect(() => {
     if (subView === 'cloze' && clozeListeningFirst && clozeRound && !clozePicked) {
-      speakEnglish(clozeRound.card.context);
+      sayEn(clozeRound.card.context);
     }
   }, [subView, clozeListeningFirst, clozeIdx, clozeRound, clozePicked]);
 
@@ -371,7 +382,7 @@ export function AnkiModule({
       combo: correct ? prev.combo + 1 : 0
     }));
     if (state.autoSpeak || clozeListeningFirst) {
-      speakEnglish(clozeRound.card.context);
+      sayEn(clozeRound.card.context);
     }
   };
 
@@ -391,7 +402,7 @@ export function AnkiModule({
           e.preventDefault();
           setFlipped((f) => {
             const next = !f;
-            if (next && state.autoSpeak) speakEnglish(currentCard.context || currentCard.term);
+            if (next && state.autoSpeak) sayEn(currentCard.context || currentCard.term);
             return next;
           });
         } else if (flipped && ['1', '2', '3', '4'].includes(e.key)) {
@@ -568,13 +579,27 @@ export function AnkiModule({
           </div>
           <div className="row-gap">
             {subView === 'study' && (
-              <button
-                className={`btn btn-sm ${clozeMode ? 'btn-primary' : 'btn-soft'}`}
-                onClick={() => setClozeMode((v) => !v)}
-                title="Oculta a expressão dentro da frase de contexto"
-              >
-                {clozeMode ? <><EyeOff size={14} /> Lacuna: ON</> : <><Eye size={14} /> Lacuna: OFF</>}
-              </button>
+              <>
+                {leechCount > 0 && (
+                  <button
+                    className={`btn btn-sm ${recoveryHardMode ? 'btn-accent' : 'btn-soft'}`}
+                    onClick={() => {
+                      setRecoveryHardMode((v) => !v);
+                      setFlipped(false);
+                    }}
+                    title="Foca exclusivamente em cartões com erros recorrentes (2+ lapsos)"
+                  >
+                    <AlertCircle size={14} /> Recuperar difíceis ({leechCount})
+                  </button>
+                )}
+                <button
+                  className={`btn btn-sm ${clozeMode ? 'btn-primary' : 'btn-soft'}`}
+                  onClick={() => setClozeMode((v) => !v)}
+                  title="Oculta a expressão dentro da frase de contexto"
+                >
+                  {clozeMode ? <><EyeOff size={14} /> Lacuna: ON</> : <><Eye size={14} /> Lacuna: OFF</>}
+                </button>
+              </>
             )}
             <button className={`btn btn-sm ${state.autoSpeak ? 'btn-primary' : 'btn-soft'}`} onClick={onToggleAutoSpeak}>
               <Volume2 size={14} /> Auto-áudio: {state.autoSpeak ? 'ON' : 'OFF'}
@@ -669,7 +694,7 @@ export function AnkiModule({
                       style={{ width: '100%' }}
                       onClick={() => {
                         setFlipped(true);
-                        if (state.autoSpeak) speakEnglish(currentCard.context || currentCard.term);
+                        if (state.autoSpeak) sayEn(currentCard.context || currentCard.term);
                       }}
                     >
                       Mostrar resposta (Espaço)
@@ -790,7 +815,7 @@ export function AnkiModule({
                     </button>
                     <button
                       className="btn btn-soft btn-sm"
-                      onClick={() => speakEnglish(clozeRound.card.context)}
+                      onClick={() => sayEn(clozeRound.card.context)}
                     >
                       <Volume2 size={14} /> Ouvir frase
                     </button>
@@ -1029,7 +1054,7 @@ export function AnkiModule({
                             {isCardMastered(c) && <span className="badge b-ok">Dominado ({c.scheduledDays}d)</span>}
                           </div>
                           <div className="row-gap">
-                            <button className="btn btn-ghost btn-sm" onClick={() => speakEnglish(c.context || c.term)} title="Ouvir">
+                            <button className="btn btn-ghost btn-sm" onClick={() => sayEn(c.context || c.term)} title="Ouvir">
                               <Volume2 size={14} />
                             </button>
                             <button className="btn btn-ghost btn-sm" onClick={() => startEditing(c)} title="Editar cartão">

@@ -12,7 +12,7 @@ import {
   CheckCircle2,
   Download
 } from 'lucide-react';
-import type { AppState, CefrLevel, DeckName, SRSCard, SkillProgress, SkillStatus } from '../types';
+import type { AppState, CefrLevel, DeckName, ErrorCause, SRSCard, SkillProgress, SkillStatus } from '../types';
 import { MONTHS, SESSIONS, WEEKS } from '../data/curriculum';
 import { SKILL_BY_ID, SKILL_TREE } from '../data/skills';
 import { GRAMMAR_COMPARISONS } from '../data/grammarComparisons';
@@ -30,11 +30,28 @@ interface Props {
   selectedMonth: number;
   initialSubView?: LearnSubView;
   initialWeek?: number;
+  initialSkillId?: string;
   onSelectMonth: (m: number) => void;
   onOpenSession: (id: string) => void;
   onToggleDone: (id: string) => void;
   onPracticeSkill: (skillId: string) => void;
   onPracticeWeek: (weekNum: number) => void;
+  onRecordAttempt: (p: {
+    questionId: string;
+    skillId: string;
+    topic: string;
+    level: CefrLevel;
+    prompt: string;
+    pickedIndex: number;
+    pickedText: string;
+    correctText: string;
+    correct: boolean;
+    usedHint: boolean;
+    usedTranslation: boolean;
+    responseSec: number;
+    probableCause: ErrorCause;
+    explanation: string;
+  }) => void;
   onAddCard: (p: { deck: DeckName; term: string; context: string; meaning: string; source: SRSCard['source'] }) => void;
   onNotify: (msg: string) => void;
 }
@@ -63,18 +80,20 @@ export function LearnHub({
   selectedMonth,
   initialSubView = 'lessons',
   initialWeek = 0,
+  initialSkillId,
   onSelectMonth,
   onOpenSession,
   onToggleDone,
   onPracticeSkill,
   onPracticeWeek,
+  onRecordAttempt,
   onAddCard,
   onNotify
 }: Props) {
   const [subView, setSubView] = useState<LearnSubView>(initialSubView);
   const [lessonWeek, setLessonWeek] = useState<number>(initialWeek);
   const [treeLevel, setTreeLevel] = useState<'ALL' | CefrLevel>('ALL');
-  const [selectedSkillId, setSelectedSkillId] = useState<string>(SKILL_TREE[0].id);
+  const [selectedSkillId, setSelectedSkillId] = useState<string>(initialSkillId || SKILL_TREE[0].id);
 
   // Gramática para interpretação
   const [cmpAnswers, setCmpAnswers] = useState<Record<string, number>>({});
@@ -536,7 +555,25 @@ export function LearnHub({
                           key={oi}
                           className={`quiz-opt ${cls}`}
                           disabled={answered}
-                          onClick={() => setCmpAnswers((prev) => ({ ...prev, [cmp.id]: oi }))}
+                          onClick={() => {
+                            setCmpAnswers((prev) => ({ ...prev, [cmp.id]: oi }));
+                            onRecordAttempt({
+                              questionId: `cmp-q-${cmp.id}`,
+                              skillId: cmp.skillId,
+                              topic: cmp.title,
+                              level: cmp.level,
+                              prompt: cmp.checkQuestion.prompt,
+                              pickedIndex: shuffled.originalOrder[oi],
+                              pickedText: opt,
+                              correctText: shuffled.options[shuffled.correctIndex],
+                              correct: oi === shuffled.correctIndex,
+                              usedHint: false,
+                              usedTranslation: false,
+                              responseSec: 20,
+                              probableCause: cmp.id.includes('eventually') || cmp.id.includes('actually') ? 'false_cognate' : 'condition_exception',
+                              explanation: cmp.checkQuestion.explanation
+                            });
+                          }}
                         >
                           {opt}
                         </button>
@@ -701,6 +738,25 @@ export function LearnHub({
                         </button>
                       </div>
                     </div>
+
+                    {schedView === 'week' && (
+                      <div className="row-gap" style={{ gap: 6, marginTop: 6 }}>
+                        {g.items.map((s) => {
+                          const done = !!state.done[s.id];
+                          const st = getSessionStatus(s, state.done, realTodayIso);
+                          return (
+                            <button
+                              key={s.id}
+                              className={`btn btn-sm ${done ? 'btn-ok' : st === 'today' ? 'btn-primary' : st === 'delayed' ? 'btn-accent' : 'btn-soft'}`}
+                              onClick={() => onOpenSession(s.id)}
+                              title={`${s.dowName} ${brDate(s.id)} · ${s.label}`}
+                            >
+                              {s.dowName.slice(0, 3)} {brDate(s.id)} {done ? '✓' : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     {schedView === 'month' &&
                       g.items.map((s) => {

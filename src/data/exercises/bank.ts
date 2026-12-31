@@ -495,7 +495,7 @@ const ORIGINAL_EXERCISES: ExerciseItem[] = [
     week: 22,
     skillId: 'b2-past-perfect',
     topic: "Distinguir 'd (would vs. had)",
-    type: 'grammar' === 'grammar' ? 'context_interpretation' : 'multiple_choice',
+    type: 'context_interpretation',
     prompt: 'Compare: (1) "I\'d check the logs first." vs. (2) "I\'d checked the logs before calling." Qual é qual?',
     options: [
       '(1) would (eu checaria) · (2) had (eu já tinha checado)',
@@ -539,7 +539,7 @@ const ORIGINAL_EXERCISES: ExerciseItem[] = [
     week: 25,
     skillId: 'b1-relative-clauses',
     topic: 'Neither e retomada com Ones',
-    type: 'negatives' === 'negatives' ? 'detail' : 'detail',
+    type: 'detail',
     prompt: 'Texto: "We tested two wireless headsets; neither handled footsteps accurately, so I kept the wired one." Quantos headsets sem fio se saíram bem nos passos?',
     options: [
       'Os dois',
@@ -651,7 +651,7 @@ const ORIGINAL_EXERCISES: ExerciseItem[] = [
     week: 39,
     skillId: 'b2-reported-speech',
     topic: 'Leitura crítica: alegação vs. fato',
-    type: 'critical' === 'critical' ? 'context_interpretation' : 'context_interpretation',
+    type: 'context_interpretation',
     prompt: 'Notícia: "The studio allegedly laid off its QA division prior to launch, though executives claim schedules remain unaffected." O que está confirmado como fato?',
     options: [
       'Está 100% comprovado que a equipe de QA foi demitida',
