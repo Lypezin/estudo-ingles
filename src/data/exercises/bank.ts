@@ -3,6 +3,7 @@ import { WEEKS } from '../curriculum';
 import { GRAMMAR_COMPARISONS } from '../grammarComparisons';
 import { GAME_LAB_SCENARIOS } from '../gameLab';
 import { getSkillsForWeek } from '../skills';
+import { EXTRA_EXERCISES } from './extraBank';
 
 /**
  * Exercícios inéditos originais cobrindo os 18 formatos da Seção 12,
@@ -891,6 +892,7 @@ function buildGameLabExercises(): ExerciseItem[] {
 
 export const EXERCISE_BANK: ExerciseItem[] = [
   ...ORIGINAL_EXERCISES,
+  ...EXTRA_EXERCISES,
   ...buildWeeklyExercises(),
   ...buildComparisonExercises(),
   ...buildGameLabExercises()

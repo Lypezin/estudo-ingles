@@ -1,3 +1,5 @@
+import { EXTRA_SUBTITLE_SCENES } from './subtitles/extraScenes';
+
 export interface SampleText {
   id: string;
   title: string;
@@ -515,5 +517,6 @@ export const SUBTITLE_SCENES: SubtitleScene[] = [
       { p: 'O que o amigo britânico achou do final da série ("Bit of a letdown / dodgy coincidence")?', o: ['Achou genial e perfeito', 'Achou meio decepcionante, corrido e com coincidência forçada', 'Não assistiu'], a: 1, e: '"letdown" = decepção; "reckon the writers rushed it" = acho que correram; "dodgy" = duvidoso.' },
       { p: 'O que significam as gírias britânicas "knackered" e "gutted"?', o: ['Feliz e animado', 'Exausto e arrasado/muito decepcionado', 'Com fome e atrasado'], a: 1, e: 'Vocabulário britânico essencial para séries UK e RPGs!' }
     ]
-  }
+  },
+  ...EXTRA_SUBTITLE_SCENES
 ];

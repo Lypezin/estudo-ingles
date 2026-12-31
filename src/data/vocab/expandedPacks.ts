@@ -1,4 +1,5 @@
 import type { CefrLevel, DeckName, SRSCard } from '../../types';
+import { EXTRA_VOCAB_PACKS } from './extraPacks';
 
 export interface VocabPack {
   id: string;
@@ -438,5 +439,6 @@ export const EXPANDED_VOCAB_PACKS: VocabPack[] = [
     level: 'C1',
     description: '8 expressões recorrentes em séries UK, RPGs narrativos e ensaios avançados.',
     cards: hydratePackCards(RAW_UK_MEDIA_CARDS)
-  }
+  },
+  ...EXTRA_VOCAB_PACKS
 ];

@@ -10,7 +10,9 @@ import {
   Calendar,
   FileSpreadsheet,
   ShieldCheck,
-  AlertTriangle
+  AlertTriangle,
+  HardDrive,
+  Trash2
 } from 'lucide-react';
 import type { AppState, SyncStatus, UserSettings } from '../types';
 import { SESSIONS, WEEKS } from '../data/curriculum';
@@ -21,6 +23,11 @@ import {
   parseAndPreviewBackup,
   type BackupPreview
 } from '../lib/syncMerge';
+import {
+  clearOfflineLookupCache,
+  getStorageStats,
+  type OfflineStorageStats
+} from '../lib/localDb';
 import { downloadTextFile, speakEnglish } from '../lib/utils';
 
 interface Props {
@@ -53,6 +60,29 @@ export function SettingsModal({
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [backupPreview, setBackupPreview] = useState<BackupPreview | null>(null);
   const [backupError, setBackupError] = useState<string>('');
+  const [storageStats, setStorageStats] = useState<OfflineStorageStats>({
+    localStorageKb: 0,
+    cacheEntries: 0,
+    epubCount: 0,
+    epubChapters: 0
+  });
+  const [loadingStorage, setLoadingStorage] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setLoadingStorage(true);
+    void getStorageStats()
+      .then((stats) => {
+        if (!cancelled) setStorageStats(stats);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingStorage(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -123,6 +153,13 @@ export function SettingsModal({
       await Notification.requestPermission();
     }
     onUpdateSettings({ notificationsEnabled: !s.notificationsEnabled });
+  };
+
+  const handleClearLookupCache = async () => {
+    clearOfflineLookupCache();
+    const updated = await getStorageStats();
+    setStorageStats(updated);
+    onNotify('Cache offline de dicionário e traduções limpo. Seu progresso permanece intacto.');
   };
 
   const syncLabel =
@@ -328,7 +365,7 @@ export function SettingsModal({
           </div>
 
           {/* 4. SINCRONIZAÇÃO & BACKUPS COMPLETOS (JSON + PREVIEW + CSV + ICS) */}
-          <div className="card-soft">
+          <div className="card-soft" style={{ marginBottom: 12 }}>
             <div className="row-between" style={{ marginBottom: 10 }}>
               <div>
                 <strong style={{ fontSize: 14 }}>Sincronização Multi-Dispositivo &amp; Backups</strong>
@@ -399,6 +436,55 @@ export function SettingsModal({
                 </div>
               </div>
             )}
+          </div>
+
+          {/* 5. SAÚDE DO ARMAZENAMENTO OFFLINE & CACHE DE DICIONÁRIO */}
+          <div className="card-soft">
+            <div className="row-between" style={{ marginBottom: 10 }}>
+              <div>
+                <span className="kpi-label" style={{ color: 'var(--brand)' }}>SAÚDE DO ARMAZENAMENTO OFFLINE</span>
+                <strong style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                  <HardDrive size={14} color="var(--brand)" /> Armazenamento Local &amp; Cache Offline
+                </strong>
+              </div>
+              <button
+                type="button"
+                className="btn btn-soft btn-sm"
+                onClick={() => void handleClearLookupCache()}
+              >
+                <Trash2 size={13} /> Limpar cache de traduções
+              </button>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginBottom: 8 }}>
+              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>
+                <div className="kpi-label">localStorage</div>
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 15, fontWeight: 700, marginTop: 2 }}>
+                  {loadingStorage ? '…' : `${storageStats.localStorageKb.toFixed(1)} KB`}
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Progresso e preferências</div>
+              </div>
+              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>
+                <div className="kpi-label">Livros .EPUB (IndexedDB)</div>
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 15, fontWeight: 700, marginTop: 2 }}>
+                  {loadingStorage ? '…' : `${storageStats.epubCount} livro${storageStats.epubCount === 1 ? '' : 's'}`}
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                  {loadingStorage ? 'Carregando…' : `${storageStats.epubChapters} capítulo${storageStats.epubChapters === 1 ? '' : 's'} offline`}
+                </div>
+              </div>
+              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>
+                <div className="kpi-label">Cache de Dicionário</div>
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 15, fontWeight: 700, marginTop: 2 }}>
+                  {loadingStorage ? '…' : `${storageStats.cacheEntries} entrada${storageStats.cacheEntries === 1 ? '' : 's'}`}
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Consultas e traduções</div>
+              </div>
+            </div>
+
+            <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+              Limpar o cache remove apenas traduções e consultas temporárias de dicionário; suas sessões, Anki e dicionário pessoal permanecem intactos.
+            </div>
           </div>
         </div>
       </div>

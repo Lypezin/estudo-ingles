@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Award, ArrowRight, CheckCircle2, TrendingUp, Activity, ShieldCheck } from 'lucide-react';
+import { Award, ArrowRight, CheckCircle2, TrendingUp, Activity, ShieldCheck, FileText } from 'lucide-react';
 import type { AppState, CefrLevel, MonthEval, SkillProgress, SkillStatus } from '../types';
 import { MONTHS, SESSIONS } from '../data/curriculum';
 import { SKILL_TREE } from '../data/skills';
 import { isCardMastered } from '../lib/fsrs';
 import { saoPauloTodayISO } from '../lib/timezone';
 import { brDate, computeStudyStreak, pad } from '../lib/utils';
+import { AnnualReportModal } from './AnnualReportModal';
 
 interface Props {
   state: AppState;
@@ -14,6 +15,7 @@ interface Props {
   onOpenDiagnostic: () => void;
   onOpenMonthlyAssessment: (monthNum: number) => void;
   onOpenSkillPractice: (skillId: string) => void;
+  onNotify?: (msg: string) => void;
 }
 
 type PeriodWindow = 'week' | 'month' | 'quarter' | 'year';
@@ -49,9 +51,11 @@ export function ProgressModule({
   onUpdateEval,
   onOpenDiagnostic,
   onOpenMonthlyAssessment,
-  onOpenSkillPractice
+  onOpenSkillPractice,
+  onNotify
 }: Props) {
   const [period, setPeriod] = useState<PeriodWindow>('month');
+  const [reportOpen, setReportOpen] = useState(false);
   const todayIso = saoPauloTodayISO();
 
   // ================= 1. ESFORÇO, 2. DESEMPENHO, 3. DOMÍNIO =================
@@ -327,9 +331,14 @@ export function ProgressModule({
             <h2 style={{ fontSize: 28, marginTop: 4 }}>Nível {metrics.estimatedLevel}</h2>
             <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginTop: 2 }}>{metrics.levelEvidenceNote}</p>
           </div>
-          <button className="btn btn-primary btn-sm" onClick={onOpenDiagnostic}>
-            <Award size={14} /> Abrir Diagnóstico &amp; Avaliações <ArrowRight size={13} />
-          </button>
+          <div className="row-gap">
+            <button className="btn btn-soft btn-sm" onClick={() => setReportOpen(true)}>
+              <FileText size={14} /> Relatório Comparativo 2027
+            </button>
+            <button className="btn btn-primary btn-sm" onClick={onOpenDiagnostic}>
+              <Award size={14} /> Abrir Diagnóstico &amp; Avaliações <ArrowRight size={13} />
+            </button>
+          </div>
         </div>
 
         {metrics.initialPlacement && (
@@ -663,6 +672,14 @@ export function ProgressModule({
           );
         })}
       </div>
+
+      <AnnualReportModal
+        open={reportOpen}
+        state={state}
+        skillProgress={skillProgress}
+        onClose={() => setReportOpen(false)}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

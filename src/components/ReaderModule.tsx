@@ -18,7 +18,11 @@ import {
   Minimize2,
   Gauge,
   X,
-  RotateCcw
+  RotateCcw,
+  ChevronLeft,
+  ChevronRight,
+  Trash2,
+  BookMarked
 } from 'lucide-react';
 import type {
   AppState,
@@ -31,6 +35,8 @@ import type {
 import { GRADED_READINGS, type GradedReading } from '../data/readings';
 import { ALL_DECKS } from '../data/starterDecks';
 import { isCardMastered } from '../lib/fsrs';
+import { parseEpubFile, type ParsedEpubBook } from '../lib/epubParser';
+import { deleteEpubBook, listSavedEpubBooks, saveEpubBook } from '../lib/localDb';
 import {
   formatClock,
   getWordCandidates,
@@ -163,6 +169,12 @@ export function ReaderModule({
   const [text, setText] = useState(initialReading.content);
   const [editMode, setEditMode] = useState(false);
 
+  // Biblioteca offline de livros .EPUB (IndexedDB) + capítulo ativo
+  const [savedEpubs, setSavedEpubs] = useState<ParsedEpubBook[]>([]);
+  const [activeEpubBook, setActiveEpubBook] = useState<ParsedEpubBook | null>(null);
+  const [activeChapterIdx, setActiveChapterIdx] = useState<number>(0);
+  const [importingEpub, setImportingEpub] = useState(false);
+
   // Filtros da biblioteca
   const [libLevel, setLibLevel] = useState<'ALL' | CefrLevel | 'FAV'>('ALL');
   const [libSearch, setLibSearch] = useState('');
@@ -236,6 +248,16 @@ export function ReaderModule({
   }, [initialTextId]);
 
   useEffect(() => {
+    let cancelled = false;
+    void listSavedEpubBooks().then((books) => {
+      if (!cancelled) setSavedEpubs(books);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     return () => {
       window.speechSynthesis?.cancel();
       lookupAbortRef.current?.abort();
@@ -268,11 +290,35 @@ export function ReaderModule({
 
   const openGradedReading = (r: GradedReading) => {
     resetReadingSession();
+    setActiveEpubBook(null);
     setActiveId(r.id);
     setTitle(r.title);
     setLevel(r.level);
     setText(r.content);
     setEditMode(false);
+  };
+
+  const openEpubChapter = (book: ParsedEpubBook, chapterIndex: number) => {
+    if (!book.chapters.length) return;
+    const safeIdx = Math.max(0, Math.min(chapterIndex, book.chapters.length - 1));
+    const chapter = book.chapters[safeIdx];
+    resetReadingSession();
+    setActiveEpubBook(book);
+    setActiveChapterIdx(safeIdx);
+    setActiveId(`${book.id}::ch-${safeIdx}`);
+    setTitle(`${book.title} — ${chapter.title}`);
+    setLevel('B1');
+    setText(chapter.content);
+    setEditMode(false);
+  };
+
+  const handleDeleteEpubBook = async (book: ParsedEpubBook) => {
+    await deleteEpubBook(book.id);
+    setSavedEpubs((prev) => prev.filter((b) => b.id !== book.id));
+    if (activeEpubBook?.id === book.id) {
+      openGradedReading(GRADED_READINGS[0]);
+    }
+    onNotify(`Livro "${book.title}" removido da biblioteca offline.`);
   };
 
   const toggleReadAloud = () => {
@@ -486,10 +532,32 @@ export function ReaderModule({
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    if (file.name.toLowerCase().endsWith('.epub') || file.type === 'application/epub+zip') {
+      setImportingEpub(true);
+      try {
+        const buffer = await file.arrayBuffer();
+        const book = await parseEpubFile(buffer, file.name);
+        await saveEpubBook(book);
+        setSavedEpubs((prev) => [book, ...prev.filter((b) => b.id !== book.id)]);
+        openEpubChapter(book, 0);
+        onNotify(
+          `EPUB "${book.title}" importado (${book.chapters.length} ${book.chapters.length === 1 ? 'capítulo' : 'capítulos'}).`
+        );
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Não foi possível importar o arquivo EPUB.');
+      } finally {
+        setImportingEpub(false);
+        e.target.value = '';
+      }
+      return;
+    }
+
     const raw = await file.text();
     const isSrt = file.name.toLowerCase().endsWith('.srt') || /\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->/.test(raw);
     const parsed = isSrt ? parseSrtContent(raw).join('\n') : raw;
     resetReadingSession();
+    setActiveEpubBook(null);
     setActiveId(`imported-${Date.now()}`);
     setTitle(file.name.replace(/\.(srt|txt)$/i, ''));
     setLevel(isSrt ? 'B1' : 'B1');
@@ -583,9 +651,9 @@ export function ReaderModule({
               <Gauge size={13} /> WPM validado: {state.bestReadingWpm}
             </span>
           )}
-          <label className="btn btn-accent btn-sm" style={{ cursor: 'pointer' }}>
-            <Upload size={14} /> Importar .TXT / .SRT
-            <input type="file" accept=".srt,.txt" hidden onChange={handleFileUpload} />
+          <label className="btn btn-accent btn-sm" style={{ cursor: importingEpub ? 'wait' : 'pointer' }}>
+            <Upload size={14} /> {importingEpub ? 'Importando EPUB…' : 'Importar .EPUB / .SRT / .TXT'}
+            <input type="file" accept=".epub,.srt,.txt" hidden disabled={importingEpub} onChange={handleFileUpload} />
           </label>
           <button className="btn btn-soft btn-sm" onClick={() => setEditMode((m) => !m)}>
             {editMode ? <><BookOpen size={14} /> Modo Leitura</> : <><PenLine size={14} /> Colar texto</>}
@@ -647,6 +715,7 @@ export function ReaderModule({
               className={`chip ${activeId === st.id ? 'active' : ''}`}
               onClick={() => {
                 resetReadingSession();
+                setActiveEpubBook(null);
                 setActiveId(st.id);
                 setTitle(st.title);
                 setLevel(st.level);
@@ -659,6 +728,68 @@ export function ReaderModule({
             </button>
           ))}
         </div>
+
+        {savedEpubs.length > 0 && (
+          <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+            <div className="row-between" style={{ marginBottom: 7 }}>
+              <span className="kpi-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--brand)' }}>
+                <BookMarked size={12} /> ESTANTE EPUB OFFLINE ({savedEpubs.length})
+              </span>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                Salvos localmente no dispositivo (IndexedDB)
+              </span>
+            </div>
+            <div className="row-gap" style={{ gap: 7 }}>
+              {savedEpubs.map((book) => {
+                const isOpen = activeEpubBook?.id === book.id;
+                return (
+                  <div
+                    key={book.id}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      background: isOpen ? 'var(--brand-soft)' : 'var(--surface-2)',
+                      border: `1px solid ${isOpen ? 'var(--brand)' : 'var(--border)'}`,
+                      borderRadius: 999,
+                      padding: '3px 6px 3px 10px'
+                    }}
+                  >
+                    <button
+                      type="button"
+                      style={{
+                        border: 0,
+                        background: 'transparent',
+                        color: isOpen ? 'var(--brand-ink)' : 'var(--ink)',
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        padding: '2px 2px'
+                      }}
+                      onClick={() => openEpubChapter(book, isOpen ? activeChapterIdx : 0)}
+                      title={`${book.title}${book.author ? ` — ${book.author}` : ''} (${book.chapters.length} cap.)`}
+                    >
+                      {book.title.length > 28 ? `${book.title.slice(0, 27)}…` : book.title}{' '}
+                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, opacity: 0.78 }}>
+                        ({book.chapters.length} cap.)
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: '3px 5px', borderRadius: 999 }}
+                      onClick={() => void handleDeleteEpubBook(book)}
+                      title={`Remover "${book.title}" da estante offline`}
+                      aria-label={`Remover livro ${book.title}`}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className={focusMode ? '' : 'reader-layout'}>
@@ -798,6 +929,59 @@ export function ReaderModule({
                   <b>Objetivo pedagógico:</b> {currentReadingMeta.objective}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* SELETOR DE CAPÍTULO (QUANDO UM LIVRO .EPUB ESTÁ ABERTO) */}
+          {!editMode && activeEpubBook && (
+            <div className="card-soft" style={{ marginBottom: 14, padding: '10px 12px', borderColor: 'var(--brand)' }}>
+              <div className="row-between" style={{ gap: 8, marginBottom: 8 }}>
+                <div>
+                  <span className="kpi-label" style={{ color: 'var(--brand)' }}>
+                    SELETOR DE CAPÍTULO · EPUB OFFLINE
+                  </span>
+                  <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink)' }}>
+                    {activeEpubBook.title}
+                    {activeEpubBook.author ? (
+                      <span style={{ fontWeight: 500, color: 'var(--ink-soft)' }}> · {activeEpubBook.author}</span>
+                    ) : null}
+                  </div>
+                </div>
+                <span className="badge b-neutral">
+                  Capítulo {activeChapterIdx + 1} de {activeEpubBook.chapters.length}
+                </span>
+              </div>
+              <div className="row-gap" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-soft btn-sm"
+                  disabled={activeChapterIdx <= 0}
+                  onClick={() => openEpubChapter(activeEpubBook, activeChapterIdx - 1)}
+                >
+                  <ChevronLeft size={14} /> Capítulo anterior
+                </button>
+                <select
+                  className="select"
+                  style={{ flex: 1, minWidth: 180, padding: '6px 10px', fontSize: 13 }}
+                  value={activeChapterIdx}
+                  onChange={(e) => openEpubChapter(activeEpubBook, Number(e.target.value))}
+                  aria-label="Selecionar capítulo do livro EPUB"
+                >
+                  {activeEpubBook.chapters.map((ch, idx) => (
+                    <option key={ch.id} value={idx}>
+                      Cap {idx + 1} · {ch.title} ({ch.wordCount} pal.)
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-soft btn-sm"
+                  disabled={activeChapterIdx >= activeEpubBook.chapters.length - 1}
+                  onClick={() => openEpubChapter(activeEpubBook, activeChapterIdx + 1)}
+                >
+                  Próximo capítulo <ChevronRight size={14} />
+                </button>
+              </div>
             </div>
           )}
 

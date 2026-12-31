@@ -1,6 +1,8 @@
 import type { CefrLevel } from '../types';
 import { WEEKS } from './curriculum';
 import { getSkillsForWeek } from './skills';
+import { Q1_DEEP_LESSONS } from './lessons/q1DeepLessons';
+import { Q2Q4_DEEP_LESSONS } from './lessons/q2q4DeepLessons';
 
 export interface DeepLessonUnit {
   week: number;
@@ -238,7 +240,9 @@ const HAND_AUTHORED_DEEP: Record<number, Partial<DeepLessonUnit>> = {
       "don't have to / don't need to = OPCIONAL",
       "'d better = aviso sério com consequência se não fizer"
     ]
-  }
+  },
+  ...Q1_DEEP_LESSONS,
+  ...Q2Q4_DEEP_LESSONS
 };
 
 export function getDeepLessonForWeek(weekNum: number): DeepLessonUnit {

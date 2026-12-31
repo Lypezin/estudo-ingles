@@ -98,8 +98,30 @@ describe('Validador de Integridade dos Conteúdos Educacionais (Seção 33)', ()
     }
   });
 
-  it('garante que todos os textos graduados possuem perguntas de compreensão e avaliações mensais/trimestrais cobrem 4 áreas', () => {
-    expect(GRADED_READINGS.length).toBeGreaterThanOrEqual(18);
+  it('garante cobertura completa nas 48 habilidades (>= 4 exercícios cada), 25 cenários de jogos e 270+ cartões', () => {
+    expect(EXERCISE_BANK.length).toBeGreaterThanOrEqual(350);
+    expect(GAME_LAB_SCENARIOS.length).toBeGreaterThanOrEqual(25);
+    expect(SUBTITLE_SCENES.length).toBeGreaterThanOrEqual(34);
+    expect(EXPANDED_VOCAB_PACKS.length).toBeGreaterThanOrEqual(7);
+
+    const allCards = [
+      ...buildStarterCards(),
+      ...EXPANDED_VOCAB_PACKS.flatMap((p) => p.cards)
+    ];
+    expect(allCards.length).toBeGreaterThanOrEqual(270);
+
+    const bySkill = new Map<string, number>();
+    for (const q of EXERCISE_BANK) {
+      bySkill.set(q.skillId, (bySkill.get(q.skillId) || 0) + 1);
+    }
+    for (const sk of SKILL_TREE) {
+      const count = bySkill.get(sk.id) || 0;
+      expect(count, `Habilidade "${sk.id}" com poucos exercícios (${count})`).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  it('garante que todos os 36 textos graduados possuem perguntas de compreensão e avaliações mensais/trimestrais cobrem 4 áreas', () => {
+    expect(GRADED_READINGS.length).toBeGreaterThanOrEqual(36);
     for (const r of GRADED_READINGS) {
       expect(r.content.split(/\s+/).length).toBeGreaterThan(40);
       expect(r.questions.length, `Texto ${r.id} sem perguntas de compreensão`).toBeGreaterThanOrEqual(2);

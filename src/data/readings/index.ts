@@ -1,5 +1,6 @@
 import type { CefrLevel, QuizQuestion } from '../../types';
 import { SAMPLE_READINGS } from '../readerLibrary';
+import { EXTRA_READINGS } from './extraReadings';
 
 export interface GradedReading {
   id: string;
@@ -252,5 +253,6 @@ export const GRADED_READINGS: GradedReading[] = [
       questions: meta?.questions || []
     };
   }),
-  ...NEW_GRADED_READINGS
+  ...NEW_GRADED_READINGS,
+  ...EXTRA_READINGS
 ];
