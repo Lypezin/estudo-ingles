@@ -754,7 +754,7 @@ export function AnkiModule({
                 {deckMastery.map((dm) => (
                   <div key={dm.deck} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '8px 10px' }}>
                     <div className="row-between" style={{ fontSize: 12, marginBottom: 4 }}>
-                      <span style={{ fontWeight: 600 }}>{dm.deck.split(' ')[0]}</span>
+                      <span style={{ fontWeight: 600 }}>{dm.deck.split(/[\s,]+/)[0]}</span>
                       <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-muted)' }}>
                         {dm.done}/{dm.total}
                       </span>

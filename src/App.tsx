@@ -378,12 +378,14 @@ export function App() {
             )}
 
             <button
-              className="icon-btn"
+              className="cmd-search-btn"
               onClick={() => setSearchOpen(true)}
               title="Busca global (Ctrl+K)"
               aria-label="Busca global"
             >
-              <Search size={16} />
+              <Search size={14} />
+              <span className="cmd-label">Buscar</span>
+              <kbd className="cmd-kbd">Ctrl K</kbd>
             </button>
 
             <button

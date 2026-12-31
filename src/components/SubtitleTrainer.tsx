@@ -643,7 +643,7 @@ export function SubtitleTrainer({
                       <div className="cinema-popover">
                         <div className="row-between" style={{ marginBottom: 6 }}>
                           <div className="row-gap">
-                            <strong style={{ fontSize: 16, color: '#fffde7' }}>{clickedWord}</strong>
+                            <strong style={{ fontSize: 16, color: '#faf6eb', fontFamily: 'var(--font-display)' }}>{clickedWord}</strong>
                             {wordLookup?.phonetic && (
                               <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: '#94a3b8' }}>
                                 {wordLookup.phonetic}
@@ -660,7 +660,7 @@ export function SubtitleTrainer({
                           </button>
                         </div>
 
-                        <div style={{ fontSize: 13.5, color: '#7ee8d8', marginBottom: 8, textAlign: 'left' }}>
+                        <div style={{ fontSize: 13.5, color: '#e6b86e', marginBottom: 8, textAlign: 'left' }}>
                           {loadingWord
                             ? 'Consultando palavra…'
                             : wordLookup?.translationPt || wordLookup?.definitionEn || 'Significado indisponível offline.'}
@@ -721,7 +721,7 @@ export function SubtitleTrainer({
                   </>
                 ) : (
                   <div style={{ color: '#cbd5e1' }}>
-                    <div style={{ fontSize: 20, fontWeight: 700, color: '#fffde7', marginBottom: 6 }}>{scene.title}</div>
+                    <div style={{ fontSize: 22, fontFamily: 'var(--font-display)', fontWeight: 500, color: '#faf6eb', marginBottom: 6 }}>{scene.title}</div>
                     <div style={{ fontSize: 14 }}>
                       Passada {passMode} · {scene.lines.length} falas · Nível {scene.level} · {wpm} WPM · {ptModeLabel}
                     </div>
@@ -790,7 +790,7 @@ export function SubtitleTrainer({
                     {currentLine && (
                       <button
                         className="btn btn-sm"
-                        style={{ background: 'rgba(45, 212, 191, 0.2)', color: '#7af0e0', border: '1px solid rgba(45, 212, 191, 0.35)' }}
+                        style={{ background: 'rgba(239, 100, 73, 0.16)', color: '#ff9c87', border: '1px solid rgba(239, 100, 73, 0.36)' }}
                         onClick={saveCurrentLineToAnki}
                         title="Salvar fala atual + tradução direto no Anki"
                       >

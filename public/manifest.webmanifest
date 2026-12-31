@@ -4,8 +4,8 @@
   "description": "Plataforma pessoal de compreensão em inglês (A1→C1) com Anki FSRS, Leitor Interativo e Treinador de Legendas.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f7f6f2",
-  "theme_color": "#0f172a",
+  "background_color": "#f4f2ec",
+  "theme_color": "#141413",
   "icons": [
     {
       "src": "/icon.svg",

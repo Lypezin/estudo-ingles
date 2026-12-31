@@ -275,12 +275,12 @@ export function MediaPlayerModule({ state, onSaveMediaPosition, onAddCard, onUps
               {clickedWord && (
                 <div className="cinema-popover">
                   <div className="row-between" style={{ marginBottom: 6 }}>
-                    <strong style={{ color: '#fffde7' }}>{clickedWord}</strong>
+                    <strong style={{ color: '#faf6eb', fontFamily: 'var(--font-display)' }}>{clickedWord}</strong>
                     <button className="btn btn-sm" style={{ background: 'transparent', color: '#94a3b8', padding: 2 }} onClick={() => setClickedWord('')}>
                       <X size={14} />
                     </button>
                   </div>
-                  <div style={{ fontSize: 13.5, color: '#7ee8d8', marginBottom: 8 }}>
+                  <div style={{ fontSize: 13.5, color: '#e6b86e', marginBottom: 8 }}>
                     {loadingWord ? 'Consultando…' : wordLookup?.translationPt || wordLookup?.definitionEn || 'Indisponível offline.'}
                   </div>
                   <div className="row-gap">
