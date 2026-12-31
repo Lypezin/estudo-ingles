@@ -3,6 +3,8 @@ import { WEEKS } from './curriculum';
 import { getSkillsForWeek } from './skills';
 import { Q1_DEEP_LESSONS } from './lessons/q1DeepLessons';
 import { Q2Q4_DEEP_LESSONS } from './lessons/q2q4DeepLessons';
+import { Q2Q4_REMAINING_PART1 } from './lessons/q2q4RemainingPart1';
+import { Q2Q4_REMAINING_PART2 } from './lessons/q2q4RemainingPart2';
 
 export interface DeepLessonUnit {
   week: number;
@@ -242,8 +244,14 @@ const HAND_AUTHORED_DEEP: Record<number, Partial<DeepLessonUnit>> = {
     ]
   },
   ...Q1_DEEP_LESSONS,
-  ...Q2Q4_DEEP_LESSONS
+  ...Q2Q4_DEEP_LESSONS,
+  ...Q2Q4_REMAINING_PART1,
+  ...Q2Q4_REMAINING_PART2
 };
+
+export const HAND_AUTHORED_WEEK_NUMBERS: number[] = Object.keys(HAND_AUTHORED_DEEP)
+  .map(Number)
+  .sort((a, b) => a - b);
 
 export function getDeepLessonForWeek(weekNum: number): DeepLessonUnit {
   const w = WEEKS[weekNum] || WEEKS[0];

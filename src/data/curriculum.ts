@@ -1,4 +1,5 @@
-import type { MonthMeta, StudySession, WeekCurriculum } from '../types';
+import type { DailyStageRole, MonthMeta, StudySession, WeekCurriculum } from '../types';
+import { getSkillsForWeek } from './skills';
 import { pad } from '../lib/utils';
 
 export const MONTHS: MonthMeta[] = [
@@ -860,27 +861,68 @@ export function buildSessions2027(): StudySession[] {
 
     const mo = MONTHS[m - 1];
     const isExam = EXAM_DATES.has(id);
+    const weekCur = WEEKS[week] || WEEKS[0];
+    const primarySkill = getSkillsForWeek(week)[0];
     let kind: StudySession['kind'] = 'text';
     let label = 'Leitura Guiada';
+    let dailyStageRole: DailyStageRole = 'Introdução';
+    let dailyObjective = '';
+    let completionCriteria = '';
 
     if (id === '2027-01-01') {
-      kind = 'text'; label = 'Ponto de Partida';
+      kind = 'text';
+      label = 'Ponto de Partida';
+      dailyStageRole = 'Calibragem';
+      dailyObjective = 'Realizar diagnóstico inicial, calibrar o ritmo (60m/25m) e testar o Leitor + Anki pela primeira vez.';
+      completionCriteria = 'Diagnóstico salvo + primeira leitura A1 + 10 cartões iniciais no Anki.';
     } else if (id === '2027-01-02') {
-      kind = 'game'; label = 'Radar de Jogos e WPM';
+      kind = 'game';
+      label = 'Radar de Jogos e WPM';
+      dailyStageRole = 'Calibragem';
+      dailyObjective = 'Aplicar o Radar dos 5 Detalhes em uma missão e medir sua velocidade confortável inicial de legendas.';
+      completionCriteria = 'Revisão Anki concluída + 1 cenário de jogo + 1 cena A1 testada.';
     } else if (isExam) {
-      kind = 'exam'; label = `Check-up · ${mo.name}`;
+      kind = 'exam';
+      label = `Check-up · ${mo.name}`;
+      dailyStageRole = 'Avaliação Mensal';
+      dailyObjective = `Concluir a avaliação reservada de 4 áreas do Mês ${m} (${mo.level}) e registrar evolução real sem tradutor.`;
+      completionCriteria = `Prova mensal ${m} finalizada (questões inéditas) e lacunas mapeadas.`;
     } else if (dow === 1) {
-      kind = 'text'; label = 'Leitura Guiada';
+      kind = 'text';
+      label = 'Leitura Guiada';
+      dailyStageRole = 'Introdução';
+      dailyObjective = `Introduzir "${weekCur.title}" e reconhecer a estrutura em leitura guiada (${weekCur.tier}).`;
+      completionCriteria = 'Aula lida + exercícios de introdução + 1 texto graduado.';
     } else if (dow === 2) {
-      kind = 'gram'; label = 'Raio-X no Leitor';
+      kind = 'gram';
+      label = 'Raio-X no Leitor';
+      dailyStageRole = 'Reconhecimento';
+      dailyObjective = `Identificar padrões de "${weekCur.focus.split('·')[0].trim()}" em frases reais e distinguir armadilhas.`;
+      completionCriteria = 'Fila Anki + reconhecimento contextual + 3 estruturas mineradas.';
     } else if (dow === 3) {
-      kind = 'game'; label = 'Imersão em Jogos';
+      kind = 'game';
+      label = 'Imersão em Jogos';
+      dailyStageRole = 'Aplicação contextual';
+      dailyObjective = `Aplicar "${weekCur.title}" em missões, itens, habilidades e diálogos do Laboratório de Jogos ou RPG.`;
+      completionCriteria = 'Cenário de jogo resolvido + vocabulário útil enviado ao Anki.';
     } else if (dow === 4) {
-      kind = 'movie'; label = 'Filmes e Legendas';
+      kind = 'movie';
+      label = 'Filmes e Legendas';
+      dailyStageRole = 'Compreensão prática';
+      dailyObjective = `Treinar compreensão de diálogos e legendas em 3 passadas aplicando o foco da Semana ${week}.`;
+      completionCriteria = '1 cena em 3 passadas (compreensão >= 75%) ou 25m de série com legenda EN.';
     } else if (dow === 5) {
-      kind = 'free'; label = 'Leitura Extensiva';
+      kind = 'free';
+      label = 'Leitura Extensiva';
+      dailyStageRole = 'Transferência inédita';
+      dailyObjective = `Transferir o aprendizado da Semana ${week} para texto inédito em fluxo contínuo (Regra dos 3x).`;
+      completionCriteria = 'Leitura contínua concluída + perguntas de compreensão respondidas.';
     } else {
-      kind = 'free'; label = 'Revisão e Prática Livre';
+      kind = 'free';
+      label = 'Revisão e Prática Livre';
+      dailyStageRole = 'Consolidação';
+      dailyObjective = `Consolidar os pontos da Semana ${week}, zerar o Caderno de Erros e curtir imersão livre antes do domingo.`;
+      completionCriteria = 'Fila FSRS zerada + revisão dos erros da semana concluída.';
     }
 
     list.push({
@@ -890,7 +932,11 @@ export function buildSessions2027(): StudySession[] {
       phase: mo.phase,
       level: mo.level,
       monthName: mo.name,
-      isExam, kind, label
+      isExam, kind, label,
+      dailyStageRole,
+      dailyObjective,
+      primarySkillId: primarySkill?.id,
+      completionCriteria
     });
   }
   return list;

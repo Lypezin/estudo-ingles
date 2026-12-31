@@ -6,10 +6,11 @@ import {
   RESERVED_ASSESSMENT_BANK
 } from '../data/exercises/bank';
 import { DIAGNOSTIC_QUESTIONS } from '../data/exercises/diagnostic';
+import { INTERACTIVE_EXERCISES } from '../data/exercises/interactiveLab';
 import { GAME_LAB_SCENARIOS } from '../data/gameLab';
 import { GRAMMAR_COMPARISONS } from '../data/grammarComparisons';
 import { MEDIA_CATALOG, PLACEMENT_QUESTIONS } from '../data/immersionGuide';
-import { getDeepLessonForWeek } from '../data/lessons';
+import { getDeepLessonForWeek, HAND_AUTHORED_WEEK_NUMBERS } from '../data/lessons';
 import { SUBTITLE_SCENES } from '../data/readerLibrary';
 import { GRADED_READINGS } from '../data/readings';
 import { SKILL_BY_ID, SKILL_TREE } from '../data/skills';
@@ -32,6 +33,7 @@ describe('Validador de Integridade dos Conteúdos Educacionais (Seção 33)', ()
 
     checkUnique(SKILL_TREE.map((s) => s.id), 'SKILL_TREE');
     checkUnique(EXERCISE_BANK.map((q) => q.id), 'EXERCISE_BANK');
+    checkUnique(INTERACTIVE_EXERCISES.map((q) => q.id), 'INTERACTIVE_EXERCISES');
     checkUnique(RESERVED_ASSESSMENT_BANK.map((q) => q.id), 'RESERVED_ASSESSMENT_BANK');
     checkUnique(DIAGNOSTIC_QUESTIONS.map((q) => q.id), 'DIAGNOSTIC_QUESTIONS');
     checkUnique(GRADED_READINGS.map((r) => r.id), 'GRADED_READINGS');
@@ -91,7 +93,20 @@ describe('Validador de Integridade dos Conteúdos Educacionais (Seção 33)', ()
     }
   });
 
-  it('garante aulas aprofundadas válidas e exercícios para todas as semanas (0..52)', () => {
+  it('garante aulas aprofundadas 100% artesanais (53/53) e exercícios para todas as semanas (0..52)', () => {
+    expect(HAND_AUTHORED_WEEK_NUMBERS.length).toBe(53);
+    expect(GRAMMAR_COMPARISONS.length).toBeGreaterThanOrEqual(17);
+    expect(GRAMMAR_COMPARISONS.some((c) => c.id === 'cmp-raise-rise')).toBe(true);
+    expect(GRAMMAR_COMPARISONS.some((c) => c.id === 'cmp-affect-effect')).toBe(true);
+
+    // Garante os 6 formatos reais de exercícios interativos multi-formato com skillIds válidos
+    const kinds = new Set(INTERACTIVE_EXERCISES.map((x) => x.kind));
+    expect(kinds.size).toBe(6);
+    for (const ix of INTERACTIVE_EXERCISES) {
+      expect(SKILL_BY_ID[ix.skillId], `skillId quebrado em ${ix.id}`).toBeDefined();
+      expect(ix.explanation.trim().length).toBeGreaterThan(10);
+    }
+
     for (let w = 0; w <= 52; w++) {
       expect(WEEKS[w], `Semana ${w} ausente`).toBeDefined();
       const lesson = getDeepLessonForWeek(w);

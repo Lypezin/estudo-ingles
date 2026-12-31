@@ -27,11 +27,11 @@ Organização incremental seguindo a ordem obrigatória de prioridades (**P0 →
 
 | Item | Entrega | Critério de Aceitação | Status |
 |---|---|---|---|
-| **9** | Completar as 26 aulas aprofundadas restantes (**53/53 artesanais**) + diferenciar progressão diária Seg→Sáb nos **313 dias** (`Introdução → Reconhecimento → Aplicação → Compreensão → Transferência → Consolidação`) | 53/53 semanas com conteúdo artesanal completo e cada dia da semana com papel distinto | Pendente |
-| **13** | Expandir Comparações Gramaticais para 17+ (incluindo `raise vs. rise` e `affect vs. effect`) | Todas com explicação, exemplos, armadilha e exercício | Pendente |
-| **14–15** | Motor de exercícios multi-formato real (Múltipla Escolha, Verdadeiro/Falso, Seleção Múltipla, Associação de Pares, Ordenação Cronológica/Blocos, Preenchimento por Seleção, Seleção de Evidência em Texto) + expansão progressiva do banco | Todos os formatos interativos reais, acessíveis por teclado, sem exigir produção textual EN | Pendente |
-| **16** | Caderno de Erros conceitual agrupado por habilidade com trilha de recuperação e transferência em questão equivalente inédita | Erro só marca recuperado após acerto independente em questão equivalente sem dica | Pendente |
-| **17** | Controlador automático de carga diária no Anki (reduz novos quando houver fila atrasada alta) + separação de logs de recuperação ativa vs. cloze/match + validação de vetores FSRS | Testes unitários validando controlador de carga e invariantes FSRS | Pendente |
+| **9** | Completar as 26 aulas aprofundadas restantes (**53/53 artesanais**) + diferenciar progressão diária Seg→Sáb nos **313 dias** (`Introdução → Reconhecimento → Aplicação → Compreensão → Transferência → Consolidação`) | 53/53 semanas com conteúdo artesanal completo e cada dia da semana com papel distinto | Concluído |
+| **13** | Expandir Comparações Gramaticais para 17+ (incluindo `raise vs. rise` e `affect vs. effect`) | Todas com explicação, exemplos, armadilha e exercício | Concluído |
+| **14–15** | Motor de exercícios multi-formato real (Múltipla Escolha, Verdadeiro/Falso, Seleção Múltipla, Associação de Pares, Ordenação Cronológica/Blocos, Preenchimento por Seleção, Seleção de Evidência em Texto) + expansão progressiva do banco | Todos os formatos interativos reais, acessíveis por teclado, sem exigir produção textual EN | Concluído |
+| **16** | Caderno de Erros conceitual agrupado por habilidade com trilha de recuperação e transferência em questão equivalente inédita | Erro só marca recuperado após acerto independente em questão equivalente sem dica | Concluído |
+| **17** | Controlador automático de carga diária no Anki (reduz novos quando houver fila atrasada alta) + separação de logs de recuperação ativa vs. cloze/match + validação de vetores FSRS | Testes unitários validando controlador de carga e invariantes FSRS | Concluído |
 
 ---
 

@@ -199,6 +199,41 @@ export function isCardMastered(card: SRSCard): boolean {
   return !card.suspended && card.state === 2 && card.scheduledDays >= 14;
 }
 
+export function computeEffectiveDailyNewLimit(
+  baseLimit: number,
+  overdueReviewCount: number
+): { effectiveLimit: number; throttled: boolean; reason: string } {
+  const safeBase = Math.max(1, Math.round(baseLimit));
+  if (overdueReviewCount >= 40) {
+    return {
+      effectiveLimit: 0,
+      throttled: true,
+      reason: `Fila atrasada alta (${overdueReviewCount} vencidos): novos cartões pausados hoje para proteger sua retenção.`
+    };
+  }
+  if (overdueReviewCount >= 25) {
+    const reduced = Math.max(1, Math.round(safeBase * 0.3));
+    return {
+      effectiveLimit: reduced,
+      throttled: true,
+      reason: `Controlador de carga ativo (${overdueReviewCount} vencidos): novos reduzidos de ${safeBase} para ${reduced} hoje.`
+    };
+  }
+  if (overdueReviewCount >= 15) {
+    const reduced = Math.max(2, Math.round(safeBase * 0.6));
+    return {
+      effectiveLimit: reduced,
+      throttled: true,
+      reason: `Controlador de carga leve (${overdueReviewCount} vencidos): novos ajustados de ${safeBase} para ${reduced} hoje.`
+    };
+  }
+  return {
+    effectiveLimit: safeBase,
+    throttled: false,
+    reason: 'Carga equilibrada.'
+  };
+}
+
 /**
  * Pontuação de prioridade para revisões atrasadas (quanto menor a retenção estimada, maior a urgência).
  */

@@ -308,6 +308,16 @@ export interface MonthMeta {
   goal: string;
 }
 
+export type DailyStageRole =
+  | 'Calibragem'
+  | 'Introdução'
+  | 'Reconhecimento'
+  | 'Aplicação contextual'
+  | 'Compreensão prática'
+  | 'Transferência inédita'
+  | 'Consolidação'
+  | 'Avaliação Mensal';
+
 export interface StudySession {
   id: string; // YYYY-MM-DD
   y: number;
@@ -322,6 +332,10 @@ export interface StudySession {
   isExam: boolean;
   kind: 'text' | 'gram' | 'game' | 'movie' | 'free' | 'exam';
   label: string;
+  dailyStageRole?: DailyStageRole;
+  dailyObjective?: string;
+  primarySkillId?: string;
+  completionCriteria?: string;
 }
 
 export type SessionStageId = 'vocab' | 'lesson' | 'exercises' | 'comprehension' | 'review';

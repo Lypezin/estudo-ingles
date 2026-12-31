@@ -37,7 +37,7 @@ import {
   savePreRestoreSafetyBackup
 } from '../lib/syncMerge';
 import { getSupabaseClient, pullPersonalCloud, pushPersonalCloud } from '../lib/supabase';
-import { saoPauloTodayISO } from '../lib/timezone';
+import { isoToSaoPauloDay, saoPauloTodayISO } from '../lib/timezone';
 import { downloadTextFile, normalizeWord, plural } from '../lib/utils';
 
 const LOCAL_KEY = 'lexis2027_cloud_state_v1';
@@ -953,12 +953,24 @@ export function useLexisStore() {
             lastSeenAt: nowIso
           };
           nextErrors[payload.questionId] = entry;
-        } else if (nextErrors[payload.questionId] && !payload.usedHint && !payload.revealedBeforeAnswer) {
-          nextErrors[payload.questionId] = {
-            ...nextErrors[payload.questionId],
-            resolved: true,
-            lastReviewedAt: nowIso
-          };
+        } else if (!payload.usedHint && !payload.revealedBeforeAnswer) {
+          // Seção 16: um erro NÃO é resolvido apenas repetindo a mesma questão no mesmo dia.
+          // Ele é resolvido quando você comprova transferência em OUTRA questão equivalente da mesma habilidade
+          // OU acerta novamente a mesma questão em um dia distinto.
+          const todaySp = isoToSaoPauloDay(nowIso);
+          for (const [errKey, entry] of Object.entries(nextErrors)) {
+            if (entry.resolved || entry.skillId !== payload.skillId) continue;
+            const isEquivalentTransfer = entry.questionId !== payload.questionId;
+            const isLaterDayRecall =
+              entry.questionId === payload.questionId && isoToSaoPauloDay(entry.lastSeenAt) !== todaySp;
+            if (isEquivalentTransfer || isLaterDayRecall) {
+              nextErrors[errKey] = {
+                ...entry,
+                resolved: true,
+                lastReviewedAt: nowIso
+              };
+            }
+          }
         }
 
         return {

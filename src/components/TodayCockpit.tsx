@@ -530,6 +530,11 @@ export function TodayCockpit({
         <div className="row-between" style={{ marginBottom: 12 }}>
           <div className="row-gap">
             <span className="badge b-game">{session.label}</span>
+            {session.dailyStageRole && (
+              <span className="badge b-text" title={session.completionCriteria || 'Papel pedagógico deste dia na semana'}>
+                {session.dailyStageRole}
+              </span>
+            )}
             <span className="badge b-neutral">Nível {session.level}</span>
             <span className="badge b-text" title="Sequência de dias ativos (dias de descanso não quebram)">
               <Flame size={12} /> {streak.current} {streak.current === 1 ? 'dia' : 'dias'}
@@ -574,8 +579,13 @@ export function TodayCockpit({
         </span>
         <h1 className="page-title">{longBrDate(session.id)}</h1>
         <p className="page-desc">
-          <b>{week.title}</b> — {deepLesson.whatYouWillLearn}
+          <b>{week.title}</b> — {session.dailyObjective || deepLesson.whatYouWillLearn}
         </p>
+        {session.completionCriteria && (
+          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 4 }}>
+            <b>Critério do dia ({session.dailyStageRole}):</b> {session.completionCriteria}
+          </div>
+        )}
 
         {sched.isRestDayToday && (
           <div style={{ marginTop: 10, fontSize: 13, color: 'var(--brand-ink)', fontWeight: 600 }}>

@@ -16,7 +16,15 @@ import {
   evaluateSkillProgress,
   findWeakPrerequisites
 } from '../lib/adaptive';
-import { formatIntervalLabel, getOverduePriority, isCardDue, isCardMastered, scheduleCard } from '../lib/fsrs';
+import {
+  computeEffectiveDailyNewLimit,
+  computeRetrievability,
+  formatIntervalLabel,
+  getOverduePriority,
+  isCardDue,
+  isCardMastered,
+  scheduleCard
+} from '../lib/fsrs';
 import { getUiCopy } from '../lib/i18n';
 import {
   buildBackupJson,
@@ -157,6 +165,40 @@ describe('Motor FSRS-5, Cartões Suspensos e Prioridade de Atraso', () => {
       lastReview: '2027-01-10T10:00:00.000Z'
     });
     expect(getOverduePriority(veryOverdue, now)).toBeGreaterThan(getOverduePriority(slightlyDue, now));
+  });
+
+  it('valida invariantes FSRS (curva de retenção decrescente + controlador automático de carga diária)', () => {
+    // Retenção R(t, S) decresce monotonicamente com t e vale ~0.9 em t = S
+    const rAt0 = computeRetrievability(0, 10);
+    const rAt5 = computeRetrievability(5, 10);
+    const rAt10 = computeRetrievability(10, 10);
+    const rAt30 = computeRetrievability(30, 10);
+    expect(rAt0).toBeCloseTo(1, 5);
+    expect(rAt5).toBeGreaterThan(rAt10);
+    expect(rAt10).toBeCloseTo(0.9, 2);
+    expect(rAt10).toBeGreaterThan(rAt30);
+
+    // Controlador de carga reduz novos cartões quando há fila atrasada alta
+    expect(computeEffectiveDailyNewLimit(10, 5)).toMatchObject({ effectiveLimit: 10, throttled: false });
+    expect(computeEffectiveDailyNewLimit(10, 20)).toMatchObject({ effectiveLimit: 6, throttled: true });
+    expect(computeEffectiveDailyNewLimit(10, 30)).toMatchObject({ effectiveLimit: 3, throttled: true });
+    expect(computeEffectiveDailyNewLimit(10, 45)).toMatchObject({ effectiveLimit: 0, throttled: true });
+  });
+
+  it('diferencia papéis pedagógicos de segunda a sábado nas 313 sessões (Seção 9)', () => {
+    // Semana 1: 2027-01-04 (Seg) .. 2027-01-09 (Sáb)
+    const week1 = SESSIONS.filter((s) => s.week === 1);
+    expect(week1.length).toBe(6);
+    const roles = week1.map((s) => s.dailyStageRole);
+    expect(roles).toEqual([
+      'Introdução',
+      'Reconhecimento',
+      'Aplicação contextual',
+      'Compreensão prática',
+      'Transferência inédita',
+      'Consolidação'
+    ]);
+    expect(SESSIONS.every((s) => !!s.dailyStageRole && !!s.dailyObjective && !!s.primarySkillId)).toBe(true);
   });
 });
 

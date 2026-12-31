@@ -26,11 +26,13 @@ import {
   EXERCISE_BANK
 } from '../data/exercises/bank';
 import { DIAGNOSTIC_QUESTIONS, evaluateDiagnostic } from '../data/exercises/diagnostic';
+import { INTERACTIVE_EXERCISES, type InteractiveExerciseKind } from '../data/exercises/interactiveLab';
 import { GAME_LAB_SCENARIOS } from '../data/gameLab';
 import { SKILL_BY_ID } from '../data/skills';
 import { buildCumulativeExerciseQueue } from '../lib/adaptive';
 import { getUiCopy } from '../lib/i18n';
 import { shuffleOptionsWithAnswer } from '../lib/utils';
+import { InteractiveExerciseCard } from './InteractiveExerciseCard';
 
 export type PracticeSubView = 'exercises' | 'errors' | 'gamelab' | 'assessments';
 export type AssessmentMode = 'diag30' | 'diag15' | 'monthly' | 'quarterly' | 'final';
@@ -138,9 +140,11 @@ export function PracticeHub({
   }, [currentLevel, state.settings.difficultyBias]);
 
   // ================= 1. CENTRAL DE EXERCÍCIOS =================
-  const [practiceMode, setPracticeMode] = useState<'cumulative' | 'week' | 'skill' | 'level' | 'recovery'>(
+  const [practiceMode, setPracticeMode] = useState<'cumulative' | 'interactive' | 'week' | 'skill' | 'level' | 'recovery'>(
     initialSkillFilter ? 'skill' : initialWeekFilter !== undefined ? 'week' : 'cumulative'
   );
+  const [interactiveKind, setInteractiveKind] = useState<'ALL' | InteractiveExerciseKind>('ALL');
+  const [interactiveIdx, setInteractiveIdx] = useState(0);
   const [filterSkill, setFilterSkill] = useState<string>(initialSkillFilter || '');
   const [filterWeek, setFilterWeek] = useState<number>(initialWeekFilter ?? currentWeek);
   const [filterLevel, setFilterLevel] = useState<CefrLevel>(biasedLevel);
@@ -265,7 +269,15 @@ export function PracticeHub({
     }
   };
 
-  // ================= 2. CADERNO DE ERROS =================
+  const interactivePool = useMemo(() => {
+    return interactiveKind === 'ALL'
+      ? INTERACTIVE_EXERCISES
+      : INTERACTIVE_EXERCISES.filter((ex) => ex.kind === interactiveKind);
+  }, [interactiveKind]);
+
+  const activeInteractive = interactivePool[interactiveIdx % Math.max(1, interactivePool.length)] || null;
+
+  // ================= 2. CADERNO DE ERROS (AGRUPAMENTO CONCEITUAL POR HABILIDADE) =================
   const allErrors = useMemo(
     () =>
       Object.values(state.errorNotebook || {}).sort(
@@ -273,6 +285,37 @@ export function PracticeHub({
       ),
     [state.errorNotebook]
   );
+  const conceptualErrorGroups = useMemo(() => {
+    const bySkill = new Map<
+      string,
+      {
+        skillId: string;
+        skillName: string;
+        level: CefrLevel;
+        week?: number;
+        totalMistakes: number;
+        activeCount: number;
+        entries: typeof allErrors;
+      }
+    >();
+    for (const err of allErrors) {
+      const sk = SKILL_BY_ID[err.skillId];
+      const existing = bySkill.get(err.skillId) || {
+        skillId: err.skillId,
+        skillName: sk?.name || err.topic,
+        level: err.level,
+        week: sk?.week,
+        totalMistakes: 0,
+        activeCount: 0,
+        entries: []
+      };
+      existing.totalMistakes += err.count;
+      if (!err.resolved) existing.activeCount += 1;
+      existing.entries.push(err);
+      bySkill.set(err.skillId, existing);
+    }
+    return Array.from(bySkill.values()).sort((a, b) => b.activeCount - a.activeCount || b.totalMistakes - a.totalMistakes);
+  }, [allErrors]);
   const errorsByCause = useMemo(() => {
     const counts: Partial<Record<ErrorCause, number>> = {};
     for (const e of unresolvedErrors) {
@@ -505,6 +548,15 @@ export function PracticeHub({
                 Cumulativa (50/30/20)
               </button>
               <button
+                className={`chip ${practiceMode === 'interactive' ? 'active' : ''}`}
+                onClick={() => {
+                  setPracticeMode('interactive');
+                  setInteractiveIdx(0);
+                }}
+              >
+                Multi-Formato ({INTERACTIVE_EXERCISES.length})
+              </button>
+              <button
                 className={`chip ${practiceMode === 'week' ? 'active' : ''}`}
                 onClick={() => {
                   setPracticeMode('week');
@@ -549,6 +601,25 @@ export function PracticeHub({
             </div>
 
             <div className="row-gap">
+              {practiceMode === 'interactive' && (
+                <select
+                  className="select"
+                  style={{ width: 'auto', padding: '5px 10px' }}
+                  value={interactiveKind}
+                  onChange={(e) => {
+                    setInteractiveKind(e.target.value as 'ALL' | InteractiveExerciseKind);
+                    setInteractiveIdx(0);
+                  }}
+                >
+                  <option value="ALL">Todos os 6 formatos</option>
+                  <option value="true_false">Verdadeiro ou Falso</option>
+                  <option value="multi_select">Seleção Múltipla</option>
+                  <option value="pair_match">Associação de Pares</option>
+                  <option value="order_sequence">Ordenação (↑/↓)</option>
+                  <option value="cloze_bank">Preenchimento por Banco</option>
+                  <option value="evidence_highlight">Seleção de Evidência</option>
+                </select>
+              )}
               {practiceMode === 'level' && (
                 <select
                   className="select"
@@ -585,7 +656,23 @@ export function PracticeHub({
             </div>
           </div>
 
-          {activeQuestion && activeShuffled ? (
+          {practiceMode === 'interactive' ? (
+            activeInteractive ? (
+              <InteractiveExerciseCard
+                exercise={activeInteractive}
+                indexLabel={`Atividade ${(interactiveIdx % interactivePool.length) + 1} / ${interactivePool.length}`}
+                onAttemptComplete={(payload) => {
+                  setSessionHits((prev) => ({ ok: prev.ok + (payload.correct ? 1 : 0), total: prev.total + 1 }));
+                  onRecordAttempt({ ...payload, sessionId: currentSessionId });
+                }}
+                onNext={() => setInteractiveIdx((i) => (i + 1) % Math.max(1, interactivePool.length))}
+              />
+            ) : (
+              <div className="card-soft" style={{ textAlign: 'center', color: 'var(--ink-muted)' }}>
+                Nenhuma atividade interativa nesse filtro.
+              </div>
+            )
+          ) : activeQuestion && activeShuffled ? (
             <div className="card-soft" style={{ background: 'var(--surface)', padding: 20 }}>
               <div className="row-between" style={{ marginBottom: 10 }}>
                 <div className="row-gap">
@@ -715,6 +802,52 @@ export function PracticeHub({
               <div className="card-soft" style={{ textAlign: 'center', color: 'var(--ink-soft)' }}>
                 <CheckCircle2 size={24} color="var(--ok)" style={{ marginBottom: 6 }} />
                 <div>Nenhum erro pendente registrado ainda. Conforme você praticar exercícios, qualquer erro aparecerá aqui com causa provável e plano de recuperação.</div>
+              </div>
+            )}
+
+            {conceptualErrorGroups.length > 0 && (
+              <div style={{ marginBottom: 16 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-soft)', marginBottom: 8 }}>
+                  Dificuldades agrupadas por conceito (Seção 16 · trilha de recuperação: explicação → questão equivalente inédita):
+                </div>
+                <div className="grid-even">
+                  {conceptualErrorGroups.slice(0, 6).map((grp) => (
+                    <div
+                      key={grp.skillId}
+                      className="card-soft"
+                      style={{
+                        borderColor: grp.activeCount > 0 ? 'var(--err)' : 'var(--ok)',
+                        padding: '10px 12px'
+                      }}
+                    >
+                      <div className="row-between" style={{ marginBottom: 4 }}>
+                        <strong style={{ fontSize: 13.5 }}>{grp.skillName}</strong>
+                        <span className={`badge ${grp.activeCount > 0 ? 'b-exam' : 'b-ok'}`}>
+                          {grp.activeCount > 0 ? `${grp.activeCount} ativo(s) · ${grp.totalMistakes}x` : 'Recuperado'}
+                        </span>
+                      </div>
+                      <div className="row-gap" style={{ marginTop: 6 }}>
+                        {grp.week !== undefined && (
+                          <button className="btn btn-soft btn-sm" onClick={() => onOpenLessonWeek(grp.week!)}>
+                            1 · Aula Sem. {grp.week}
+                          </button>
+                        )}
+                        <button
+                          className="btn btn-primary btn-sm"
+                          onClick={() => {
+                            setFilterSkill(grp.skillId);
+                            setPracticeMode('skill');
+                            setQIdx(0);
+                            setPickedOpt(null);
+                            setSubView('exercises');
+                          }}
+                        >
+                          2 · Praticar equivalentes
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 

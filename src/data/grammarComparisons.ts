@@ -444,5 +444,69 @@ export const GRAMMAR_COMPARISONS: GrammarComparison[] = [
       correctIndex: 1,
       explanation: '"Actually" enfatiza fato real ou surpresa ("você leu mesmo?").'
     }
+  },
+  {
+    id: 'cmp-raise-rise',
+    title: 'Raise vs. Rise',
+    level: 'B2',
+    skillId: 'b2-semantic-nuances',
+    interpretationFocus: 'Distinguir quem causa o aumento (raise + objeto) do que sobe por si só (rise)',
+    leftLabel: 'raise + objeto (transitivo)',
+    leftMeaning: 'Elevar/aumentar ALGO (alguém ou uma ação provoca a subida: raise taxes, raise the cap, raise an alert).',
+    rightLabel: 'rise (intransitivo)',
+    rightMeaning: 'Subir por conta própria (sem objeto direto: latency rose, prices rise, the sun rises).',
+    keyRule: 'Tem objeto sendo levantado? RAISE (passado: raised). Sobe sozinho? RISE (passado: rose / particípio: risen).',
+    brazilianTrap: 'Em relatórios de dados e patch notes, confundir "raised an issue" (levantou um alerta) com "prices rose" (os preços subiram) muda quem agiu.',
+    breakdownSentence: 'The studio raised the level cap to 80, and daily active players rose by 25%.',
+    highlights: [
+      { part: 'raised the level cap', role: 'verbo transitivo: o estúdio elevou o limite (tem objeto)' },
+      { part: 'players rose by 25%', role: 'verbo intransitivo: o número subiu 25% (passado irregular de rise)' }
+    ],
+    examples: [
+      { en: 'The update raises armor resistance by 10 points.', pt: 'A atualização aumenta a resistência de armadura em 10 pontos.' },
+      { en: 'Error rates rose sharply after the weekend release.', pt: 'As taxas de erro subiram bruscamente após a versão de fim de semana.' }
+    ],
+    checkQuestion: {
+      prompt: 'Relatório: "Memory usage rose overnight, which raised concerns among the SRE team." O que aconteceu?',
+      options: [
+        'A equipe aumentou a memória manualmente',
+        'O uso de memória subiu durante a noite e isso levantou preocupações na equipe',
+        'A memória caiu durante a noite'
+      ],
+      correctIndex: 1,
+      explanation: '"Rose" (intransitivo) indica que o uso subiu sozinho; "raised concerns" (transitivo) indica que isso levantou preocupações.'
+    }
+  },
+  {
+    id: 'cmp-affect-effect',
+    title: 'Affect vs. Effect',
+    level: 'B2',
+    skillId: 'b2-semantic-nuances',
+    interpretationFocus: 'Separar ação de influenciar (affect = verbo) do resultado produzido (effect = substantivo)',
+    leftLabel: 'affect (quase sempre verbo)',
+    leftMeaning: 'Afetar / influenciar / alterar algo ("Lag affects timing").',
+    rightLabel: 'effect (quase sempre substantivo)',
+    rightMeaning: 'Efeito / resultado / consequência ("side effect", "status effect", "take effect").',
+    keyRule: 'A de Ação = Affect (verbo). E de Efeito/Resultado = Effect (substantivo).',
+    brazilianTrap: 'Em jogos e documentação técnica, "status effects", "take effect" (entrar em vigor) e "affect performance" aparecem juntos na mesma frase.',
+    breakdownSentence: 'This balance patch affects shield timing, and the change takes effect immediately.',
+    highlights: [
+      { part: 'affects shield timing', role: 'verbo: altera/influencia o tempo do escudo' },
+      { part: 'takes effect', role: 'expressão nominal: entra em vigor' }
+    ],
+    examples: [
+      { en: 'Enabling shadows does not affect multiplayer matchmaking.', pt: 'Ativar sombras não afeta o pareamento multijogador.' },
+      { en: 'The poison effect lasts for eight seconds.', pt: 'O efeito de veneno dura oito segundos.' }
+    ],
+    checkQuestion: {
+      prompt: 'Documentação: "New rate limits take effect Monday and only affect unauthenticated requests." Qual afirmação está correta?',
+      options: [
+        'Os limites entram em vigor segunda e só influenciam requisições sem autenticação',
+        'Os limites não influenciam nenhuma requisição',
+        'O texto fala apenas de um efeito visual'
+      ],
+      correctIndex: 0,
+      explanation: '"Take effect" = entram em vigor (substantivo); "affect" = afetam/influenciam (verbo).'
+    }
   }
 ];

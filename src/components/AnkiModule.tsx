@@ -23,7 +23,13 @@ import {
 } from 'lucide-react';
 import type { AppState, DeckName, Rating, SRSCard } from '../types';
 import { ALL_DECKS } from '../data/starterDecks';
-import { getOverduePriority, isCardDue, isCardMastered, previewCardRatings } from '../lib/fsrs';
+import {
+  computeEffectiveDailyNewLimit,
+  getOverduePriority,
+  isCardDue,
+  isCardMastered,
+  previewCardRatings
+} from '../lib/fsrs';
 import { isoToSaoPauloDay, saoPauloTodayISO } from '../lib/timezone';
 import { downloadTextFile, plural, speakEnglish } from '../lib/utils';
 
@@ -219,7 +225,18 @@ export function AnkiModule({
     return startedIds.size;
   }, [state.cards, state.reviewLogs, today]);
 
-  const remainingNewToday = Math.max(0, dailyNewBase + extraNewAllowance - newStartedToday);
+  const overdueAllCount = useMemo(
+    () => state.cards.filter((c) => !c.suspended && c.state !== 0 && isCardDue(c, now)).length,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state.cards, state.reviewLogs.length]
+  );
+
+  const loadControl = useMemo(
+    () => computeEffectiveDailyNewLimit(dailyNewBase, overdueAllCount),
+    [dailyNewBase, overdueAllCount]
+  );
+
+  const remainingNewToday = Math.max(0, loadControl.effectiveLimit + extraNewAllowance - newStartedToday);
 
   const { queue, dueInDeck, newInQueue } = useMemo(() => {
     if (recoveryHardMode) {
@@ -548,13 +565,30 @@ export function AnkiModule({
     <div>
       <div className="page-intro">
         <div>
-          <span className="page-kicker">REPETIÇÃO ESPAÇADA · FSRS-5 + MODO CLOZEMASTER</span>
+          <span className="page-kicker">REPETIÇÃO ESPAÇADA · FSRS + CONTROLADOR DE CARGA + RECONHECIMENTO</span>
           <h1 className="page-title">Anki · Revisão Espaçada</h1>
           <p className="page-desc">
-            Revise suas expressões com FSRS-5 ({dailyNewBase} novos/dia · priorizando revisões atrasadas) ou treine reconhecimento rápido em frases reais no modo Clozemaster.
+            Recuperação ativa com FSRS ({loadControl.effectiveLimit} novos/dia efetivos · revisões atrasadas primeiro). Clozemaster e Pares Rápidos funcionam como treino de reconhecimento sem distorcer o agendamento FSRS.
           </p>
         </div>
       </div>
+
+      {loadControl.throttled && (
+        <div className="card-soft" style={{ marginBottom: 14, borderColor: 'var(--gold)' }}>
+          <div className="row-between">
+            <span style={{ fontSize: 13, color: 'var(--ink-soft)' }}>
+              <b>Controlador automático de carga:</b> {loadControl.reason}
+            </span>
+            <button
+              className="btn btn-soft btn-sm"
+              onClick={() => setExtraNewAllowance((v) => v + 5)}
+              title="Liberar manualmente +5 novos cartões hoje"
+            >
+              +5 novos mesmo assim
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="topbar-metrics">
         <div className="kpi-card">
