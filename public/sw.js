@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ingles-2027-v9';
+const CACHE_NAME = 'ingles-2027-v10';
 const CORE_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

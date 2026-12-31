@@ -829,6 +829,9 @@ export function App() {
               onUpdateSettings={store.updateSettings}
               onApplyBackupImport={store.applyBackupImport}
               onRestorePreviousBackup={store.restorePreviousBackup}
+              onOpenDiagnostic={openDiagnostic}
+              onGoToday={() => handleSelectMainTab('today')}
+              onOpenSchedule={openSchedule}
               onSyncNow={() => void store.syncFromCloud(false)}
               onNotify={store.notify}
             />

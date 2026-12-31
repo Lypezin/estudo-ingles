@@ -12,7 +12,11 @@ import {
   ShieldCheck,
   AlertTriangle,
   HardDrive,
-  Trash2
+  Trash2,
+  SlidersHorizontal,
+  BookOpen,
+  ArrowRight,
+  Keyboard
 } from 'lucide-react';
 import type { AppState, SyncStatus, UserSettings } from '../types';
 import { SESSIONS, WEEKS } from '../data/curriculum';
@@ -43,6 +47,9 @@ interface Props {
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onApplyBackupImport: (parsedState: Partial<AppState>, mode: 'merge' | 'replace', epubBooks?: ParsedEpubBook[]) => void;
   onRestorePreviousBackup?: () => void;
+  onOpenDiagnostic?: () => void;
+  onGoToday?: () => void;
+  onOpenSchedule?: () => void;
   onSyncNow: () => void;
   onNotify: (msg: string) => void;
 }
@@ -60,9 +67,13 @@ export function SettingsModal({
   onUpdateSettings,
   onApplyBackupImport,
   onRestorePreviousBackup,
+  onOpenDiagnostic,
+  onGoToday,
+  onOpenSchedule,
   onSyncNow,
   onNotify
 }: Props) {
+  const [activeTab, setActiveTab] = useState<'prefs' | 'guide'>('prefs');
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [backupPreview, setBackupPreview] = useState<BackupPreview | null>(null);
   const [backupError, setBackupError] = useState<string>('');
@@ -204,11 +215,11 @@ export function SettingsModal({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card modal-wide settings-modal" role="dialog" aria-modal="true" aria-label="Configurações do Estudo" onClick={(e) => e.stopPropagation()}>
-        <div className="row-between" style={{ marginBottom: 14, paddingBottom: 12, borderBottom: '1px solid var(--rule)' }}>
+        <div className="row-between" style={{ marginBottom: 10 }}>
           <div>
             <h2 style={{ fontSize: 22 }}>Configurações do Estudo</h2>
             <p style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 2 }}>
-              Preferências de aparência, áudio, ritmo diário, sincronização e backups.
+              Preferências da plataforma, backups e guia prático de uso.
             </p>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Fechar configurações">
@@ -216,7 +227,28 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="settings-scroll">
+        <div className="subnav-bar" role="tablist" aria-label="Abas de Configurações" style={{ marginBottom: 14 }}>
+          <button
+            role="tab"
+            aria-selected={activeTab === 'prefs'}
+            className={`subnav-tab ${activeTab === 'prefs' ? 'active' : ''}`}
+            onClick={() => setActiveTab('prefs')}
+          >
+            <SlidersHorizontal size={14} /> Preferências e Backups
+          </button>
+          <button
+            role="tab"
+            aria-selected={activeTab === 'guide'}
+            className={`subnav-tab ${activeTab === 'guide' ? 'active' : ''}`}
+            onClick={() => setActiveTab('guide')}
+          >
+            <BookOpen size={14} /> Como usar o site
+          </button>
+        </div>
+
+        <div className="settings-scroll" style={{ maxHeight: 'calc(90vh - 148px)' }}>
+          {activeTab === 'prefs' && (
+            <>
           {/* 1. APARÊNCIA E IDIOMA */}
           <div className="settings-section">
             <strong style={{ fontSize: 14, display: 'block', marginBottom: 10 }}>Aparência, Tipografia e Progressão de Idioma</strong>
@@ -550,8 +582,8 @@ export function SettingsModal({
                   {loadingStorage ? 'Carregando…' : `${storageStats.epubChapters} capítulo${storageStats.epubChapters === 1 ? '' : 's'} offline`}
                 </div>
               </div>
-              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px 10px' }}>
-                <div className="kpi-label">Cache de Dicionário</div>
+              <div style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '9px 11px' }}>
+                <div className="kpi-label">Cache de dicionário</div>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: 15, fontWeight: 700, marginTop: 2 }}>
                   {loadingStorage ? '…' : `${storageStats.cacheEntries} entrada${storageStats.cacheEntries === 1 ? '' : 's'}`}
                 </div>
@@ -563,6 +595,229 @@ export function SettingsModal({
               Limpar o cache remove apenas traduções e consultas temporárias de dicionário; suas sessões, Anki e dicionário pessoal permanecem intactos.
             </div>
           </div>
+            </>
+          )}
+
+          {activeTab === 'guide' && (
+            <div>
+              {/* 1. POR ONDE COMEÇAR */}
+              <div className="settings-section">
+                <strong style={{ fontSize: 15, display: 'block', marginBottom: 6 }}>
+                  1. Por onde começar (seus primeiros 15 minutos)
+                </strong>
+                <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginBottom: 12 }}>
+                  A plataforma foi feita para funcionar como seu professor particular de inglês receptivo (leitura, jogos, filmes com legendas em inglês e textos técnicos), sem exigir fala ou redação. Você não precisa decidir o que estudar a cada dia.
+                </p>
+
+                <div className="flat-list">
+                  <div className="flat-list-row">
+                    <div className="row-between" style={{ gap: 10 }}>
+                      <div>
+                        <strong style={{ fontSize: 13.5 }}>Passo 1 · Faça o Diagnóstico Inicial</strong>
+                        <div style={{ fontSize: 13, color: 'var(--ink-soft)', marginTop: 2 }}>
+                          Abra <b>Praticar → Diagnóstico e Avaliações</b> (versão completa de 30 questões ou rápida de 15). Ele mede seu nível real por área sem revelar gabarito antes do fim e serve de linha de base para o relatório anual.
+                        </div>
+                      </div>
+                      {onOpenDiagnostic && (
+                        <button
+                          className="btn btn-soft btn-sm"
+                          style={{ flexShrink: 0 }}
+                          onClick={() => {
+                            onClose();
+                            onOpenDiagnostic();
+                          }}
+                        >
+                          Fazer diagnóstico <ArrowRight size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flat-list-row">
+                    <strong style={{ fontSize: 13.5 }}>Passo 2 · Ajuste seu ritmo diário (Padrão 60 min ou Express 25 min)</strong>
+                    <div style={{ fontSize: 13, color: 'var(--ink-soft)', marginTop: 2 }}>
+                      Na aba <b>Preferências</b> aqui ao lado, confirme o tempo de cada etapa, o limite de cartões novos no Anki (recomendado começar em <b>10/dia</b>) e seus dias de descanso (domingo já vem protegido por padrão).
+                    </div>
+                  </div>
+
+                  <div className="flat-list-row">
+                    <div className="row-between" style={{ gap: 10 }}>
+                      <div>
+                        <strong style={{ fontSize: 13.5 }}>Passo 3 · Abra “Hoje” e siga o fluxo de cima para baixo</strong>
+                        <div style={{ fontSize: 13, color: 'var(--ink-soft)', marginTop: 2 }}>
+                          Todo dia de estudo começa em <b>Hoje</b>. Clique em <b>Iniciar bloco</b> no cronômetro global e avance pelas 5 etapas na ordem — o sistema já escolhe a aula, a fila cumulativa de exercícios e o texto ou cena ideal para o dia.
+                        </div>
+                      </div>
+                      {onGoToday && (
+                        <button
+                          className="btn btn-primary btn-sm"
+                          style={{ flexShrink: 0 }}
+                          onClick={() => {
+                            onClose();
+                            onGoToday();
+                          }}
+                        >
+                          Ir para Hoje <ArrowRight size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flat-list-row">
+                    <strong style={{ fontSize: 13.5 }}>Passo 4 · Coloque o cronograma no seu calendário (opcional)</strong>
+                    <div style={{ fontSize: 13, color: 'var(--ink-soft)', marginTop: 2 }}>
+                      Em <b>Preferências → Calendário (.ICS)</b>, exporte as 313 sessões de 2027 para Google Calendar ou Outlook para receber lembretes no horário que preferir.
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. COMO FUNCIONA A SESSÃO DIÁRIA */}
+              <div className="settings-section">
+                <strong style={{ fontSize: 15, display: 'block', marginBottom: 6 }}>
+                  2. Como executar sua sessão diária em “Hoje”
+                </strong>
+                <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', marginBottom: 10 }}>
+                  O cronômetro global continua contando mesmo quando você navega para o Anki, o Leitor ou Praticar. Se precisar parar no meio, clique em <b>Pausar</b> — o tempo real fica salvo sem duplicar.
+                </p>
+                <div className="flat-list" style={{ fontSize: 13 }}>
+                  <div className="flat-list-row">
+                    <b>Etapa 01 · Vocabulário (10m padrão / 5m express):</b> limpe primeiro as revisões vencidas no Anki FSRS; só depois faça cartões novos.
+                  </div>
+                  <div className="flat-list-row">
+                    <b>Etapa 02 · Conteúdo Novo (10m / 5m):</b> leia a explicação da semana, observe a armadilha comum de brasileiros e revele a tradução dos exemplos só depois de tentar entender sozinho.
+                  </div>
+                  <div className="flat-list-row">
+                    <b>Etapa 03 · Exercícios Cumulativos (15m / 5m):</b> combina automaticamente assunto atual (50%), revisões passadas (30%) e suas dificuldades recentes (20%). Qualquer erro vai direto para o <b>Caderno de Erros</b>.
+                  </div>
+                  <div className="flat-list-row">
+                    <b>Etapa 04 · Compreensão Prática (20m / 8m):</b> aplica o idioma em leitura graduada, Laboratório de Jogos ou Treinador de Legendas conforme o foco do dia.
+                  </div>
+                  <div className="flat-list-row">
+                    <b>Etapa 05 · Erros e Fechamento (5m / 2m):</b> revise rapidamente o que errou, registre uma anotação opcional e conclua a sessão com seu tempo real estudado.
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. COMO APROVEITAR CADA FERRAMENTA */}
+              <div className="settings-section">
+                <strong style={{ fontSize: 15, display: 'block', marginBottom: 10 }}>
+                  3. Como tirar o máximo de cada área do site
+                </strong>
+                <div className="grid-even">
+                  <div className="card-soft">
+                    <strong style={{ fontSize: 13.5, display: 'block', marginBottom: 4 }}>Anki FSRS e Explorador de Sentidos</strong>
+                    <p style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>
+                      Seja honesto nos 4 botões (<b>Errei</b>, <b>Difícil</b>, <b>Bom</b>, <b>Fácil</b>) — o algoritmo calibra seus intervalos a partir disso. Use <b>Clozemaster</b> e <b>Pares Rápidos</b> como aquecimento sem bagunçar o FSRS, e estude palavras com múltiplos sentidos (como <i>run</i> e <i>set</i>) em <b>Explorador &amp; Sentidos</b>.
+                    </p>
+                  </div>
+                  <div className="card-soft">
+                    <strong style={{ fontSize: 13.5, display: 'block', marginBottom: 4 }}>Leitor Interativo e História Contínua</strong>
+                    <p style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>
+                      Antes de abrir um texto, olhe a cobertura de vocabulário: <b>80%–95%</b> é ótimo para leitura fluida; <b>65%–80%</b> é o desafio ideal. Clique em palavras ou arraste frases para consultar, salve o parágrafo ao parar e responda ao quiz para validar sua velocidade (WPM). No final, marque apenas as palavras que você realmente entendeu.
+                    </p>
+                  </div>
+                  <div className="card-soft">
+                    <strong style={{ fontSize: 13.5, display: 'block', marginBottom: 4 }}>Legendas (3 Passadas) e Player Local</strong>
+                    <p style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>
+                      Em <b>Imersão → Legendas</b>, faça a <b>1ª passada</b> para pegar a ideia geral, a <b>2ª</b> clicando nas expressões difíceis e a <b>3ª</b> com tradução oculta + teste. Para filmes e séries seus, use <b>Player Local</b> com vídeo + legenda <code>.srt/.vtt</code> (Loop A–B e atraso independente EN/PT, sem enviar arquivos para a nuvem).
+                    </p>
+                  </div>
+                  <div className="card-soft">
+                    <strong style={{ fontSize: 13.5, display: 'block', marginBottom: 4 }}>Jogos, Decodificador e Tech &amp; Dados</strong>
+                    <p style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>
+                      Use <b>Praticar → Laboratório de Jogos</b> e <b>Aprender → Decodificador</b> para treinar condições, prazos e exceções (<i>unless, until, by, reduced by vs. to</i>) em missões, itens e patch notes. Na aba <b>Tech &amp; Dados</b>, pratique leitura real de code reviews, SQL, erros e dashboards.
+                    </p>
+                  </div>
+                </div>
+                <div className="card-soft" style={{ marginTop: 10 }}>
+                  <strong style={{ fontSize: 13.5, display: 'block', marginBottom: 4 }}>Dica de ouro: use “+ Capturar” enquanto joga ou assiste</strong>
+                  <p style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>
+                    Viu uma expressão útil num RPG, série ou documentação? Aperte <code>Ctrl+Shift+C</code> (ou clique em <b>Capturar</b> no topo) — você pode digitar o trecho ou colar um print com <code>Ctrl+V</code> (OCR local). Salve na Caixa de Entrada sem quebrar o ritmo do jogo e, no dia seguinte, transforme em cartão Anki, análise no Decodificador ou texto no Leitor.
+                  </p>
+                </div>
+              </div>
+
+              {/* 4. CONSTÂNCIA SEM CULPA E PROGRESSÃO REAL */}
+              <div className="settings-section">
+                <div className="row-between" style={{ marginBottom: 6 }}>
+                  <strong style={{ fontSize: 15 }}>4. Como manter constância o ano todo (sem burnout)</strong>
+                  {onOpenSchedule && (
+                    <button
+                      className="btn btn-soft btn-sm"
+                      onClick={() => {
+                        onClose();
+                        onOpenSchedule();
+                      }}
+                    >
+                      Abrir Trilha 2027 <ArrowRight size={13} />
+                    </button>
+                  )}
+                </div>
+                <div className="flat-list" style={{ fontSize: 13, color: 'var(--ink-soft)' }}>
+                  <div className="flat-list-row">
+                    <b>Dia corrido?</b> Troque para o modo <b>Express (25 min)</b> em Hoje — manter o contato diário curto vale muito mais que pular e tentar compensar depois.
+                  </div>
+                  <div className="flat-list-row">
+                    <b>Perdeu dias ou vai viajar?</b> O site nunca acumula horas atrasadas num só dia. Em viagens ou férias, registre o período em <b>Aprender → Trilha 2027 → Pausas Planejadas</b> para proteger sua constância e não contar aqueles dias como atraso.
+                  </div>
+                  <div className="flat-list-row">
+                    <b>Reduza o português aos poucos:</b> à medida que chegar ao B1/B2, mude o <b>Apoio em tradução</b> (aqui em Preferências) para <i>Reduzido (borrado)</i> e depois <i>Mínimo</i>, e avance gradualmente o idioma da interface.
+                  </div>
+                  <div className="flat-list-row">
+                    <b>Acompanhe evolução real:</b> em <b>Evolução</b>, separe esforço (tempo real) de domínio comprovado (habilidades testadas em questões inéditas e dias diferentes). Faça a avaliação mensal no fim de cada mês e o Desafio Mensal de Autonomia para medir sua independência real.
+                  </div>
+                </div>
+              </div>
+
+              {/* 5. ATALHOS DE TECLADO */}
+              <div className="settings-section">
+                <strong style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10 }}>
+                  <Keyboard size={15} /> 5. Atalhos de teclado úteis
+                </strong>
+                <div className="grid-even" style={{ fontSize: 12.5 }}>
+                  <div className="flat-list">
+                    <div className="flat-list-row row-between">
+                      <span>Busca global (aulas, textos, Anki, glossário)</span>
+                      <code>Ctrl + K</code>
+                    </div>
+                    <div className="flat-list-row row-between">
+                      <span>Captura rápida de vocabulário ou print</span>
+                      <code>Ctrl + Shift + C</code>
+                    </div>
+                    <div className="flat-list-row row-between">
+                      <span>Anki: virar cartão / avaliar</span>
+                      <span><code>Espaço</code> · <code>1</code>–<code>4</code></span>
+                    </div>
+                  </div>
+                  <div className="flat-list">
+                    <div className="flat-list-row row-between">
+                      <span>Legendas e Player: reproduzir / pausar</span>
+                      <code>Espaço</code>
+                    </div>
+                    <div className="flat-list-row row-between">
+                      <span>Legendas e Player: alternar tradução PT / Loop</span>
+                      <span><code>T</code> · <code>L</code></span>
+                    </div>
+                    <div className="flat-list-row row-between">
+                      <span>Legendas e Player: fala anterior / próxima</span>
+                      <span><code>←</code> · <code>→</code></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 6. MULTI-DISPOSITIVO E BACKUPS */}
+              <div className="settings-section">
+                <strong style={{ fontSize: 15, display: 'block', marginBottom: 6 }}>
+                  6. Casa, trabalho, celular e segurança dos dados
+                </strong>
+                <p style={{ fontSize: 13, color: 'var(--ink-soft)' }}>
+                  Seu progresso sincroniza automaticamente entre computador e celular somando atividades independentes (ex.: 20 min no PC + 30 min no celular = 50 min, sem sobrescrever). Mesmo offline, tudo fica salvo no dispositivo e sobe assim que a conexão voltar. Como boa prática, exporte um backup <b>.JSON</b> uma vez por mês na aba <b>Preferências e Backups</b>.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
