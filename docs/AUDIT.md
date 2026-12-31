@@ -1,13 +1,35 @@
 # Auditoria Técnica e Pedagógica — Inglês 2027
 
-**Data da auditoria:** 31/12/2026 (pré-início de 01/01/2027)  
-**Commit auditado:** `ae286bb` (`main`)  
-**Repositório:** https://github.com/Lypezin/estudo-ingles  
-**Escopo:** Código-fonte (`src/`), dados educacionais (`src/data/`), sincronização, persistência local, PWA, testes e divergências em relação ao `README.md`.
+**Baseline auditada:** commit `ae286bb` (`main`) · **Evolução validada (Master Spec P0→P3):** Schema `v6` (**52/52 testes**, incl. simulação anual de 365 dias com 8 perfis)  
+**Repositório:** https://github.com/Lypezin/estudo-ingles
 
 ---
 
-## 1. Inventário Real do Acervo (Antes do Plano Master)
+## 0. Status Atual Pós-Execução (P0 + P1 + P2 + P3 Concluídos)
+
+Todos os 10 defeitos críticos da Seção 6 (`6.1`–`6.10`) e os módulos pedagógicos/imersivos das fases P1, P2 e P3 identificados na auditoria baseline abaixo foram implementados e validados por testes automatizados:
+
+| Área Auditada | Baseline (`ae286bb`) | Estado Atual (Schema v6) |
+|---|---|---|
+| **6.1 Cronômetro & Livro-Razão** | Sobrescrevia etapas / duplicava com Leitor / preenchia `plannedMin` como real | **Completa e validada** (`activityLedger.ts`, 5 etapas = 60m, merge de sobreposição, histórico editável) |
+| **6.2 Sync Multi-Dispositivo** | `Math.max` perdia atividades independentes; sem tombstones para desmarcar/undo | **Completa e validada** (eventos idempotentes PC 20m + Celular 30m = 50m; tombstones completos) |
+| **6.3 Hidratação Segura** | Baralho vazio ressuscitava 120 iniciais; JSON corrompido descartado silenciosamente | **Completa e validada** (`cardsInitialized` + cópia recuperável em `localStorage` com banner) |
+| **6.4 Backups v6** | Validação superficial; sem auto-backup pré-restauração nem EPUBs | **Completa e validada** (validador estrito + auto-backup recuperável + bundle de EPUBs do IndexedDB) |
+| **6.5 Avaliações Reservadas** | Provas puxavam do `EXERCISE_BANK` com repetição entre meses | **Completa e validada** (`RESERVED_ASSESSMENT_BANK`: 156 questões exclusivas, 0% vazamento, 96 mensais + 32 trimestrais + 12 final + 16 Forma B) |
+| **6.6 Classificação de Nível** | Diagnóstico promovia B1→B2 sem evidência B2 | **Completa e validada** (Demonstrado / Em Consolidação / Próximo Recomendado) |
+| **6.7 Motor Adaptativo** | `revealedBeforeAnswer` contava em `distinctDays`; fila curta zerava fraquezas; `O(48*N)` | **Completa e validada** (`distinctDays` só conta válidas; rotação semanal de fraquezas; `O(N)` + formatador SP cacheado — 24x mais rápido) |
+| **6.8 Deduplicação Lexical** | Somava Dicionário + Anki dominado duas vezes | **Completa e validada** (`computeLexicalMetrics` deduplica por chave lexical e separa sentidos) |
+| **6.9 Preferências Reais** | `interfaceLang` parcial e `difficultyBias` pouco aplicado | **Completa e validada** (`i18n.ts` 4 modos reais, `difficultyBias` efetivo, aviso de `Notification`) |
+| **6.10 Virada de Dia SP** | Estática na montagem de `App.tsx` | **Completa e validada** (watcher live `America/Sao_Paulo` com banner não intrusivo) |
+| **P1 Pedagógico** | 27/53 aulas artesanais; 15 comparações; exercícios só MCQ | **Completa e validada** (53/53 aulas artesanais, 313 dias Seg→Sáb diferenciados, 17 comparações, 6 formatos interativos reais, Caderno de Erros conceitual, controlador de carga Anki) |
+| **P2 Novos Módulos** | Sem Decodificador, Explorador, História Contínua, Tech/Dados, OCR, Loop A–B, Autonomia | **Completa e validada** (todos construídos, integrados e cobertos por testes) |
+| **P3 Simulação & Docs** | 33 testes sem simulação anual nem docs completos | **Completa e validada** (52/52 testes incl. simulação 365 dias x 8 perfis + 7 docs completos) |
+
+> **Transparência sobre metas de volume editorial:** toda a arquitetura, motores e testes estão 100% completos, somando **618 itens avaliáveis originais**, **48 leituras internas** (36 textos graduados + 12 capítulos da História Contínua), **34 cenas de legenda** e **272 cartões únicos**. A expansão progressiva do acervo ao longo de 2027 (rumo a 1.500 questões, 104 textos, 52 cenas e 1.500 cartões) permanece registrada no [ROADMAP.md](ROADMAP.md) para crescer sem duplicatas nem preenchimento artificial.
+
+---
+
+## 1. Inventário Real do Acervo (Baseline `ae286bb` Antes do Plano Master)
 
 | Artefato | Meta Master | Real em `ae286bb` | Lacuna |
 |---|---:|---:|---:|

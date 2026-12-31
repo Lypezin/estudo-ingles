@@ -135,9 +135,18 @@ export function evaluateAllSkills(
   thresholds: UserSettings['masteryThresholds'] = DEFAULT_MASTERY_THRESHOLDS,
   now = new Date()
 ): Record<string, SkillProgress> {
+  const bySkill = new Map<string, ExerciseAttempt[]>();
+  for (const a of attempts) {
+    let bucket = bySkill.get(a.skillId);
+    if (!bucket) {
+      bucket = [];
+      bySkill.set(a.skillId, bucket);
+    }
+    bucket.push(a);
+  }
   const out: Record<string, SkillProgress> = {};
   for (const sk of skills) {
-    out[sk.id] = evaluateSkillProgress(sk, attempts, thresholds, now);
+    out[sk.id] = evaluateSkillProgress(sk, bySkill.get(sk.id) || [], thresholds, now);
   }
   return out;
 }

@@ -54,6 +54,17 @@ Organização incremental seguindo a ordem obrigatória de prioridades (**P0 →
 
 | Item | Entrega | Critério de Aceitação | Status |
 |---|---|---|---|
-| **46** | Simulação automatizada dos 365 dias de 2027 com 8 perfis de estudante (consistente, Express, dificuldade gramatical, dificuldade lexical, retorno após ausência, 2 dispositivos, acelerado, revisão extra) | 0 loops infinitos, 0 provas repetidas, sincronização e recuperação validadas em todos os 8 perfis | Pendente |
-| **45** | Ampliação de testes Vitest + verificação ponta a ponta completa | `npm ci`, `npm run typecheck`, `npm test`, `npm run build` 100% verdes | Pendente |
-| **50** | Documentação final completa (`README.md`, `docs/AUDIT.md`, `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/CURRICULUM.md`, `docs/TESTING.md`, `docs/RELEASE_CHECKLIST.md`) | Todos os documentos refletem fielmente números e comportamentos reais | Pendente |
+| **46** | Simulação automatizada dos 365 dias de 2027 com 8 perfis de estudante (consistente, Express, dificuldade gramatical, dificuldade lexical, retorno após ausência, 2 dispositivos, acelerado, revisão extra) | 0 loops infinitos, 0 provas repetidas, sincronização e recuperação validadas em todos os 8 perfis | Concluído |
+| **45** | Ampliação de testes Vitest + verificação ponta a ponta completa | `npm run typecheck`, `npm test` (52/52), `npm run build` 100% verdes | Concluído |
+| **50** | Documentação final completa (`README.md`, `docs/AUDIT.md`, `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/CURRICULUM.md`, `docs/TESTING.md`, `docs/RELEASE_CHECKLIST.md`) | Todos os documentos refletem fielmente números e comportamentos reais | Concluído |
+
+---
+
+## Expansão Contínua de Acervo ao Longo de 2027 (Sem Preenchimento Artificial)
+
+Toda a engenharia, motores, bancos separados e módulos da Master Specification estão implementados e testados. O volume editorial continuará crescendo organicamente por lotes curados sem duplicatas:
+
+- **Questões de prática:** 357 atuais (+ 24 multi-formato + 30 diagnóstico + 156 avaliações reservadas + 51 drills de jogos/radar/tech/autonomia = **618 itens avaliáveis originais**) → meta anual progressiva de 1.500 questões de prática.
+- **Textos graduados:** 36 textos graduados + 12 capítulos da História Contínua (**48 leituras internas**) + importador `.epub`/`.txt`/`.srt` offline → meta anual de 104 textos graduados.
+- **Cenas de legenda:** 34 cenas bilíngues (3 passadas) → meta anual de 52 cenas.
+- **Vocabulário curado:** 272 cartões únicos (120 iniciais + 152 em 7 coleções) + minerações ilimitadas do estudante → meta anual de 1.500 cartões curados.

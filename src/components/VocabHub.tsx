@@ -441,7 +441,7 @@ export function VocabHub({
                 style={{ width: 240 }}
                 value={explorerQuery}
                 onChange={(e) => setExplorerQuery(e.target.value)}
-                placeholder="Filtrar palavra, sentido ou família…"
+                placeholder="Filtrar palavra ou sentido…"
               />
             </div>
 
