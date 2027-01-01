@@ -99,15 +99,11 @@ export async function pullPersonalCloud(): Promise<CloudPullResult> {
   if (!isRecord(data)) throw new Error('Resposta inválida do Supabase ao ler a sincronização.');
   const row = data;
   const payload = row.payload;
-  if (payload !== null && payload !== undefined && !isRecord(payload)) {
+  if (payload !== null && !isRecord(payload)) {
     throw new Error('Resposta inválida do Supabase: snapshot não é um objeto.');
   }
   if (!validUpdatedAt(row.updated_at)) throw new Error('Resposta inválida do Supabase: data de sincronização inválida.');
-  const payloadRev = isRecord(payload) ? payload.rev : undefined;
-  if (row.rev === undefined && payloadRev !== undefined && !validRevision(payloadRev)) {
-    throw new Error('Resposta inválida do Supabase: revisão do snapshot inválida.');
-  }
-  const revision = row.rev === undefined ? (validRevision(payloadRev) ? payloadRev : 0) : row.rev;
+  const revision = row.rev;
   if (!validRevision(revision)) throw new Error('Resposta inválida do Supabase: revisão inválida.');
   if (!isRecord(payload) || Object.keys(payload).length === 0) {
     return { payload: null, updatedAt: row.updated_at ?? null, rev: revision };
@@ -136,18 +132,20 @@ export async function pushPersonalCloud(state: AppState, expectedRev: number): P
       ok: false,
       conflict: true,
       rev: res.rev,
-      payload: isRecord(res.payload) && Object.keys(res.payload).length > 0 ? res.payload as Partial<AppState> : null,
+      // O coordenador precisa reler o servidor se o conflito omitir o snapshot.
+      payload: res.payload === undefined ? undefined :
+        isRecord(res.payload) && Object.keys(res.payload).length > 0 ? res.payload as Partial<AppState> : null,
       updatedAt: res.updated_at ?? null
     };
   }
 
   if (res.ok !== true) throw new Error('Resposta inválida do Supabase: gravação não confirmada.');
-  if (res.rev !== undefined && !validRevision(res.rev)) throw new Error('Resposta inválida do Supabase: revisão inválida.');
+  if (!validRevision(res.rev) || res.rev !== expectedRev + 1) throw new Error('Resposta inválida do Supabase: revisão inválida.');
   if (!validUpdatedAt(res.updated_at)) throw new Error('Resposta inválida do Supabase: data de gravação inválida.');
 
   return {
     ok: true,
-    rev: validRevision(res.rev) ? res.rev : (expectedRev ?? state.rev ?? 0) + 1,
+    rev: res.rev,
     updatedAt: res.updated_at ?? updatedAt
   };
 }

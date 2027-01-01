@@ -5,6 +5,7 @@ import { AUTONOMY_CHALLENGES } from '../data/autonomyChallenges';
 import { MONTHS, SESSIONS } from '../data/curriculum';
 import { SKILL_TREE } from '../data/skills';
 import { computeLexicalMetrics } from '../lib/activityLedger';
+import { computeIndependentAccuracyPct } from '../lib/adaptive';
 import { getUiCopy } from '../lib/i18n';
 import { isoToSaoPauloDay, saoPauloTodayISO } from '../lib/timezone';
 import { brDate, computeStudyStreak, shuffleOptionsWithAnswer } from '../lib/utils';
@@ -224,14 +225,12 @@ export function ProgressModule({
     const periodAttempts = allActiveAttempts.filter((a) => inPeriod(a.at));
     const totalAttemptsAllTime = allActiveAttempts.length + (rollup?.archivedAttempts || 0);
     const periodAttemptsCount = periodAttempts.length;
-    const periodCorrectAttempts = periodAttempts.filter((a) => a.correct && !a.revealedBeforeAnswer).length;
-    const exerciseAccPct = periodAttemptsCount ? Math.round((periodCorrectAttempts / periodAttemptsCount) * 100) : null;
-    const firstTryList = periodAttempts.filter((a) => a.firstAttempt);
-    const firstTryPct = firstTryList.length
-      ? Math.round((firstTryList.filter((a) => a.correct && !a.revealedBeforeAnswer).length / firstTryList.length) * 100)
-      : null;
-    const noHintPct = periodAttemptsCount
-      ? Math.round((periodAttempts.filter((a) => !a.usedHint).length / periodAttemptsCount) * 100)
+    const independentPeriodAttempts = periodAttempts.filter((a) => !a.revealedBeforeAnswer);
+    const exerciseAccPct = computeIndependentAccuracyPct(periodAttempts);
+    const firstTryList = independentPeriodAttempts.filter((a) => a.firstAttempt);
+    const firstTryPct = computeIndependentAccuracyPct(firstTryList);
+    const noHintPct = independentPeriodAttempts.length
+      ? Math.round((independentPeriodAttempts.filter((a) => !a.usedHint).length / independentPeriodAttempts.length) * 100)
       : null;
 
     // Compreensão em leituras, legendas e escuta no período selecionado
@@ -394,9 +393,7 @@ export function ProgressModule({
       const day = validSaoPauloDay(a.at);
       return !!day && inDayRange(day, cutoff7d, todayIso);
     });
-    const weekAccPct = weekAttempts.length
-      ? Math.round((weekAttempts.filter((a) => a.correct && !a.revealedBeforeAnswer).length / weekAttempts.length) * 100)
-      : null;
+    const weekAccPct = computeIndependentAccuracyPct(weekAttempts);
 
     return {
       totalStudyMin,
@@ -807,7 +804,7 @@ export function ProgressModule({
                 <strong style={{ fontSize: 14.5 }}>Desafio Mensal de Autonomia</strong>
                 <select
                   className="select"
-                  style={{ width: 'auto', padding: '5px 9px', fontSize: 12.5 }}
+                  style={{ width: 'auto', maxWidth: '100%', minWidth: 0, padding: '5px 9px', fontSize: 12.5 }}
                   value={activeChallengeId}
                   onChange={(e) => {
                     setActiveChallengeId(e.target.value);

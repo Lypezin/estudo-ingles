@@ -260,6 +260,9 @@ export function computeEffectiveDailyNewLimit(
 export function getOverduePriority(card: SRSCard, now = new Date()): number {
   const nowMs = Number.isFinite(now.getTime()) ? now.getTime() : Date.now();
   const dueMs = new Date(card.due).getTime();
+  // Invalid due dates are surfaced by isCardDue for repair. Rank them first so
+  // a malformed scheduled card cannot stay buried behind the normal review queue.
+  if (!Number.isFinite(dueMs)) return 1_000_000;
   const overdueMs = Number.isFinite(dueMs) ? Math.max(0, nowMs - dueMs) : 0;
   const overdueDays = overdueMs / 86400000;
   const lastReviewMs = card.lastReview ? new Date(card.lastReview).getTime() : nowMs;

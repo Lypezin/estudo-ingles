@@ -22,6 +22,16 @@ export const DEFAULT_MASTERY_THRESHOLDS: UserSettings['masteryThresholds'] = {
 /** Escada de retenção espaçada para habilidades (Seção 11: 1d → 3d → 7d → 14d → 30d → 60d → 90d). */
 export const RETENTION_LADDER_DAYS = [1, 3, 7, 14, 30, 60, 90] as const;
 
+/** Accuracy based on genuine answers; revealing a solution is exposure, not a wrong attempt. */
+export function computeIndependentAccuracyPct(
+  attempts: readonly Pick<ExerciseAttempt, 'correct' | 'revealedBeforeAnswer'>[]
+): number | null {
+  const valid = attempts.filter((attempt) => !attempt.revealedBeforeAnswer);
+  return valid.length
+    ? Math.round((valid.filter((attempt) => attempt.correct).length / valid.length) * 100)
+    : null;
+}
+
 /**
  * Avalia o domínio de uma habilidade de forma determinística e transparente.
  * Critérios:

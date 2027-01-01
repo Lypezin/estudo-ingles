@@ -1,20 +1,20 @@
-const CACHE_NAME = 'ingles-2027-v13';
-const CORE_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+importScripts('/offline-assets.js');
+const CACHE_NAME = 'ingles-2027-' + self.offlineAssets.version;
+const CORE_SHELL = ['/index.html', '/manifest.webmanifest', '/icon.svg', ...self.offlineAssets.assets];
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_SHELL)).catch(() => {})
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_SHELL))
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+      Promise.all(keys.filter((k) => k.startsWith('ingles-2027-') && k !== CACHE_NAME).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {
@@ -42,7 +42,7 @@ self.addEventListener('fetch', (event) => {
   // Assets com hash do Vite (/assets/*): cache-first seguro (hash muda a cada build)
   if (url.pathname.startsWith('/assets/')) {
     event.respondWith(
-      caches.match(event.request).then(
+      caches.match(event.request, { cacheName: CACHE_NAME, ignoreVary: true }).then(
         (cached) =>
           cached ||
           fetch(event.request).then((res) => {

@@ -325,7 +325,11 @@ export function SubtitleTrainer({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) return;
+      const target = e.target;
+      if (target instanceof HTMLElement && (
+        target.isContentEditable ||
+        target.closest('input, textarea, select, button, a[href], [role="button"], [role="tab"], [role="slider"], [contenteditable="true"]')
+      )) return;
       if (document.querySelector('.modal-backdrop')) return;
       if (e.key === 't' || e.key === 'T') {
         e.preventDefault();

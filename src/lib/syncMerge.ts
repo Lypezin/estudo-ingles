@@ -474,10 +474,39 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     const rightDelta = metricForBucket(bucket, remoteArchivedRecords(bucket), metric, false);
     const uniqueKeys = Object.keys(mergedArchivedIds).filter((key) => key.startsWith(`${bucket}::`));
     const uniqueRecords = recordsForArchiveKeySet(bucket, uniqueKeys, mergedRecordDeltas, activeRecordsFor(bucket));
-    const uniqueDelta = metricForBucket(bucket, uniqueRecords, metric);
     const leftBase = Math.max(0, (leftValue || 0) - leftDelta);
     const rightBase = Math.max(0, (rightValue || 0) - rightDelta);
     const sharedBase = mergeUnattributedArchiveBase(leftBase, rightBase, relation);
+    let uniqueDelta = metricForBucket(bucket, uniqueRecords, metric);
+    if (bucket === 'exerciseAttempts' && (leftBase > 0 || rightBase > 0)) {
+      // A legacy counter has no IDs, so a newly identified record may already be
+      // inside that counter. Preserve the larger base and add only records whose
+      // timestamps are provably beyond the base summary's last valid attempt.
+      const useLocalBase = leftBase >= rightBase;
+      const baseRollup = useLocalBase ? lr : rr;
+      const baseIds = useLocalBase ? lIds : rIds;
+      const baseKeys = Object.keys(baseIds).filter((key) => key.startsWith('exerciseAttempts::'));
+      const baseRecords = recordsForArchiveKeySet(
+        'exerciseAttempts', baseKeys, baseRollup?.archivedRecordDeltas,
+        useLocalBase ? (local.exerciseAttempts || []) : (remote.exerciseAttempts || [])
+      ) as ExerciseAttempt[];
+      const baseKnownBySkill = new Map<string, number>();
+      for (const attempt of baseRecords) baseKnownBySkill.set(attempt.skillId, (baseKnownBySkill.get(attempt.skillId) || 0) + 1);
+      const summarized = Object.values(baseRollup?.archivedBySkill || {})
+        .reduce((sum, skill) => sum + skill.attempts, 0);
+      const completeSkills = summarized === baseRollup?.archivedAttempts;
+      const safeRecords = uniqueRecords.filter((rawRecord) => {
+        const attempt = rawRecord as ExerciseAttempt;
+        if (baseIds[archiveRecordKey('exerciseAttempts', stableArchiveRecordId('exerciseAttempts', attempt))]) return true;
+        const summary = baseRollup?.archivedBySkill?.[attempt.skillId];
+        const skillResidual = Math.max(0, (summary?.attempts || 0) - (baseKnownBySkill.get(attempt.skillId) || 0));
+        if (completeSkills && skillResidual === 0) return true;
+        const lastValidMs = summary?.lastValidAt ? new Date(summary.lastValidAt).getTime() : Number.NaN;
+        const attemptMs = new Date(attempt.at).getTime();
+        return Number.isFinite(lastValidMs) && Number.isFinite(attemptMs) && attemptMs > lastValidMs;
+      });
+      uniqueDelta = metricForBucket(bucket, safeRecords, metric);
+    }
     return sharedBase + uniqueDelta;
   };
   const activeRecordsFor = (bucket: ArchiveBucket): object[] => {
@@ -565,8 +594,26 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     };
   }
   const allArchivedAttempts = recordsForArchiveKeySet('exerciseAttempts', allAttemptArchiveKeys, mergedRecordDeltas, allActiveAttempts);
-  const archivedAttemptsAreComplete =
-    allAttemptArchiveKeys.length > 0 && allArchivedAttempts.length === allAttemptArchiveKeys.length;
+  const localArchivedAttempts = recordsForArchiveKeySet(
+    'exerciseAttempts', Object.keys(lIds).filter((key) => key.startsWith('exerciseAttempts::')),
+    lr?.archivedRecordDeltas, local.exerciseAttempts || []
+  ) as ExerciseAttempt[];
+  const remoteArchivedAttempts = recordsForArchiveKeySet(
+    'exerciseAttempts', Object.keys(rIds).filter((key) => key.startsWith('exerciseAttempts::')),
+    rr?.archivedRecordDeltas, remote.exerciseAttempts || []
+  ) as ExerciseAttempt[];
+  const hasLegacyAttemptBase = (rollup: HistoricalRollup | undefined, records: ExerciseAttempt[]) => {
+    const counts = new Map<string, number>();
+    for (const attempt of records) counts.set(attempt.skillId, (counts.get(attempt.skillId) || 0) + 1);
+    return (rollup?.archivedAttempts || 0) > records.length ||
+      Object.entries(rollup?.archivedBySkill || {}).some(([skillId, summary]) =>
+        (summary.attempts || 0) > (counts.get(skillId) || 0)
+      );
+  };
+  const archivedAttemptsAreComplete = allAttemptArchiveKeys.length > 0 &&
+    allArchivedAttempts.length === allAttemptArchiveKeys.length &&
+    !hasLegacyAttemptBase(lr, localArchivedAttempts) &&
+    !hasLegacyAttemptBase(rr, remoteArchivedAttempts);
   const allArchivedAttemptsBySkill: Record<string, ExerciseAttempt[]> = {};
   for (const attempt of allArchivedAttempts) (allArchivedAttemptsBySkill[attempt.skillId] ||= []).push(attempt);
   const mergedArchivedSkills: Record<string, ArchivedSkillSummary> = {};
@@ -590,9 +637,19 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
       const remoteScore = (remoteSummary?.attempts || 0) * 1_000_000 + (remoteSummary?.validAttempts || 0) * 1_000 + (remoteSummary?.correct || 0);
       const localIsBase = localScore >= remoteScore;
       const baseSummary = localIsBase ? localSummary : remoteSummary;
-      const additions = localIsBase
+      const candidateAdditions = localIsBase
         ? localOnlyArchivedAttempts.filter((attempt) => attempt.skillId === skillId)
         : remoteOnlyArchivedAttempts.filter((attempt) => attempt.skillId === skillId);
+      const baseRecordsForSkill = (localIsBase ? localArchivedAttempts : remoteArchivedAttempts)
+        .filter((attempt) => attempt.skillId === skillId).length;
+      const hasLegacySkillBase = (baseSummary?.attempts || 0) > baseRecordsForSkill;
+      const baseLastValidMs = baseSummary?.lastValidAt ? new Date(baseSummary.lastValidAt).getTime() : Number.NaN;
+      const additions = hasLegacySkillBase
+        ? candidateAdditions.filter((attempt) => {
+            const attemptMs = new Date(attempt.at).getTime();
+            return Number.isFinite(baseLastValidMs) && Number.isFinite(attemptMs) && attemptMs > baseLastValidMs;
+          })
+        : candidateAdditions;
       mergedArchivedSkills[skillId] = additions.length || baseSummary
         ? extendArchivedSkillSummary(baseSummary, additions)
         : extendArchivedSkillSummary(undefined, allArchivedAttemptsBySkill[skillId] || []);

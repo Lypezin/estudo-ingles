@@ -1,8 +1,18 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { createHash } from 'node:crypto';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), {
+    name: 'offline-assets',
+    apply: 'build',
+    generateBundle(_, bundle) {
+      const assets = Object.keys(bundle).filter(name => /^assets\/.*\.(js|css)$/.test(name)).sort().map(name => '/' + name);
+      const version = createHash('sha256').update(JSON.stringify(assets)).digest('hex').slice(0, 16);
+      this.emitFile({ type: 'asset', fileName: 'offline-assets.js',
+        source: `self.offlineAssets = ${JSON.stringify({ version, assets })};` });
+    }
+  }],
   server: {
     port: 5173
   },

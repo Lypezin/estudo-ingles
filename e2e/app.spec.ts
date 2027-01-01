@@ -387,7 +387,8 @@ test.describe('Inglês 2027 — Suite E2E Comportamental Isolada (Quality Gate)'
 
     for (let i = 0; i < count; i++) {
       await buttons.nth(i).click();
-      await page.waitForTimeout(200);
+      await expect(page.getByText('Carregando módulo…')).toBeHidden();
+      if (i === 5) await expect(page.getByText('Desafio Mensal de Autonomia', { exact: true }).first()).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow).toBeLessThanOrEqual(2);
     }

@@ -248,4 +248,16 @@ describe('Domain audit regressions', () => {
     post.mockResolvedValueOnce(Response.json({ ok: false, conflict: true, rev: 5 }));
     expect(await api.pushPersonalCloud({ rev: 4 } as AppState, 3)).toMatchObject({ conflict: true, rev: 5 });
   });
+
+  it('não interpreta uma resposta sem snapshot como nuvem vazia', async () => {
+    const { post, api } = await device();
+    post.mockResolvedValueOnce(Response.json({ rev: 3, error: 'unavailable' }));
+    await expect(api.pullPersonalCloud()).rejects.toThrow();
+  });
+
+  it('exige a revisão confirmada pelo servidor antes de concluir a gravação', async () => {
+    const { post, api } = await device();
+    post.mockResolvedValueOnce(Response.json({ ok: true }));
+    await expect(api.pushPersonalCloud({ rev: 4 } as AppState, 3)).rejects.toThrow();
+  });
 });
