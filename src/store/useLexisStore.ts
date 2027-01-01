@@ -43,7 +43,7 @@ import {
   mergeAppStates,
   savePreRestoreSafetyBackup
 } from '../lib/syncMerge';
-import { getSavedSupabaseConfig, getSupabaseClient, pullPersonalCloud, pushPersonalCloud } from '../lib/supabase';
+import { syncProjectUrl, hasSyncSession, subscribeSyncAuth, pullPersonalCloud, pushPersonalCloud } from '../lib/supabase';
 import { isoToSaoPauloDay, saoPauloTodayISO } from '../lib/timezone';
 import { downloadTextFile, normalizeWord, plural } from '../lib/utils';
 
@@ -552,7 +552,7 @@ export function hydrateState(input: Partial<AppState>): AppState {
   const activity = syncActivityWithEvents(
     activityBase,
     activityEvents,
-    parsedRollup?.archivedDailyByDate
+    parsedRollup?.archivedDailyByDate, parsedRollup?.archivedRecordDeltas
   );
 
   return {
@@ -636,7 +636,7 @@ function loadLocalStateWithRecovery(): { state: AppState; corruptedRaw: string |
       throw new Error('Estrutura local inválida');
     }
     const { _localReplaceUrl, ...snapshot } = parsed;
-    const replaceUrl = _localReplaceUrl === getSavedSupabaseConfig()?.url ? _localReplaceUrl : undefined;
+    const replaceUrl = _localReplaceUrl === syncProjectUrl() ? _localReplaceUrl : undefined;
     return { state: hydrateState(snapshot), corruptedRaw: null, replaceUrl };
   } catch {
     try {
@@ -694,7 +694,7 @@ function flushActiveTimerSegment(s: AppState, now = new Date()): { events: Study
 
   return {
     events,
-    activity: syncActivityWithEvents(s.activity, events, s.historicalRollup?.archivedDailyByDate),
+    activity: syncActivityWithEvents(s.activity, events, s.historicalRollup?.archivedDailyByDate, s.historicalRollup?.archivedRecordDeltas),
     trackedSec
   };
 }
@@ -755,7 +755,7 @@ export function useLexisStore() {
   const [hasSafetyBackup, setHasSafetyBackup] = useState<boolean>(() => Boolean(loadPreRestoreSafetyBackup()));
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
-    return getSupabaseClient() ? 'connecting' : 'local';
+    return hasSyncSession() ? 'connecting' : 'local';
   });
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -837,7 +837,7 @@ export function useLexisStore() {
       readyForPush.current = true;
       return;
     }
-    const ctx = getSupabaseClient();
+    const ctx = hasSyncSession();
     if (!ctx) {
       setSyncStatus('local');
       readyForPush.current = true;
@@ -870,7 +870,14 @@ export function useLexisStore() {
   }, [notify]);
 
   useEffect(() => {
-    syncFromCloud(true);
+    let previous: boolean | undefined;
+    const unsubscribe = subscribeSyncAuth((connected) => {
+      if (connected === previous) return;
+      previous = connected;
+      if (pushTimer.current) window.clearTimeout(pushTimer.current);
+      if (connected) void syncFromCloud(false);
+      else setSyncStatus('local');
+    });
     const onVis = () => {
       if (document.visibilityState === 'visible') {
         void syncFromCloud(true);
@@ -908,7 +915,7 @@ export function useLexisStore() {
         setState(snapshot);
         try {
           persistLocal(snapshot);
-          if (getSupabaseClient()) localStorage.setItem(PENDING_SYNC_KEY, '1');
+          if (hasSyncSession()) localStorage.setItem(PENDING_SYNC_KEY, '1');
         } catch {
           // ignore
         }
@@ -928,6 +935,7 @@ export function useLexisStore() {
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     return () => {
+      unsubscribe();
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('beforeunload', onPageHide);
@@ -968,7 +976,7 @@ export function useLexisStore() {
       skipPushForStateRef.current = null;
       return;
     }
-    if (!readyForPush.current || !getSupabaseClient()) return;
+    if (!readyForPush.current || !hasSyncSession()) return;
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       try {
@@ -1067,8 +1075,8 @@ export function useLexisStore() {
   }, []);
 
   const replaceCloudSnapshot = useCallback(async () => {
-    if (!getSupabaseClient()) return;
-    replaceUrl.current = getSavedSupabaseConfig()?.url;
+    if (!hasSyncSession()) return;
+    replaceUrl.current = syncProjectUrl() ?? undefined;
     if (pushTimer.current) window.clearTimeout(pushTimer.current);
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setSyncStatus('offline');
@@ -1215,7 +1223,7 @@ export function useLexisStore() {
             sessionRecords: nextRecords,
             activityEvents: nextEvents,
             historicalRollup: archivedMutation.historicalRollup,
-            activity: syncActivityWithEvents(nextActivity, nextEvents, archivedMutation.historicalRollup?.archivedDailyByDate)
+            activity: syncActivityWithEvents(nextActivity, nextEvents, archivedMutation.historicalRollup?.archivedDailyByDate, archivedMutation.historicalRollup?.archivedRecordDeltas)
           };
         }
 
@@ -1283,7 +1291,7 @@ export function useLexisStore() {
         const syncedActivity = syncActivityWithEvents(
           bumpActivity(flushed.activity, { plannedMin }, creditedDay),
           nextEvents,
-          s.historicalRollup?.archivedDailyByDate
+          s.historicalRollup?.archivedDailyByDate, s.historicalRollup?.archivedRecordDeltas
         );
         return {
           ...s,
@@ -1337,7 +1345,7 @@ export function useLexisStore() {
           ...s,
           activityEvents: nextEvents,
           sessionTrackedSec: nextTrackedSec,
-          activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
+          activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate, s.historicalRollup?.archivedRecordDeltas)
         };
       });
       notify('Registro de estudo atualizado.');
@@ -1363,7 +1371,7 @@ export function useLexisStore() {
           ...s,
           activityEvents: nextEvents,
           sessionTrackedSec: nextTrackedSec,
-          activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
+          activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate, s.historicalRollup?.archivedRecordDeltas)
         };
       });
       notify('Registro removido do histórico.');
@@ -1396,7 +1404,7 @@ export function useLexisStore() {
         return {
           ...s,
           activityEvents: nextEvents,
-          activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
+          activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate, s.historicalRollup?.archivedRecordDeltas)
         };
       });
       notify(`+${min} min registrados (${ev.label}).`);
@@ -1472,7 +1480,7 @@ export function useLexisStore() {
       return {
         ...s,
         activityEvents: nextEvents,
-        activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
+        activity: syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate, s.historicalRollup?.archivedRecordDeltas)
       };
     });
     notify(`+${minutes} min de imersão (${label}) registrados.`);
@@ -2054,7 +2062,7 @@ export function useLexisStore() {
           },
           activityEvents: nextEvents,
           activity: newEvents.length
-            ? syncActivityWithEvents(withWords, nextEvents, s.historicalRollup?.archivedDailyByDate)
+            ? syncActivityWithEvents(withWords, nextEvents, s.historicalRollup?.archivedDailyByDate, s.historicalRollup?.archivedRecordDeltas)
             : withWords
         };
       });
@@ -2171,7 +2179,7 @@ export function useLexisStore() {
           subtitleHistory: [entry, ...(s.subtitleHistory || [])],
           activityEvents: nextEvents,
           activity: newEvents.length
-            ? syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
+            ? syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate, s.historicalRollup?.archivedRecordDeltas)
             : s.activity
         };
       });
@@ -2229,7 +2237,7 @@ export function useLexisStore() {
           listeningHistory: [entry, ...(s.listeningHistory || [])],
           activityEvents: nextEvents,
           activity: newEvents.length
-            ? syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate)
+            ? syncActivityWithEvents(s.activity, nextEvents, s.historicalRollup?.archivedDailyByDate, s.historicalRollup?.archivedRecordDeltas)
             : s.activity
         };
       });
@@ -2393,7 +2401,7 @@ export function useLexisStore() {
           immersionLog: nextLog,
           activityEvents: nextEvents,
           historicalRollup: nextRollup,
-          activity: syncActivityWithEvents(s.activity, nextEvents, nextRollup?.archivedDailyByDate)
+          activity: syncActivityWithEvents(s.activity, nextEvents, nextRollup?.archivedDailyByDate, nextRollup?.archivedRecordDeltas)
         };
       });
       if (archivedPatches.length) void patchArchivedRecords('activityEvents', archivedPatches);
@@ -2423,7 +2431,7 @@ export function useLexisStore() {
         deletedImmersionIds: Array.from(new Set([...(s.deletedImmersionIds || []), id])),
         activityEvents: nextEvents,
         historicalRollup: archivedMutation.historicalRollup,
-        activity: syncActivityWithEvents(s.activity, nextEvents, archivedMutation.historicalRollup?.archivedDailyByDate)
+        activity: syncActivityWithEvents(s.activity, nextEvents, archivedMutation.historicalRollup?.archivedDailyByDate, archivedMutation.historicalRollup?.archivedRecordDeltas)
       };
     });
     if (archivedPatches.length) void patchArchivedRecords('activityEvents', archivedPatches);

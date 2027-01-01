@@ -3,6 +3,8 @@
 **Baseline original:** commit `ae286bb` · **Auditoria forense externa:** `d2ba2d5` · **Entrega Final Validada (Master Spec Final):** Schema `v7` · **Revisão de bugs cross-cutting:** 120/120 Vitest + 8/8 Playwright E2E · **PWA atual:** v12
 **Repositório:** https://github.com/Lypezin/estudo-ingles · **Matriz forense detalhada:** [FORENSIC_AUDIT_FINAL.md](FORENSIC_AUDIT_FINAL.md)
 
+**Acesso atual à sincronização:** link privado por token, com cookie `HttpOnly` servido por `api/sync.js`; não usa login nem email. `SYNC_LINK_TOKEN` e `SYNC_SECRET` ficam somente na Vercel, e a migration 003 protege gravações concorrentes com CAS.
+
 ---
 
 ## 0. Status Atual Pós-Execução (Master Spec Final — P0 + P1 + P2 + P3 Concluídos)

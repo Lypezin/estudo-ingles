@@ -13,7 +13,7 @@ import type {
   SubtitleHistoryEntry
 } from '../types';
 import type { ArchiveBucket } from './localDb';
-import { computeDailyEffortSeconds, syncActivityWithEvents } from './activityLedger';
+import { combineDailyEffort, syncActivityWithEvents } from './activityLedger';
 import { isoToSaoPauloDay } from './timezone';
 
 export interface ArchivalLimits {
@@ -318,49 +318,21 @@ export function applyConfirmedArchival(
     switch (batch.bucket) {
       case 'activityEvents': {
         const archivedEvs = freshRecords as unknown as StudyActivityEvent[];
-        const dailySeconds = computeDailyEffortSeconds(archivedEvs);
+        const dailySeconds = combineDailyEffort(archivedEvs, archivedDailyByDate, archivedRecordDeltas, freshIds);
         for (const [day, effort] of Object.entries(dailySeconds)) {
-          const brk = {
+          const cur = archivedDailyByDate[day];
+          const studyMin = Math.round(effort.studySec / 60);
+          const immersionMin = Math.round(effort.immersionSec / 60);
+          archivedDailyByDate[day] = {
+            ...effort,
             timedMin: Math.round(effort.timedSec / 60),
             manualMin: Math.round(effort.manualSec / 60),
             independentMin: Math.round(effort.independentSec / 60),
-            immersionMin: Math.round(effort.immersionSec / 60),
-            plannedMin: effort.plannedMin,
-            studyMin: Math.round(effort.studySec / 60)
+            immersionMin,
+            studyMin
           };
-          const cur = archivedDailyByDate[day] || {
-            timedMin: 0,
-            manualMin: 0,
-            independentMin: 0,
-            immersionMin: 0,
-            plannedMin: 0,
-            studyMin: 0
-          };
-          const curTimedSec = cur.timedSec ?? cur.timedMin * 60;
-          const curManualSec = cur.manualSec ?? cur.manualMin * 60;
-          const curIndependentSec = cur.independentSec ?? cur.independentMin * 60;
-          const curImmersionSec = cur.immersionSec ?? cur.immersionMin * 60;
-          const curStudySec = cur.studySec ?? cur.studyMin * 60;
-          const nextTimedSec = curTimedSec + effort.timedSec;
-          const nextManualSec = curManualSec + effort.manualSec;
-          const nextIndependentSec = curIndependentSec + effort.independentSec;
-          const nextImmersionSec = curImmersionSec + effort.immersionSec;
-          const nextStudySec = curStudySec + effort.studySec;
-          archivedDailyByDate[day] = {
-            timedMin: Math.round(nextTimedSec / 60),
-            manualMin: Math.round(nextManualSec / 60),
-            independentMin: Math.round(nextIndependentSec / 60),
-            immersionMin: Math.round(nextImmersionSec / 60),
-            plannedMin: cur.plannedMin + brk.plannedMin,
-            studyMin: Math.round(nextStudySec / 60),
-            timedSec: nextTimedSec,
-            manualSec: nextManualSec,
-            independentSec: nextIndependentSec,
-            immersionSec: nextImmersionSec,
-            studySec: nextStudySec
-          };
-          rollup.archivedStudyMin += Math.round(nextStudySec / 60) - Math.round(curStudySec / 60);
-          rollup.archivedImmersionMin += Math.round(nextImmersionSec / 60) - Math.round(curImmersionSec / 60);
+          rollup.archivedStudyMin += studyMin - (cur?.studyMin ?? 0);
+          rollup.archivedImmersionMin += immersionMin - (cur?.immersionMin ?? 0);
         }
         for (const ev of archivedEvs) {
           if (!ev.deleted) rollup.archivedEvents++;
@@ -371,7 +343,7 @@ export function applyConfirmedArchival(
         next = {
           ...next,
           activityEvents: remainingEvents,
-          activity: syncActivityWithEvents(next.activity, remainingEvents, archivedDailyByDate)
+          activity: syncActivityWithEvents(next.activity, remainingEvents, archivedDailyByDate, archivedRecordDeltas)
         };
         break;
       }

@@ -45,6 +45,8 @@ Checklist objetivo de verificação final antes do início oficial dos estudos e
 ## 4. Deploy & Operação na Vercel
 
 - [x] Push realizado em `https://github.com/Lypezin/estudo-ingles` (`main`).
-- [x] Variáveis públicas da Vercel (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`); `VITE_SYNC_SECRET` não é mais lido nem deve ser publicado. O segredo pessoal fica no armazenamento local do navegador.
-- [x] Settings oferece campos para URL, anon key e segredo pessoal via `saveSupabaseConfig`; o segredo pessoal fica no armazenamento local de cada navegador.
+- [x] Vercel publica `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`; mantém `SYNC_LINK_TOKEN` e `SYNC_SECRET` somente no servidor. O endpoint `api/sync.js` autoriza o link privado e guarda o segredo das RPCs fora do bundle do browser.
+- [x] Link `https://dominio/#sync=TOKEN` usa token aleatório de 64 caracteres hexadecimais, trocado por cookie `HttpOnly`, `Secure`, `SameSite=Lax` por 365 dias; **Configurações → Desconectar sincronização** remove a autorização local. Não há login por email.
+- [x] `supabase/migrations/003_atomic_cas_sync.sql` aplicada; ela acrescenta `rev` e compare-and-swap preservando payload e hash de segredo existentes.
+- [x] Rotação: revogar link exposto trocando `SYNC_LINK_TOKEN`; para `SYNC_SECRET`, atualizar a variável Vercel e somente `secret_hash` da linha existente no Supabase, mantendo `payload` e `rev`.
 - [x] Compatibilidade retroativa garantida: backups e estados `v1`–`v6` migram automaticamente para `v7` preservando 100% do progresso existente.

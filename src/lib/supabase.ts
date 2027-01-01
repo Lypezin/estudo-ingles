@@ -1,28 +1,7 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { AppState } from '../types';
 import type { CloudPullResult, CloudPushResult } from './syncController';
 
 const CONFIG_KEY = 'lexis2027_sb_personal_cfg';
-
-export function normalizeSupabaseUrl(value: unknown): string | null {
-  if (typeof value !== 'string' || !value.trim()) return null;
-  try {
-    const parsed = new URL(value.trim());
-    const isLocalHost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]' || parsed.hostname === '::1';
-    if ((parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocalHost)) ||
-        !parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash ||
-        (parsed.pathname !== '/' && parsed.pathname !== '')) return null;
-    return parsed.origin;
-  } catch {
-    return null;
-  }
-}
-
-export function sameSupabaseUrl(left: unknown, right: unknown): boolean {
-  const normalizedLeft = normalizeSupabaseUrl(left);
-  const normalizedRight = normalizeSupabaseUrl(right);
-  return Boolean(normalizedLeft && normalizedRight && normalizedLeft === normalizedRight);
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -37,85 +16,86 @@ function validUpdatedAt(value: unknown): value is string | null | undefined {
     (typeof value === 'string' && Number.isFinite(new Date(value).getTime()));
 }
 
-export interface SupabaseConfig {
-  url: string;
-  anonKey: string;
-  syncSecret: string;
-}
+const DEVICE = 'ingles2027_connected';
+const listeners = new Set<(connected: boolean) => void>();
+let connected = false;
+let initialized = false;
+let epoch = 0;
+export const hasSyncSession = () => connected;
+export const syncProjectUrl = () => import.meta.env.VITE_SUPABASE_URL?.trim() || window.location.origin;
 
-export function getSavedSupabaseConfig(): SupabaseConfig | null {
-  const envUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim();
-  const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
-  let saved: Partial<SupabaseConfig> = {};
+function publish(value: boolean) {
+  if (connected !== value) epoch++;
+  connected = value;
   try {
-    const raw = localStorage.getItem(CONFIG_KEY);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const value = parsed as Record<string, unknown>;
-        saved = {
-          url: typeof value.url === 'string' ? value.url.trim() : undefined,
-          anonKey: typeof value.anonKey === 'string' ? value.anonKey.trim() : undefined,
-          syncSecret: typeof value.syncSecret === 'string' ? value.syncSecret.trim() : undefined
-        };
-      }
-    }
+    if (value) {
+      localStorage.setItem(DEVICE, '1');
+      localStorage.removeItem(CONFIG_KEY);
+    } else localStorage.removeItem(DEVICE);
+  } catch { /* Cookie remains authoritative. */ }
+  listeners.forEach(listener => listener(value));
+}
+
+async function request(body: object) {
+  const response = await fetch('/api/sync', {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+    headers: { 'X-Lexis-Sync': '1', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const result: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    if (response.status === 401) publish(false);
+    throw new Error(isRecord(result) && typeof result.error === 'string' ? result.error : 'Sincronização indisponível.');
+  }
+  return result;
+}
+
+async function initialize() {
+  const token = new URLSearchParams(window.location.hash.slice(1)).get('sync');
+  let remembered = false;
+  try { remembered = localStorage.getItem(DEVICE) === '1'; } catch { /* optional */ }
+  if (!token && !remembered && !import.meta.env.PROD) return publish(false);
+  try {
+    if (token) await request({ action: 'connect', token });
+    const session = await request({ action: 'session' });
+    if (!isRecord(session) || typeof session.connected !== 'boolean') throw new Error('Sessão inválida');
+    if (token && !session.connected) throw new Error('Cookie indisponível');
+    if (token) history.replaceState(history.state, '', location.pathname + location.search);
+    publish(session.connected);
   } catch {
-    // ignore
+    if (token) window.alert('Falha ao conectar. Confira o link privado e a conexão e recarregue a página.');
+    publish(remembered);
   }
-
-  // URL and anon key are public application config. The sync secret is a
-  // per-user credential and must only ever come from local storage.
-  const selectedUrl = envUrl || saved.url;
-  const url = normalizeSupabaseUrl(selectedUrl);
-  const anonKey = envKey || saved.anonKey;
-  const syncSecret = saved.syncSecret;
-  if (!url || !anonKey || !syncSecret) return null;
-  // A locally saved sync secret is bound to the URL where it was entered.
-  // Never forward it if a build-time URL points at another host.
-  if (envUrl && (!saved.url || !sameSupabaseUrl(envUrl, saved.url))) return null;
-  return { url, anonKey, syncSecret };
 }
 
-export function saveSupabaseConfig(config: SupabaseConfig): void {
-  const normalized = {
-    url: normalizeSupabaseUrl(config.url) || '',
-    anonKey: typeof config.anonKey === 'string' ? config.anonKey.trim() : '',
-    syncSecret: typeof config.syncSecret === 'string' ? config.syncSecret.trim() : ''
-  };
-  if (!normalized.url || !normalized.anonKey || !normalized.syncSecret) {
-    throw new Error('Informe uma URL Supabase HTTPS válida, a chave pública anon e o segredo pessoal de sincronização.');
+export function subscribeSyncAuth(listener: (connected: boolean) => void) {
+  listeners.add(listener);
+  listener(connected);
+  if (!initialized) {
+    initialized = true;
+    void initialize();
+    window.addEventListener('hashchange', () => {
+      if (location.hash.startsWith('#sync=')) void initialize();
+    });
   }
-  localStorage.setItem(CONFIG_KEY, JSON.stringify(normalized));
+  return () => { listeners.delete(listener); };
 }
 
-let cachedClient: SupabaseClient | null = null;
-let cachedClientConfig = '';
+export async function signOutSync() {
+  await request({ action: 'disconnect' });
+  publish(false);
+}
 
-export function getSupabaseClient(): { client: SupabaseClient; secret: string } | null {
-  const cfg = getSavedSupabaseConfig();
-  if (!cfg) return null;
-  const clientConfig = `${cfg.url}\n${cfg.anonKey}`;
-  if (!cachedClient || cachedClientConfig !== clientConfig) {
-    try {
-      cachedClient = createClient(cfg.url, cfg.anonKey, {
-        auth: { persistSession: false, autoRefreshToken: false }
-      });
-      cachedClientConfig = clientConfig;
-    } catch {
-      cachedClient = null;
-      cachedClientConfig = '';
-      return null;
-    }
-  }
-  return { client: cachedClient, secret: cfg.syncSecret };
+async function syncRequest(body: object) {
+  const start = epoch;
+  if (!connected) throw new Error('Abra seu link privado para sincronizar.');
+  const result = await request(body);
+  if (epoch !== start) throw new Error('Dispositivo desconectado.');
+  return result;
 }
 
 export async function pullPersonalCloud(): Promise<CloudPullResult> {
-  const ctx = getSupabaseClient();
-  if (!ctx) throw new Error('not_configured');
-  const { data, error } = await ctx.client.rpc('lexis_pull', { p_secret: ctx.secret });
-  if (error) throw error;
+  const data = await syncRequest({ action: 'pull' });
   if (!isRecord(data)) throw new Error('Resposta inválida do Supabase ao ler a sincronização.');
   const row = data;
   const payload = row.payload;
@@ -139,34 +119,10 @@ export async function pullPersonalCloud(): Promise<CloudPullResult> {
   };
 }
 
-export async function pushPersonalCloud(state: AppState, expectedRev?: number): Promise<CloudPushResult> {
-  const ctx = getSupabaseClient();
-  if (!ctx) throw new Error('not_configured');
-  if (expectedRev !== undefined && !validRevision(expectedRev)) {
-    throw new Error('Revisão esperada inválida; sincronização cancelada.');
-  }
-
-  const updatedAt = state.updatedAt || new Date().toISOString();
-  const args: Record<string, unknown> = {
-    p_secret: ctx.secret,
-    p_payload: state,
-    p_updated_at: updatedAt
-  };
-  if (expectedRev !== undefined) {
-    args.p_expected_rev = expectedRev;
-  }
-
-  const { data, error } = await ctx.client.rpc('lexis_push', args);
-
-  if (error && 'p_expected_rev' in args &&
-      (error.code === 'PGRST202' || /lexis_push|p_expected_rev/i.test(error.message || ''))) {
-    throw new Error(
-      'A sincronização segura precisa da migration 003_atomic_cas_sync.sql no Supabase. Aplique a migration e tente novamente.'
-    );
-  }
-
-  if (error) throw error;
-
+export async function pushPersonalCloud(state: AppState, expectedRev: number): Promise<CloudPushResult> {
+  if (!validRevision(expectedRev)) throw new Error('Revisão esperada inválida.');
+  const updatedAt = state.updatedAt;
+  const data = await syncRequest({ action: 'push', state, expectedRev });
   if (!isRecord(data)) throw new Error('Resposta inválida do Supabase ao gravar a sincronização.');
   const res = data;
 

@@ -1,6 +1,6 @@
 # Inglês 2027 — Plataforma Pessoal de Compreensão Receptiva (A1 → C1)
 
-Plataforma web (PWA) pessoal 100% voltada à **compreensão receptiva em inglês** — jogos (RPGs, menus, itens, missões, patch notes), filmes e séries com legendas em inglês, compreensão auditiva, livros/artigos e documentação técnica de Engenharia de Software & Análise de Dados — sem exigência de conversação, gravação de voz ou redação, com sincronização multi-dispositivo via Supabase (sem tela de login) e funcionamento offline-first.
+Plataforma web (PWA) pessoal 100% voltada à **compreensão receptiva em inglês** — jogos (RPGs, menus, itens, missões, patch notes), filmes e séries com legendas em inglês, compreensão auditiva, livros/artigos e documentação técnica de Engenharia de Software & Análise de Dados — sem exigência de conversação, gravação de voz ou redação, com sincronização multi-dispositivo protegida por link privado e funcionamento offline-first.
 
 - **Cronograma:** `01/01/2027` a `31/12/2027` (313 sessões de segunda a sábado · 52 domingos livres · 12 avaliações mensais + 4 trimestrais + Avaliação Final, com Formulário A e Formulário B 100% inéditos)
 - **Aplicação:** https://estudo-ingles-five.vercel.app/
@@ -46,7 +46,21 @@ npm run preview
 
 ### Publicação na Vercel
 
-- Build: `npm run build` · Saída: `dist`
-- Variáveis públicas opcionais preservadas em **Settings → Environment Variables**: `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`. O segredo pessoal de sincronização nunca deve ser configurado como variável `VITE_*`; ele fica apenas no armazenamento local de cada navegador.
+- Build: `npm run build` · Saída: `dist` · endpoint: `api/sync.js`
+- Variáveis públicas de build: `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`. Variáveis **somente do servidor Vercel**: `SYNC_LINK_TOKEN` e `SYNC_SECRET`; nunca use prefixo `VITE_` nelas. `SYNC_LINK_TOKEN` é aleatório, com 64 caracteres hexadecimais (32 bytes). `SYNC_SECRET` é enviado às RPCs apenas pelo endpoint.
+- A sincronização usa link privado `https://dominio/#sync=TOKEN`, sem conta nem email. Ao validar o token, o endpoint grava um cookie `HttpOnly`, `Secure`, `SameSite=Lax`, válido por 365 dias. O fragmento é removido da URL após a validação; o cookie pode ser removido em **Configurações → Desconectar sincronização**. Gere e compartilhe o link por canal privado.
 - Compatibilidade retroativa total: o schema `v7` preserva o payload JSONB atual (`lexis_pull` / `lexis_push`) e migra estados `v1`–`v6` automaticamente sem perda de dados.
 - **Concorrência CAS atômica no Supabase:** aplique `supabase/migrations/003_atomic_cas_sync.sql` no SQL Editor do projeto Supabase para ativar verificação atômica de `expected_rev` no servidor. Sem essa migration, a sincronização para com uma mensagem explícita; o cliente nunca recorre à RPC antiga não atômica da migration 002.
+
+#### Rotação de credenciais
+
+- Se o link privado for exposto, gere outro `SYNC_LINK_TOKEN` de 64 caracteres hexadecimais no servidor e faça deploy. Links/cookies antigos deixam de autorizar; distribua o link novo em canal privado. Isso não altera o payload Supabase.
+- Se `SYNC_SECRET` for exposto, gere um segredo novo e atualize a variável somente servidor na Vercel. No SQL Editor do Supabase, atualize **apenas** o hash da linha existente, mantendo `payload` e `rev`:
+
+```sql
+update public.lexis_personal_sync
+set secret_hash = encode(digest('COLE_AQUI_O_NOVO_SYNC_SECRET', 'sha256'), 'hex')
+where workspace_id = 'luiz-2027';
+```
+
+  Substitua o texto de exemplo pelo mesmo segredo configurado na Vercel; não o salve no repositório. A migration 003 preserva a tabela e acrescenta o CAS, então não recrie nem apague a linha para rotacionar. Depois, confirme o sync com o link privado vigente.

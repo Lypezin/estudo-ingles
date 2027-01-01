@@ -5,6 +5,8 @@ Baseline auditada: `d2ba2d5` (`feat: add practical step-by-step usage guide tab 
 Repositório: `https://github.com/Lypezin/estudo-ingles`  
 Aplicação: `https://estudo-ingles-five.vercel.app/`
 
+**Acesso atual à sincronização:** o cliente usa link privado `/#sync=TOKEN` e cookie `HttpOnly`; não há autenticação por email. O endpoint Vercel mantém `SYNC_LINK_TOKEN` e `SYNC_SECRET` no servidor e chama as RPCs protegidas pela migration 003.
+
 ---
 
 ## 1. Comparativo de Verificação (Baseline vs. Entrega Final)

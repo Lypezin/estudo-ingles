@@ -36,7 +36,7 @@ import {
 } from '../lib/localDb';
 import type { ParsedEpubBook } from '../lib/epubParser';
 import { downloadTextFile, speakEnglish } from '../lib/utils';
-import { getSavedSupabaseConfig, sameSupabaseUrl, saveSupabaseConfig } from '../lib/supabase';
+import { signOutSync, subscribeSyncAuth } from '../lib/supabase';
 
 interface Props {
   open: boolean;
@@ -92,13 +92,15 @@ export function SettingsModal({
     archivedRecordsCount: 0
   });
   const [loadingStorage, setLoadingStorage] = useState(false);
-  const envSupabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
-  const envSupabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
-  const savedSyncConfig = getSavedSupabaseConfig();
-  const [syncUrl, setSyncUrl] = useState(() => savedSyncConfig?.url || envSupabaseUrl);
-  const [syncAnonKey, setSyncAnonKey] = useState(() => savedSyncConfig?.anonKey || envSupabaseAnonKey);
-  const [syncSecret, setSyncSecret] = useState('');
-  const [hasSavedSyncSecret, setHasSavedSyncSecret] = useState(() => Boolean(savedSyncConfig?.syncSecret));
+  const [syncConnected, setSyncConnected] = useState(false);
+  const [syncAuthBusy, setSyncAuthBusy] = useState(false);
+  const [syncAuthFeedback, setSyncAuthFeedback] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    setSyncAuthFeedback('');
+    return subscribeSyncAuth((connected) => setSyncConnected(connected));
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -220,18 +222,17 @@ export function SettingsModal({
     onNotify('Cache offline de dicionário e traduções limpo. Seu progresso permanece intacto.');
   };
 
-  const handleSaveSyncConfig = () => {
-    if (syncStatus === 'syncing' || syncStatus === 'connecting') return;
-    const existing = getSavedSupabaseConfig();
-    const secret = syncSecret.trim() || (existing && sameSupabaseUrl(existing.url, syncUrl) ? existing.syncSecret : '');
+  const handleDisconnectSync = async () => {
+    if (syncAuthBusy) return;
+    setSyncAuthBusy(true);
+    setSyncAuthFeedback('');
     try {
-      saveSupabaseConfig({ url: syncUrl, anonKey: syncAnonKey, syncSecret: secret });
-      setSyncSecret('');
-      setHasSavedSyncSecret(true);
-      onNotify('Conexão salva neste dispositivo. Iniciando sincronização.');
-      onSyncNow();
+      await signOutSync();
+      setSyncAuthFeedback('Você saiu da sincronização neste dispositivo.');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Não foi possível salvar a conexão.');
+      setSyncAuthFeedback(err instanceof Error ? err.message : 'Não foi possível sair da sincronização.');
+    } finally {
+      setSyncAuthBusy(false);
     }
   };
 
@@ -506,28 +507,27 @@ export function SettingsModal({
             </div>
 
             <div style={{ padding: 12, marginBottom: 12, border: '1px solid var(--line)', borderRadius: 'var(--radius-md)', background: 'var(--surface)' }}>
-              <strong style={{ fontSize: 13 }}>Conexão privada neste dispositivo</strong>
+              <strong style={{ fontSize: 13 }}>Sincronização entre dispositivos</strong>
               <p style={{ margin: '4px 0 10px', fontSize: 12, color: 'var(--ink-soft)' }}>
-                URL e chave anon são públicas. O segredo pessoal fica somente no armazenamento deste navegador e não deve ser configurado como variável Vite pública.
-                {hasSavedSyncSecret ? ' Um segredo já está salvo; deixe o campo vazio para mantê-lo.' : ''}
+                A sincronização é automática depois que este navegador é conectado.
               </p>
-              <div className="grid-even" style={{ marginBottom: 8 }}>
-                <label className="field" style={{ marginBottom: 0 }}>
-                  <span>URL do projeto Supabase</span>
-                  <input className="input" type="url" autoComplete="url" value={syncUrl} readOnly={Boolean(envSupabaseUrl)} onChange={(e) => setSyncUrl(e.target.value)} placeholder="https://seu-projeto.supabase.co" />
-                </label>
-                <label className="field" style={{ marginBottom: 0 }}>
-                  <span>Chave pública anon</span>
-                  <input className="input" type="text" autoComplete="off" value={syncAnonKey} readOnly={Boolean(envSupabaseAnonKey)} onChange={(e) => setSyncAnonKey(e.target.value)} placeholder="eyJ..." />
-                </label>
-                <label className="field" style={{ marginBottom: 0 }}>
-                  <span>Segredo pessoal de sincronização</span>
-                  <input className="input" type="password" autoComplete="new-password" value={syncSecret} onChange={(e) => setSyncSecret(e.target.value)} placeholder={hasSavedSyncSecret ? 'Salvo neste dispositivo' : 'Digite o segredo pessoal'} />
-                </label>
-              </div>
-              <button className="btn btn-soft btn-sm" onClick={handleSaveSyncConfig} disabled={syncStatus === 'syncing' || syncStatus === 'connecting'}>
-                <ShieldCheck size={13} /> Salvar conexão neste dispositivo
-              </button>
+              {syncConnected ? (
+                <div className="row-gap" style={{ alignItems: 'center' }}>
+                  <span style={{ fontSize: 13 }}>Conectado neste navegador</span>
+                  <button className="btn btn-soft btn-sm" onClick={() => void handleDisconnectSync()} disabled={syncAuthBusy}>
+                    {syncAuthBusy ? 'Desconectando…' : 'Desconectar'}
+                  </button>
+                </div>
+              ) : (
+                <p role="status" style={{ margin: 0, fontSize: 12, color: 'var(--ink-muted)' }}>
+                  Abra seu link privado de conexão uma vez neste navegador. Depois, volte a esta tela para confirmar o estado conectado.
+                </p>
+              )}
+              {syncAuthFeedback && (
+                <p role="status" aria-live="polite" style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--ink-soft)' }}>
+                  {syncAuthFeedback}
+                </p>
+              )}
             </div>
 
             <div className="row-gap" style={{ marginBottom: 12 }}>

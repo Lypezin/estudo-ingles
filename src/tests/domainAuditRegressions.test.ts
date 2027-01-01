@@ -1,20 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppState, ExerciseAttempt, SRSCard, StudyActivityEvent } from '../types';
 
-const { createClientMock, rpcMock } = vi.hoisted(() => ({
-  createClientMock: vi.fn(),
-  rpcMock: vi.fn()
-}));
-
-vi.mock('@supabase/supabase-js', () => ({
-  createClient: createClientMock
-}));
-
 import { evaluateSkillProgress } from '../lib/adaptive';
 import { computeDailyEffortSeconds } from '../lib/activityLedger';
 import { splitActiveSegmentsBySaoPauloDay, sumActiveSegmentsSec } from '../lib/activeTimerSegments';
 import { isCardDue, getOverduePriority } from '../lib/fsrs';
-import { getSavedSupabaseConfig, getSupabaseClient, pullPersonalCloud, pushPersonalCloud, saveSupabaseConfig } from '../lib/supabase';
 import { lookupEnglishWord, translateEnglishText } from '../lib/utils';
 import { SKILL_TREE } from '../data/skills';
 
@@ -37,8 +27,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  createClientMock.mockReset();
-  rpcMock.mockReset();
 });
 
 describe('Domain audit regressions', () => {
@@ -207,83 +195,57 @@ describe('Domain audit regressions', () => {
     expect(segments.reduce((sum, segment) => sum + segment.durationSec, 0)).toBe(20 * 86400);
   });
 
-  it('segredo Supabase vem só do storage local e aceita URL/chave públicas do env', () => {
+  async function device() {
+    vi.resetModules();
     const storage = new MemoryStorage();
+    storage.setItem(CONFIG_KEY, 'old-secret');
     vi.stubGlobal('localStorage', storage);
-    vi.stubEnv('VITE_SUPABASE_URL', 'https://public-env.supabase.co');
-    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'public-anon-env');
-    vi.stubEnv('VITE_SYNC_SECRET', 'must-not-be-used');
-    saveSupabaseConfig({
-      url: 'https://public-env.supabase.co',
-      anonKey: 'saved-public-key',
-      syncSecret: 'local-only-secret'
-    });
+    vi.stubGlobal('window', { location: { hash: '#sync=test-link' }, addEventListener: vi.fn() });
+    vi.stubGlobal('location', { pathname: '/', search: '' });
+    vi.stubGlobal('history', { replaceState: vi.fn() });
+    const post = vi.fn().mockResolvedValueOnce(Response.json({ connected: true }))
+      .mockResolvedValueOnce(Response.json({ connected: true }));
+    vi.stubGlobal('fetch', post);
+    const api = await import('../lib/supabase');
+    await new Promise<void>(resolve => api.subscribeSyncAuth(value => { if (value) resolve(); }));
+    return { api, post, storage };
+  }
 
-    expect(getSavedSupabaseConfig()).toEqual({
-      url: 'https://public-env.supabase.co',
-      anonKey: 'public-anon-env',
-      syncSecret: 'local-only-secret'
-    });
-    expect(JSON.parse(storage.getItem(CONFIG_KEY) || '{}')).toEqual({
-      url: 'https://public-env.supabase.co',
-      anonKey: 'saved-public-key',
-      syncSecret: 'local-only-secret'
-    });
+  it('ativa pelo fragmento e limpa a URL e o segredo antigo', async () => {
+    const { post, storage } = await device();
+    expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ action: 'connect', token: 'test-link' });
+    expect(history.replaceState).toHaveBeenCalledWith(undefined, '', '/');
+    expect(storage.getItem(CONFIG_KEY)).toBeNull();
   });
 
-  it('recusa URL inválida e não encaminha segredo local para um host Supabase diferente do configurado', () => {
-    const storage = new MemoryStorage();
-    vi.stubGlobal('localStorage', storage);
-    expect(() => saveSupabaseConfig({ url: 'javascript:alert(1)', anonKey: 'public-anon', syncSecret: 'local-secret' }))
-      .toThrow(/URL Supabase HTTPS válida/i);
-    saveSupabaseConfig({ url: 'https://saved.supabase.co', anonKey: 'public-anon', syncSecret: 'local-secret' });
-    vi.stubEnv('VITE_SUPABASE_URL', 'https://other-project.supabase.co');
-    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'public-anon-env');
-
-    expect(getSavedSupabaseConfig()).toBeNull();
-    expect(getSupabaseClient()).toBeNull();
-    expect(createClientMock).not.toHaveBeenCalled();
+  it('envia snapshot e revisão sem o segredo nem o link', async () => {
+    const { post, api } = await device();
+    post.mockResolvedValueOnce(Response.json({ ok: true, rev: 4 }));
+    await api.pushPersonalCloud({ rev: 4 } as AppState, 3);
+    expect(post.mock.calls[2][0]).toBe('/api/sync');
+    expect(JSON.parse(post.mock.calls[2][1].body)).toEqual({ action: 'push', expectedRev: 3, state: { rev: 4 } });
   });
 
-  it('segredo definido apenas no env não habilita sincronização', () => {
-    vi.stubGlobal('localStorage', new MemoryStorage());
-    vi.stubEnv('VITE_SUPABASE_URL', 'https://public-env.supabase.co');
-    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'public-anon-env');
-    vi.stubEnv('VITE_SYNC_SECRET', 'must-not-be-used');
-
-    expect(getSavedSupabaseConfig()).toBeNull();
+  it('desconecta ao expirar o cookie', async () => {
+    const { post, api } = await device();
+    post.mockResolvedValueOnce(Response.json({}, { status: 401 }));
+    await expect(api.pullPersonalCloud()).rejects.toThrow();
+    expect(api.hasSyncSession()).toBe(false);
   });
 
-  it('não faz fallback CAS para RPC antigo e informa a migration necessária', async () => {
-    const storage = new MemoryStorage();
-    storage.setItem(CONFIG_KEY, JSON.stringify({
-      url: 'https://cas-missing.supabase.co', anonKey: 'public-anon', syncSecret: 'local-secret'
-    }));
-    vi.stubGlobal('localStorage', storage);
-    createClientMock.mockReturnValue({ rpc: rpcMock });
-    rpcMock.mockResolvedValueOnce({
-      data: null,
-      error: { code: 'PGRST202', message: 'Could not find function public.lexis_push with p_expected_rev in the schema cache' }
-    });
-
-    await expect(pushPersonalCloud({ rev: 3, updatedAt: '2027-06-01T10:00:00.000Z' } as AppState, 3))
-      .rejects.toThrow(/migration 003_atomic_cas_sync\.sql/i);
-    expect(rpcMock).toHaveBeenCalledTimes(1);
-    expect(rpcMock.mock.calls[0][1]).toMatchObject({ p_expected_rev: 3, p_secret: 'local-secret' });
+  it('bloqueia novos envios depois de sair', async () => {
+    const { post, api } = await device();
+    post.mockResolvedValueOnce(Response.json({ connected: false }));
+    await api.signOutSync();
+    await expect(api.pullPersonalCloud()).rejects.toThrow();
+    expect(post).toHaveBeenCalledTimes(3);
   });
 
-  it('rejeita respostas RPC malformed em pull e push em vez de reportar sincronização válida', async () => {
-    const storage = new MemoryStorage();
-    storage.setItem(CONFIG_KEY, JSON.stringify({
-      url: 'https://valid-project.supabase.co', anonKey: 'public-anon', syncSecret: 'local-secret'
-    }));
-    vi.stubGlobal('localStorage', storage);
-    createClientMock.mockReturnValue({ rpc: rpcMock });
-    rpcMock.mockResolvedValueOnce({ data: 'not-an-object', error: null });
-    await expect(pullPersonalCloud()).rejects.toThrow(/Resposta inválida do Supabase/i);
-
-    rpcMock.mockResolvedValueOnce({ data: { ok: 'yes', rev: '2' }, error: null });
-    await expect(pushPersonalCloud({ rev: 1, updatedAt: '2027-06-01T10:00:00.000Z' } as AppState, 1))
-      .rejects.toThrow(/Resposta inválida do Supabase/i);
+  it('rejeita resposta inválida e preserva conflitos CAS', async () => {
+    const { post, api } = await device();
+    post.mockResolvedValueOnce(Response.json('bad'));
+    await expect(api.pullPersonalCloud()).rejects.toThrow();
+    post.mockResolvedValueOnce(Response.json({ ok: false, conflict: true, rev: 5 }));
+    expect(await api.pushPersonalCloud({ rev: 4 } as AppState, 3)).toMatchObject({ conflict: true, rev: 5 });
   });
 });

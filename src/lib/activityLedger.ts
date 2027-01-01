@@ -1,4 +1,4 @@
-import type { AppState, ArchivedDailyEffort, DailyActivity, StudyActivityEvent } from '../types';
+import type { AppState, ArchivedRecordDelta, ArchivedDailyEffort, DailyActivity, StudyActivityEvent } from '../types';
 import { isCardMastered } from './fsrs';
 import { normalizeWord } from './utils';
 
@@ -189,6 +189,39 @@ export function computeDailyBreakdownFromEvents(
   }]));
 }
 
+// Recompute the interval union for both sets. Only the part of the old
+// summary that cannot be explained by archived records is additive.
+export function combineDailyEffort(
+  events: StudyActivityEvent[],
+  daily: Record<string, ArchivedDailyEffort> = {},
+  deltas: Record<string, ArchivedRecordDelta> = {},
+  newArchiveIds?: Set<string>
+): Record<string, DailyEffortSeconds> {
+  const archived: StudyActivityEvent[] = [];
+  for (const delta of Object.values(deltas)) {
+    if (delta.bucket !== 'activityEvents') continue;
+    const event = delta.record as unknown as StudyActivityEvent;
+    if (!newArchiveIds?.has(event.id)) archived.push(event);
+  }
+  const known = computeDailyEffortSeconds(archived);
+  const union = computeDailyEffortSeconds([...archived, ...events]);
+  for (const [day, summary] of Object.entries(daily)) {
+    const old = known[day];
+    const combined = union[day];
+    const seconds = (key: 'timedSec' | 'manualSec' | 'independentSec' | 'immersionSec' | 'studySec', minutes: number) =>
+      (combined?.[key] ?? 0) + Math.max(0, (summary[key] ?? minutes * 60) - (old?.[key] ?? 0));
+    union[day] = {
+      timedSec: seconds('timedSec', summary.timedMin),
+      manualSec: seconds('manualSec', summary.manualMin),
+      independentSec: seconds('independentSec', summary.independentMin),
+      immersionSec: seconds('immersionSec', summary.immersionMin),
+      studySec: seconds('studySec', summary.studyMin),
+      plannedMin: (combined?.plannedMin ?? 0) + Math.max(0, summary.plannedMin - (old?.plannedMin ?? 0))
+    };
+  }
+  return union;
+}
+
 /**
  * Reconcilia mapa `activity` com os eventos idempotentes, preservando contadores legados
  * (reviews, wordsRead, exercisesDone) e dias anteriores à migração v6 sem duplicação.
@@ -196,13 +229,13 @@ export function computeDailyBreakdownFromEvents(
 export function syncActivityWithEvents(
   baseActivity: Record<string, DailyActivity>,
   events: StudyActivityEvent[] = [],
-  archivedDailyByDate?: Record<string, ArchivedDailyEffort>
+  archivedDailyByDate?: Record<string, ArchivedDailyEffort>,
+  archivedRecordDeltas?: Record<string, ArchivedRecordDelta>
 ): Record<string, DailyActivity> {
   const safeEvents = (Array.isArray(events) ? events : []).filter(
     (event): event is StudyActivityEvent => !!event && typeof event === 'object'
   );
-  const fromEvents = computeDailyBreakdownFromEvents(safeEvents);
-  const activeSecondsByDay = computeDailyEffortSeconds(safeEvents);
+  const fromEvents = combineDailyEffort(safeEvents, archivedDailyByDate, archivedRecordDeltas);
   // Qualquer data que possua evento ativo/deletado ou agregado arquivado deve refletir o livro-razão exato
   const daysTouchedByEvents = new Set<string>(safeEvents.map((e) => e.date).filter(Boolean));
   const daysWithSessionEvents = new Set<string>(
@@ -227,30 +260,15 @@ export function syncActivityWithEvents(
       exercisesDone: 0
     };
     const ev = fromEvents[day];
-    const evSec = activeSecondsByDay[day];
-    const arch = archivedDailyByDate?.[day];
-    if (ev || arch) {
-      const hasArchivedSeconds = Number.isFinite(arch?.timedSec) && Number.isFinite(arch?.studySec);
+    if (ev) {
       next[day] = {
         ...prev,
-        studyMin: hasArchivedSeconds && evSec
-          ? Math.round(((arch?.studySec || 0) + evSec.studySec) / 60)
-          : (ev?.studyMin || 0) + (arch?.studyMin || 0),
-        timedMin: hasArchivedSeconds && evSec
-          ? Math.round(((arch?.timedSec || 0) + evSec.timedSec) / 60)
-          : (ev?.timedMin || 0) + (arch?.timedMin || 0),
-        manualMin: hasArchivedSeconds && evSec
-          ? Math.round(((arch?.manualSec || 0) + evSec.manualSec) / 60)
-          : (ev?.manualMin || 0) + (arch?.manualMin || 0),
-        independentMin: hasArchivedSeconds && evSec
-          ? Math.round(((arch?.independentSec || 0) + evSec.independentSec) / 60)
-          : (ev?.independentMin || 0) + (arch?.independentMin || 0),
-        immersionMin: hasArchivedSeconds && evSec
-          ? Math.round(((arch?.immersionSec || 0) + evSec.immersionSec) / 60)
-          : (ev?.immersionMin || 0) + (arch?.immersionMin || 0),
-        plannedMin: daysWithSessionEvents.has(day)
-          ? (ev?.plannedMin || 0) + (arch?.plannedMin || 0)
-          : Math.max(prev.plannedMin || 0, (ev?.plannedMin || 0) + (arch?.plannedMin || 0))
+        studyMin: Math.round(ev.studySec / 60),
+        timedMin: Math.round(ev.timedSec / 60),
+        manualMin: Math.round(ev.manualSec / 60),
+        independentMin: Math.round(ev.independentSec / 60),
+        immersionMin: Math.round(ev.immersionSec / 60),
+        plannedMin: daysWithSessionEvents.has(day) ? ev.plannedMin : Math.max(prev.plannedMin || 0, ev.plannedMin)
       };
     } else if (daysTouchedByEvents.has(day)) {
       next[day] = {

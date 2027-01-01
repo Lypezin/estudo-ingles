@@ -12,7 +12,7 @@ src/
                                   alerta de estado corrompido, Busca Global (Ctrl+K) e Captura Rápida (Ctrl+Shift+C)
   types.ts                        Contrato tipado do AppState v7, StudyActivityEvent, LexiconSense, Assessments, etc.
   store/
-    useLexisStore.ts              Store central (localStorage + fila offline + Supabase RPC lexis_pull/lexis_push +
+    useLexisStore.ts              Store central (localStorage + fila offline + endpoint Vercel /api/sync +
                                   reconciliação otimista + pre-restore safety backup)
   lib/
     activityLedger.ts             Livro-razão de eventos de tempo, mergeOverlappingIntervalsSec, deduplicação lexical (6.8)
@@ -23,7 +23,7 @@ src/
     timezone.ts                   Calendário oficial America/Sao_Paulo, detecção de atrasos sem acúmulo e gerador .ics
     localDb.ts                    Persistência offline IndexedDB (livros .epub) + métricas de armazenamento + limpeza de cache
     epubParser.ts                 Parser .epub 100% local/offline (ZIP/OPF/HTML sem dependências externas, bloqueio de DRM)
-    supabase.ts                   Cliente Supabase (acesso pessoal via RPC sem tela de login)
+    supabase.ts                   Cliente Supabase (configuração pública e sync pelo endpoint Vercel)
     utils.ts                      Helpers de áudio TTS, normalização lexical, embaralhamento determinístico, SRT/VTT e lookup
   data/
     curriculum.ts                 313 sessões (01/01 a 31/12/2027), 12 meses, 53 semanas e papéis diários Seg→Sáb
@@ -84,14 +84,20 @@ src/
 
 ## 3. Sincronização Multi-Dispositivo, Tombstones e Hidratação Segura
 
-- **Acesso pessoal preservado:** sincronização via RPCs existentes (`lexis_pull` / `lexis_push`) sem introdução de login ou cadastro.
+- **Acesso por link privado:** `https://dominio/#sync=TOKEN` valida um token aleatório de 64 caracteres hexadecimais (32 bytes). O token é trocado por cookie `HttpOnly`, `Secure`, `SameSite=Lax` com validade de 365 dias; a aplicação oferece desconexão em Configurações. Não há login por email.
+- **Segredos separados:** `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` são configuração pública do cliente. `SYNC_LINK_TOKEN` e `SYNC_SECRET` existem somente no ambiente servidor da Vercel. O browser chama `api/sync.js`; somente esse endpoint usa `SYNC_SECRET` para as RPCs `lexis_pull` / `lexis_push`.
+- **Configuração e migração:** aplique `supabase/migrations/003_atomic_cas_sync.sql` no projeto Supabase. Ela mantém tabela, payload e autenticação por hash da migration 002 e adiciona `rev` e push CAS com `p_expected_rev`.
 - **Reconciliação baseada em eventos (`mergeAppStates`):**
   - Eventos distintos de dispositivos diferentes (ex.: 20 min no PC + 30 min no celular no mesmo dia) são **unidos por `id` e somados = 50 min**. Re-sincronizar o mesmo evento múltiplas vezes é **100% idempotente**.
   - **Tombstones** impedem ressurreição de ações desfeitas: `deletedCardIds`, `deletedLexiconWords`, `deletedImmersionIds`, `sessionDoneTombstones` (sessão desmarcada) e `deletedReviewLogIds` (revisão Anki desfeita).
-  - **Conflito otimista:** antes de enviar `lexis_push`, a store verifica se o estado remoto mudou (`updatedAt` mais novo) e executa `mergeAppStates` antes de persistir.
+  - **Conflito otimista:** antes de enviar o push pela API, a store verifica se o estado remoto mudou (`updatedAt` mais novo) e executa `mergeAppStates`; a RPC aplica compare-and-swap pela revisão esperada.
 - **Hidratação segura (`hydrateState` + `loadLocalStateWithRecovery`):**
   - `cardsInitialized: true` distingue um baralho intencionalmente vazio (`cards: []`) de um estado novo sem inicialização.
   - Se o JSON local estiver corrompido, a cópia bruta é preservada em `ingles2027_corrupted_state_backup_v1` e um banner no topo permite baixá-la antes de dispensar.
+
+### Rotação de credencial de sync
+
+Para invalidar um link exposto, substitua `SYNC_LINK_TOKEN` na Vercel por um valor aleatório de 64 caracteres hexadecimais e faça deploy; distribua o link novo em canal privado. Para rotacionar `SYNC_SECRET`, substitua o valor no ambiente servidor e atualize somente `secret_hash` em `public.lexis_personal_sync` para o SHA-256 do novo segredo, na linha `workspace_id = 'luiz-2027'`. Não altere `payload` nem `rev`, e não recrie a linha: isso preserva o histórico sincronizado e o contador CAS. A migration 003 não troca nem apaga dados.
 
 ---
 

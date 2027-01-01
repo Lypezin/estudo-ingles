@@ -720,7 +720,7 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
       }
     }
   }
-  const activity = syncActivityWithEvents(baseActivity, mergedEvents, historicalRollup?.archivedDailyByDate);
+  const activity = syncActivityWithEvents(baseActivity, mergedEvents, historicalRollup?.archivedDailyByDate, historicalRollup?.archivedRecordDeltas);
 
   // 5. Dicionário pessoal unificado (respeitando tombstones deletedLexiconWords + vence mais recente)
   const deletedLexSet = new Set<string>([
