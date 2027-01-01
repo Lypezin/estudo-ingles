@@ -3,19 +3,20 @@ import { createDefaultState, hydrateState } from '../store/useLexisStore';
 import { monthlyCheckups } from '../lib/monthlyCheckups';
 import { applyConfirmedArchival, planHistoryArchival } from '../lib/archival';
 import { mergeAppStates } from '../lib/syncMerge';
-import type { ExerciseAttempt, ReadingHistoryEntry, SubtitleHistoryEntry, StructuredAssessmentResult } from '../types';
+import type { ReadingHistoryEntry, SubtitleHistoryEntry, StructuredAssessmentResult } from '../types';
 
 const at = '2027-02-01T02:00:00Z'; // ainda janeiro em São Paulo
 
 it('usa a prova completa mais recente do mês da prova, inclusive com nota zero', () => {
   const state = createDefaultState();
   const exam: StructuredAssessmentResult = {
-    id: 'exam', score: 5, pct: 50, estimatedLevel: null, weakSkills: [], strongSkills: [], suggestedWeek: 8,
-    kind: 'monthly', periodKey: 'monthly-3', at, total: 10, answeredCount: 10,
+    id: 'exam', score: 6, pct: 50, estimatedLevel: null, weakSkills: [], strongSkills: [], suggestedWeek: 8,
+    kind: 'monthly', periodKey: 'monthly-3', at, total: 12, answeredCount: 12,
     evidenceStatus: 'insufficient',
     byCategory: {
       'Leitura e interpretação': { correct: 0, total: 4 },
       'Jogos e diálogos': { correct: 2, total: 3 },
+      'Vocabulário': { correct: 1, total: 2 },
       'Gramática receptiva': { correct: 3, total: 3 }
     }
   };
@@ -23,25 +24,31 @@ it('usa a prova completa mais recente do mês da prova, inclusive com nota zero'
   state.assessments = [{ ...other, answeredCount: 4, at: '2027-04-01' }, exam,
     { ...other, periodKey: 'month-3', at: '2027-01-01' }];
   state.evals[3] = { read: '91', note: 'Minha nota' };
-  const march = monthlyCheckups(state)[2];
-  expect(march.scores).toMatchObject({ read: { pct: 0 }, gram: { pct: 100 }, movie: null });
+  const march = monthlyCheckups(state.assessments)[2];
+  expect(march.scores).toMatchObject({ read: { pct: 0 }, gram: { pct: 100 }, vocab: { pct: 50 } });
   expect(march.scores.game?.pct).toBeCloseTo(200 / 3);
   expect(march.focus).toContain('Leitura');
   expect(state.evals[3].note).toBe('Minha nota');
 });
 
-it('separa meses e anos, exclui ajuda e não transforma ausência em zero', () => {
-  const state = createDefaultState();
-  const q = { id: '1', at, questionId: 'gl-q-a', correct: true } as ExerciseAttempt;
-  state.exerciseAttempts = [q, { ...q, id: '2', correct: false },
-    { ...q, id: '3', usedHint: true }, { ...q, id: '4', usedTranslation: true },
-    { ...q, id: '5', revealedBeforeAnswer: true }, { ...q, id: '6', at: '2026-01-02' },
-    { ...q, id: '7', questionId: 'cmp-q-b', at: '2027-02-01T03:00:00Z' }];
-  const [jan, feb, march] = monthlyCheckups(state);
-  expect(jan.scores.game?.pct).toBe(50);
-  expect(jan.scores.gram).toBeNull();
-  expect(feb.scores.gram?.pct).toBe(100);
-  expect(march.scores).toEqual({ read: null, game: null, movie: null, gram: null });
+it('usa o mês da prova e atualiza o foco após uma nova tentativa completa', () => {
+  const exam: StructuredAssessmentResult = {
+    id: 'a', kind: 'monthly', periodKey: 'month-1', at, total: 4, answeredCount: 4,
+    score: 3, pct: 75, estimatedLevel: null, weakSkills: [], strongSkills: [], suggestedWeek: 1,
+    byCategory: {
+      'Leitura e interpretação': { correct: 1, total: 1 },
+      'Jogos e diálogos': { correct: 1, total: 1 },
+      'Gramática receptiva': { correct: 1, total: 1 },
+      'Vocabulário': { correct: 0, total: 1 }
+    }
+  };
+  expect(monthlyCheckups([exam])[0].focus).toContain('Vocabulário');
+  const next = { ...exam, id: 'b', at: '2027-05-01', periodKey: 'monthly-1',
+    byCategory: { ...exam.byCategory, 'Vocabulário': { correct: 1, total: 1 }, 'Jogos e diálogos': { correct: 0, total: 1 } } };
+  const [jan, feb] = monthlyCheckups([next, exam]);
+  expect(jan.scores.vocab?.pct).toBe(100);
+  expect(jan.focus).toContain('Jogos');
+  expect(feb.scores).toEqual({ read: null, game: null, vocab: null, gram: null });
 });
 
 it('preserva compreensão ao arquivar, restaurar e sincronizar repetidamente', () => {
@@ -57,6 +64,11 @@ it('preserva compreensão ao arquivar, restaurar e sincronizar repetidamente', (
   delete legacy.historicalRollup!.archivedRecordDeltas!['subtitleHistory::s0'].record.comprehensionPct;
   const merged = mergeAppStates(mergeAppStates(legacy, restored), legacy);
   for (const snapshot of [state, restored, merged, mergeAppStates(merged, state)]) {
-    expect(monthlyCheckups(snapshot)[0].scores).toMatchObject({ read: { pct: 80 }, movie: { pct: 50 } });
+    expect(monthlyCheckups(snapshot.assessments)[0].scores).toEqual({ read: null, game: null, vocab: null, gram: null });
+    if (snapshot !== state) {
+      const deltas = snapshot.historicalRollup!.archivedRecordDeltas!;
+      expect(deltas['readingHistory::r'].record.comprehensionPct).toBe(80);
+      expect(deltas['subtitleHistory::s0'].record.comprehensionPct).toBe(0);
+    }
   }
 });

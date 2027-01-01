@@ -486,9 +486,7 @@ export function ProgressModule({
     return cols;
   }, [state.activity, todayIso]);
 
-  const checkups = useMemo(() => monthlyCheckups(state), [
-    state.assessments, state.exerciseAttempts, state.readingHistory, state.subtitleHistory, state.historicalRollup
-  ]);
+  const checkups = useMemo(() => monthlyCheckups(state.assessments), [state.assessments]);
 
   // Gráfico SVG dos 12 meses
   const W = 780, H = 220, padL = 42, padR = 18, padT = 20, padB = 34;
@@ -500,9 +498,9 @@ export function ProgressModule({
   const readPts: { x: number; y: number }[] = [];
   const practicalPts: { x: number; y: number }[] = [];
   MONTHS.forEach((mo, idx) => {
-    const { read, game, movie, gram } = checkups[mo.m - 1].scores;
+    const { read, game, vocab, gram } = checkups[mo.m - 1].scores;
     if (read) readPts.push({ x: xFor(idx), y: yFor(read.pct) });
-    const subs = [game, movie, gram].flatMap(score => score ? [score.pct] : []);
+    const subs = [game, vocab, gram].flatMap(score => score ? [score.pct] : []);
     if (subs.length) {
       const avg = subs.reduce((a, b) => a + b, 0) / subs.length;
       practicalPts.push({ x: xFor(idx), y: yFor(avg) });
@@ -1161,14 +1159,12 @@ export function ProgressModule({
       <div className="card">
         <h3>Curva dos 12 Check-ups Mensais (2027)</h3>
         <p style={{ fontSize: 13, color: 'var(--ink-soft)' }}>
-          As notas são automáticas. Leitura usa a última prova mensal completa ou a média dos testes de leitura.
-          Jogos e Gramática usam os acertos sem ajuda no mês ou, se não houver respostas, a prova mensal.
-          Legendas usa a média dos testes das cenas. Cada 20% vale 1 ponto nas notas de 0 a 5.
-          Áreas sem resultado ficam fora da média.
+          Cada card mostra os acertos e o percentual da última prova completa daquele mês.
+          Se você refizer a prova, as quatro notas e o gráfico serão atualizados. Os exercícios diários ficam fora do cálculo.
         </p>
         <div className="row-gap" style={{ fontSize: 12.5, color: 'var(--ink-soft)', margin: '6px 0 8px' }}>
           <span><b style={{ color: 'var(--brand)' }}>●</b> Leitura (%)</span>
-          <span><b style={{ color: 'var(--accent)' }}>●</b> Média Jogos + Legendas + Gramática (%)</span>
+          <span><b style={{ color: 'var(--accent)' }}>●</b> Média Jogos + Vocabulário + Gramática (%)</span>
           <span><b>---</b> 60% (revisão) e 85% (consolidação)</span>
         </div>
         <div style={{ overflowX: 'auto' }}>
@@ -1209,7 +1205,7 @@ export function ProgressModule({
             ))}
             {!readPts.length && !practicalPts.length && (
               <text x={W / 2} y={H / 2} textAnchor="middle" fontSize="13" fill="var(--ink-muted)">
-                Conclua uma atividade com teste ou uma prova mensal para iniciar a curva.
+                Conclua uma prova mensal para iniciar a curva.
               </text>
             )}
           </svg>
@@ -1248,12 +1244,11 @@ export function ProgressModule({
                   const score = scores[area];
                   return (
                     <div key={area} style={{ fontSize: 12, color: 'var(--ink-soft)' }}>
-                      {labels[area]}
+                      <span>{labels[area]}</span>
                       <strong style={{ display: 'block', fontSize: 16, color: 'var(--ink)' }}>
-                        {score ? area === 'read' ? Math.round(score.pct) + '%' :
-                          (score.pct / 20).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' / 5' : '—'}
+                        {score ? Math.round(score.pct) + '%' : '—'}
                       </strong>
-                      {score?.source ?? (area === 'movie' ? 'Faça um teste de cena' : 'Faça a prova mensal')}
+                      <span>{score?.source ?? 'Sem resultado'}</span>
                     </div>
                   );
                 })}
