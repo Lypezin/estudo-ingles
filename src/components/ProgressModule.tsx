@@ -1,3 +1,4 @@
+import { areas, labels, monthlyCheckups } from '../lib/monthlyCheckups';
 import { useMemo, useState } from 'react';
 import { Award, ArrowRight, CheckCircle2, TrendingUp, Activity, ShieldCheck, FileText, Clock, Trash2, Plus, Edit3, Compass, CalendarCheck2 } from 'lucide-react';
 import type { AppState, AutonomyChallengeRecord, CefrLevel, MonthEval, SkillProgress, SkillStatus } from '../types';
@@ -485,6 +486,10 @@ export function ProgressModule({
     return cols;
   }, [state.activity, todayIso]);
 
+  const checkups = useMemo(() => monthlyCheckups(state), [
+    state.assessments, state.exerciseAttempts, state.readingHistory, state.subtitleHistory, state.historicalRollup
+  ]);
+
   // Gráfico SVG dos 12 meses
   const W = 780, H = 220, padL = 42, padR = 18, padT = 20, padB = 34;
   const plotW = W - padL - padR;
@@ -495,13 +500,11 @@ export function ProgressModule({
   const readPts: { x: number; y: number }[] = [];
   const practicalPts: { x: number; y: number }[] = [];
   MONTHS.forEach((mo, idx) => {
-    const ev = state.evals[mo.m] || {};
-    if (ev.read !== undefined && ev.read !== '') {
-      readPts.push({ x: xFor(idx), y: yFor(Number(ev.read)) });
-    }
-    const subs = [ev.game, ev.movie, ev.gram].filter((v) => v !== undefined && v !== '').map(Number);
+    const { read, game, movie, gram } = checkups[mo.m - 1].scores;
+    if (read) readPts.push({ x: xFor(idx), y: yFor(read.pct) });
+    const subs = [game, movie, gram].flatMap(score => score ? [score.pct] : []);
     if (subs.length) {
-      const avg = (subs.reduce((a, b) => a + b, 0) / subs.length) * 20;
+      const avg = subs.reduce((a, b) => a + b, 0) / subs.length;
       practicalPts.push({ x: xFor(idx), y: yFor(avg) });
     }
   });
@@ -1157,6 +1160,12 @@ export function ProgressModule({
       {/* GRÁFICO DE CHECK-UPS */}
       <div className="card">
         <h3>Curva dos 12 Check-ups Mensais (2027)</h3>
+        <p style={{ fontSize: 13, color: 'var(--ink-soft)' }}>
+          As notas são automáticas. Leitura usa a última prova mensal completa ou a média dos testes de leitura.
+          Jogos e Gramática usam os acertos sem ajuda no mês ou, se não houver respostas, a prova mensal.
+          Legendas usa a média dos testes das cenas. Cada 20% vale 1 ponto nas notas de 0 a 5.
+          Áreas sem resultado ficam fora da média.
+        </p>
         <div className="row-gap" style={{ fontSize: 12.5, color: 'var(--ink-soft)', margin: '6px 0 8px' }}>
           <span><b style={{ color: 'var(--brand)' }}>●</b> Leitura (%)</span>
           <span><b style={{ color: 'var(--accent)' }}>●</b> Média Jogos + Legendas + Gramática (%)</span>
@@ -1200,7 +1209,7 @@ export function ProgressModule({
             ))}
             {!readPts.length && !practicalPts.length && (
               <text x={W / 2} y={H / 2} textAnchor="middle" fontSize="13" fill="var(--ink-muted)">
-                Preencha seu primeiro Check-up abaixo para desenhar a curva de 2027.
+                Conclua uma atividade com teste ou uma prova mensal para iniciar a curva.
               </text>
             )}
           </svg>
@@ -1210,7 +1219,7 @@ export function ProgressModule({
       {/* 12 CHECK-UPS MENSAIS (PRESERVA NOTAS EXISTENTES) */}
       <div className="grid-even">
         {MONTHS.map((mo) => {
-          const ev = state.evals[mo.m] || {};
+          const { scores, focus } = checkups[mo.m - 1];
           const ms = SESSIONS.filter((s) => s.m === mo.m);
           const done = ms.filter((s) => state.done[s.id]).length;
           return (
@@ -1235,27 +1244,24 @@ export function ProgressModule({
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
-                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)' }}>
-                  Leitura (%)
-                  <input className="input" style={{ marginTop: 3, padding: '7px 9px' }} type="number" min={0} max={100} value={ev.read || ''} onChange={(e) => onUpdateEval(mo.m, 'read', e.target.value)} />
-                </label>
-                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)' }}>
-                  Jogos / 5
-                  <input className="input" style={{ marginTop: 3, padding: '7px 9px' }} type="number" min={0} max={5} step={0.5} value={ev.game || ''} onChange={(e) => onUpdateEval(mo.m, 'game', e.target.value)} />
-                </label>
-                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)' }}>
-                  Legendas / 5
-                  <input className="input" style={{ marginTop: 3, padding: '7px 9px' }} type="number" min={0} max={5} step={0.5} value={ev.movie || ''} onChange={(e) => onUpdateEval(mo.m, 'movie', e.target.value)} />
-                </label>
-                <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)' }}>
-                  Gramática / 5
-                  <input className="input" style={{ marginTop: 3, padding: '7px 9px' }} type="number" min={0} max={5} step={0.5} value={ev.gram || ''} onChange={(e) => onUpdateEval(mo.m, 'gram', e.target.value)} />
-                </label>
+                {areas.map(area => {
+                  const score = scores[area];
+                  return (
+                    <div key={area} style={{ fontSize: 12, color: 'var(--ink-soft)' }}>
+                      {labels[area]}
+                      <strong style={{ display: 'block', fontSize: 16, color: 'var(--ink)' }}>
+                        {score ? area === 'read' ? Math.round(score.pct) + '%' :
+                          (score.pct / 20).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' / 5' : '—'}
+                      </strong>
+                      {score?.source ?? (area === 'movie' ? 'Faça um teste de cena' : 'Faça a prova mensal')}
+                    </div>
+                  );
+                })}
               </div>
-
+              <p style={{ fontSize: 13 }}><b>Próximo foco sugerido</b><br />{focus}</p>
               <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-soft)', display: 'block' }}>
-                O que travou / próximo foco:
-                <textarea className="textarea" rows={2} style={{ marginTop: 4, fontSize: 13.5 }} value={ev.note || ''} onChange={(e) => onUpdateEval(mo.m, 'note', e.target.value)} />
+                Observações pessoais (opcional)
+                <textarea className="textarea" rows={2} style={{ marginTop: 4, fontSize: 13.5 }} value={state.evals[mo.m]?.note || ''} onChange={(e) => onUpdateEval(mo.m, 'note', e.target.value)} />
               </label>
             </div>
           );

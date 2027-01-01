@@ -15,7 +15,7 @@ import type {
 import type { ParsedEpubBook } from './epubParser';
 import type { ArchiveBucket, ArchivedRecordRow } from './localDb';
 import { computeDailyEffortSeconds, mergeActivityEvents, syncActivityWithEvents } from './activityLedger';
-import { archiveRecordKey, extendArchivedSkillSummary, stableArchiveRecordId } from './archival';
+import { archiveRecordKey, compactArchivedRecord, extendArchivedSkillSummary, stableArchiveRecordId } from './archival';
 import { isoToSaoPauloDay } from './timezone';
 
 const PRE_RESTORE_BACKUP_KEY = 'ingles2027_pre_restore_backup_v1';
@@ -81,14 +81,13 @@ function isNewerArchivedRecord<T extends { version?: number; updatedAt?: string;
   return JSON.stringify(candidate) > JSON.stringify(current);
 }
 
-function compactArchivedRecordForMerge(bucket: ArchiveBucket, record: Record<string, unknown>): Record<string, unknown> {
-  const fields: Partial<Record<ArchiveBucket, string[]>> = {
-    activityEvents: ['id', 'kind', 'date', 'startedAt', 'endedAt', 'durationSec', 'durationMin', 'plannedMin', 'deleted', 'version', 'updatedAt', 'contentId', 'sessionId'],
-    exerciseAttempts: ['id', 'questionId', 'skillId', 'level', 'at', 'correct', 'pickedIndex', 'firstAttempt', 'revealedBeforeAnswer', 'usedHint', 'usedTranslation', 'responseSec'],
-    reviewLogs: ['id', 'cardId', 'at', 'rating'],
-    readingHistory: ['id', 'at', 'wordCount']
-  };
-  return Object.fromEntries((fields[bucket] || []).filter((key) => record[key] !== undefined).map((key) => [key, record[key]]));
+function preferArchivedRecord(bucket: ArchiveBucket, candidate: Record<string, unknown>, current: Record<string, unknown>) {
+  // Arquivos antigos guardavam apenas data e ID dos testes de compreensão.
+  if (bucket === 'readingHistory' || bucket === 'subtitleHistory') {
+    const scored = Number.isFinite(candidate.comprehensionPct);
+    if (scored !== Number.isFinite(current.comprehensionPct)) return scored;
+  }
+  return isNewerArchivedRecord(candidate, current);
 }
 
 function mergeUnattributedArchiveBase(left: number, right: number, relation: { overlap: number }): number {
@@ -367,7 +366,7 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
       mergedRecordDeltas[key] = incoming;
       continue;
     }
-    if (isNewerArchivedRecord(incoming.record, current.record)) {
+    if (preferArchivedRecord(incoming.bucket, incoming.record, current.record)) {
       mergedRecordDeltas[key] = incoming;
     }
   }
@@ -391,7 +390,8 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     ['activityEvents', allActiveEvents],
     ['exerciseAttempts', allActiveAttempts],
     ['reviewLogs', allActiveReviews],
-    ['readingHistory', allActiveReadings]
+    ['readingHistory', allActiveReadings],
+    ['subtitleHistory', [...(local.subtitleHistory || []), ...(remote.subtitleHistory || [])]]
   ] as const) {
     for (const record of records) {
       const recordLike = record as unknown as {
@@ -401,10 +401,10 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
       const key = archiveRecordKey(bucket, stableArchiveRecordId(bucket, recordLike));
       if (!mergedArchivedIds[key]) continue;
       const current = mergedRecordDeltas[key];
-      if (!current || isNewerArchivedRecord(recordLike, current.record)) {
+      if (!current || preferArchivedRecord(bucket, recordLike, current.record)) {
         mergedRecordDeltas[key] = {
           bucket,
-          record: compactArchivedRecordForMerge(bucket, record as unknown as Record<string, unknown>)
+          record: compactArchivedRecord(bucket, record as unknown as Record<string, unknown>)
         };
       }
     }

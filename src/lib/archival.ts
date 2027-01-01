@@ -140,13 +140,13 @@ export function archiveRecordKey(bucket: ArchiveBucket, recordId: string): strin
   return `${bucket}::${recordId}`;
 }
 
-function compactArchivedRecord(bucket: ArchiveBucket, record: Record<string, unknown>): Record<string, unknown> {
+export function compactArchivedRecord(bucket: ArchiveBucket, record: Record<string, unknown>): Record<string, unknown> {
   const fields: Record<ArchiveBucket, string[]> = {
     activityEvents: ['id', 'kind', 'date', 'startedAt', 'endedAt', 'durationSec', 'durationMin', 'plannedMin', 'deleted', 'version', 'updatedAt', 'contentId', 'sessionId'],
     exerciseAttempts: ['id', 'questionId', 'skillId', 'level', 'at', 'correct', 'pickedIndex', 'firstAttempt', 'revealedBeforeAnswer', 'usedHint', 'usedTranslation', 'responseSec'],
     reviewLogs: ['id', 'cardId', 'at', 'rating'],
-    readingHistory: ['id', 'at', 'wordCount'],
-    subtitleHistory: ['id', 'at'],
+    readingHistory: ['id', 'at', 'wordCount', 'comprehensionPct'],
+    subtitleHistory: ['id', 'at', 'comprehensionPct'],
     listeningHistory: ['id', 'at'],
     quickInbox: ['id', 'createdAt', 'processed'],
     savedTexts: ['id', 'createdAt']
@@ -292,11 +292,11 @@ export function applyConfirmedArchival(
       const key = batch.recordKeys[i];
       if (archivedRecordIds[key]) continue; // idempotente!
       archivedRecordIds[key] = true;
-      // These buckets only need the union count from archivedRecordIds. Keeping
-      // per-item payloads for them duplicates IndexedDB data in every cloud push.
+      // Keep scored scenes for monthly check-ups. Unscored scenes only need their IDs.
       if (
         batch.bucket === 'activityEvents' || batch.bucket === 'exerciseAttempts' ||
-        batch.bucket === 'reviewLogs' || batch.bucket === 'readingHistory'
+        batch.bucket === 'reviewLogs' || batch.bucket === 'readingHistory' ||
+        (batch.bucket === 'subtitleHistory' && Number.isFinite(batch.records[i].comprehensionPct))
       ) {
         // This is still an unbounded per-record ledger for correctness-critical
         // contributions. Pruning it safely requires a checkpoint protocol that
