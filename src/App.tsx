@@ -801,7 +801,6 @@ export function App() {
               onToggleKnownWord={store.toggleKnownWord}
               onMarkWordsBatchStatus={store.markWordsBatchStatus}
               onSaveText={store.saveCustomText}
-              onSaveMediaPosition={store.saveMediaPosition}
               onUpsertImmersion={store.upsertImmersionRecord}
               onDeleteImmersion={store.deleteImmersionRecord}
               onNotify={store.notify}

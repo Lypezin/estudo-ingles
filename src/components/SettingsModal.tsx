@@ -774,9 +774,9 @@ export function SettingsModal({
                     </p>
                   </div>
                   <div className="card-soft">
-                    <strong style={{ fontSize: 13.5, display: 'block', marginBottom: 4 }}>Legendas (3 Passadas) e Player Local</strong>
+                    <strong style={{ fontSize: 13.5, display: 'block', marginBottom: 4 }}>Legendas (3 Passadas)</strong>
                     <p style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>
-                      Em <b>Imersão → Legendas</b>, faça a <b>1ª passada</b> para pegar a ideia geral, a <b>2ª</b> clicando nas expressões difíceis e a <b>3ª</b> com tradução oculta + teste. Para filmes e séries seus, use <b>Player Local</b> com vídeo + legenda <code>.srt/.vtt</code> (Loop A–B e atraso independente EN/PT, sem enviar arquivos para a nuvem).
+                      Em <b>Imersão → Legendas</b>, faça a <b>1ª passada</b> para pegar a ideia geral, a <b>2ª</b> clicando nas expressões difíceis e a <b>3ª</b> com tradução oculta + teste.
                     </p>
                   </div>
                   <div className="card-soft">

@@ -513,7 +513,7 @@ export function ListeningLabModule({
         <div style={{ fontSize: 12.5, color: 'var(--ink-soft)', display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 320px' }}>
           <AlertCircle size={15} color="var(--brand)" style={{ flexShrink: 0 }} />
           <span>
-            <b>Transparência de áudio:</b> as atividades integradas usam <b>voz sintética do navegador</b> (Web Speech API, 100% offline/gratuita). Para exposição a vozes humanas reais, use filmes no Player Local ou carregue um arquivo de áudio seu ao lado.
+            <b>Transparência de áudio:</b> as atividades integradas usam <b>voz sintética do navegador</b> (Web Speech API, 100% offline/gratuita). Para exposição a vozes humanas reais, carregue um arquivo de áudio seu ao lado.
           </span>
         </div>
         <label className="btn btn-soft btn-sm" style={{ cursor: 'pointer', flexShrink: 0 }}>

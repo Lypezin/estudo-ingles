@@ -55,11 +55,10 @@ src/
     InteractiveExerciseCard.tsx   Engine para V/F, Seleção Múltipla, Pares, Ordenação (↑/↓), Cloze por Banco e Evidência
     VocabHub.tsx                  Anki Pro + Dicionário Pessoal + Explorador Lexical & Sentidos + Coleções Progressivas
     AnkiModule.tsx                FSRS com controlador automático de carga + Clozemaster + Pares Rápidos (separados do FSRS)
-    ImmersionHub.tsx              Leitor Interativo + História Contínua + Legendas + Player Local + Minha Imersão
+    ImmersionHub.tsx              Leitor Interativo + História Contínua + Escuta + Legendas + Minha Imersão
     ReaderModule.tsx              Leitor assistido (cobertura dupla, retomada de parágrafo, .epub/.txt/.srt)
     StoryCampaignModule.tsx       Leitor serializado dos 12 capítulos de "The Shattered Meridian"
     SubtitleTrainer.tsx           Treinador de legendas em 3 passadas + WPM validado (>=75%)
-    MediaPlayerModule.tsx         Player local com fingerprint único, Loop A–B, busca em legendas e atraso EN/PT separado
     ProgressModule.tsx            Painel em 4 grupos (Esforço, Desempenho, Domínio, Autonomia) + Retrospectiva + Histórico Editável
     AnnualReportModal.tsx         Relatório Comparativo 2027 exportável em Markdown (.md)
     QuickCaptureModal.tsx         Captura Rápida (Ctrl+Shift+C), Caixa de Entrada e OCR Local sob demanda

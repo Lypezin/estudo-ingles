@@ -19,17 +19,8 @@ test('atalhos do treinador de legendas não interceptam botões focados', async 
   await expect(page.getByRole('button', { name: /^Pausar$/i })).toHaveCount(0);
 });
 
-test('atalhos do player de mídia preservam ativação por espaço de botões focados', async ({ page }) => {
+test('Imersão mantém as cinco guias de estudo sem o Player Local', async ({ page }) => {
   await startApp(page);
-  await page.getByRole('tablist', { name: 'Subseções de Imersão' }).getByRole('button', { name: /Player Local/i }).click();
-  await page.locator('input[type="file"][accept="video/*,audio/*"]').setInputFiles({
-    name: 'keyboard-test.mp4',
-    mimeType: 'video/mp4',
-    buffer: Buffer.from([0, 0, 0, 0])
-  });
-
-  const loopButton = page.getByRole('button', { name: /Loop fala: Inativo/i });
-  await loopButton.focus();
-  await page.keyboard.press('Space');
-  await expect(page.getByRole('button', { name: /Loop fala: Ativo/i })).toBeVisible();
+  const tabs = page.getByRole('tablist', { name: 'Subseções de Imersão' });
+  await expect(tabs.getByRole('button')).toHaveText([/Leitor Interativo/, /História Contínua/, /Escuta/, /Legendas/, /Minha Imersão/]);
 });

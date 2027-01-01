@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BookOpen, Film, PlaySquare, Compass, BookMarked, Headphones } from 'lucide-react';
+import { BookOpen, Film, Compass, BookMarked, Headphones } from 'lucide-react';
 import type {
   AppState,
   CefrLevel,
@@ -16,12 +16,11 @@ import { LISTENING_ACTIVITIES } from '../data/listeningLab';
 import { ReaderModule } from './ReaderModule';
 import { SubtitleTrainer } from './SubtitleTrainer';
 import { ListeningLabModule } from './ListeningLabModule';
-import { MediaPlayerModule } from './MediaPlayerModule';
 import { MyImmersionModule } from './MyImmersionModule';
 import { ImmersionGuide } from './ImmersionGuide';
 import { StoryCampaignModule } from './StoryCampaignModule';
 
-export type ImmersionSubView = 'reader' | 'story' | 'listening' | 'subtitles' | 'media' | 'library';
+export type ImmersionSubView = 'reader' | 'story' | 'listening' | 'subtitles' | 'library';
 
 interface Props {
   state: AppState;
@@ -58,7 +57,6 @@ interface Props {
   onToggleKnownWord: (w: string) => void;
   onMarkWordsBatchStatus: (words: string[], status: LexiconStatus) => void;
   onSaveText: (title: string, level: string, content: string) => string;
-  onSaveMediaPosition: (mediaKey: string, data: { timeSec: number; delaySec: number; ptDelaySec?: number; bookmarks: { timeSec: number; label: string }[] }) => void;
   onUpsertImmersion: (rec: Omit<ImmersionRecord, 'id' | 'updatedAt'> & { id?: string }) => void;
   onDeleteImmersion: (id: string) => void;
   onNotify: (msg: string) => void;
@@ -84,7 +82,6 @@ export function ImmersionHub({
   onToggleKnownWord,
   onMarkWordsBatchStatus,
   onSaveText,
-  onSaveMediaPosition,
   onUpsertImmersion,
   onDeleteImmersion,
   onNotify
@@ -117,9 +114,6 @@ export function ImmersionHub({
         </button>
         <button className={`subnav-tab ${subView === 'subtitles' ? 'active' : ''}`} onClick={() => setSubView('subtitles')}>
           <Film size={14} /> Legendas
-        </button>
-        <button className={`subnav-tab ${subView === 'media' ? 'active' : ''}`} onClick={() => setSubView('media')}>
-          <PlaySquare size={14} /> Player Local
         </button>
         <button className={`subnav-tab ${subView === 'library' ? 'active' : ''}`} onClick={() => setSubView('library')}>
           <Compass size={14} /> Minha Imersão
@@ -175,16 +169,6 @@ export function ImmersionHub({
           onRecordSubtitle={onRecordSubtitle}
           onUpsertLexicon={onUpsertLexicon}
           onAddCard={onAddCard}
-          onNotify={onNotify}
-        />
-      )}
-
-      {subView === 'media' && (
-        <MediaPlayerModule
-          state={state}
-          onSaveMediaPosition={onSaveMediaPosition}
-          onAddCard={onAddCard}
-          onUpsertLexicon={onUpsertLexicon}
           onNotify={onNotify}
         />
       )}

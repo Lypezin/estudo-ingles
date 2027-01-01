@@ -2438,19 +2438,6 @@ export function useLexisStore() {
     notify('Registro removido.');
   }, [mutate, notify]);
 
-  const saveMediaPosition = useCallback(
-    (mediaKey: string, data: { timeSec: number; delaySec: number; ptDelaySec?: number; bookmarks: { timeSec: number; label: string }[] }) => {
-      mutate((s) => ({
-        ...s,
-        mediaPositions: {
-          ...(s.mediaPositions || {}),
-          [mediaKey]: { ...data, updatedAt: new Date().toISOString() }
-        }
-      }));
-    },
-    [mutate]
-  );
-
   // ================= SENTIDOS LEXICAIS, CAPTURA RÁPIDA, HISTÓRIA, AUTONOMIA & PAUSAS =================
   const upsertLexiconSense = useCallback(
     (rawWord: string, sense: Omit<LexiconSense, 'updatedAt'>) => {
@@ -2777,7 +2764,6 @@ export function useLexisStore() {
     deleteCustomText,
     upsertImmersionRecord,
     deleteImmersionRecord,
-    saveMediaPosition,
     addQuickInboxItem,
     toggleQuickInboxProcessed,
     deleteQuickInboxItem,
