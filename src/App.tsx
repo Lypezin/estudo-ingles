@@ -197,13 +197,14 @@ export function App() {
     }
   }, [state.activeTimer, state.settings.notificationsEnabled, store, timerNow]);
 
-  // Trava scroll da página enquanto modais estão abertos
+  // Trava scroll da página enquanto modais estão abertos (restaura limpo quando nenhum modal estiver montado)
   useEffect(() => {
     if (!searchOpen && !settingsOpen && !captureOpen) return;
-    const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = prev;
+      if (document.querySelectorAll('.modal-backdrop').length <= 1) {
+        document.body.style.overflow = '';
+      }
     };
   }, [searchOpen, settingsOpen, captureOpen]);
 
@@ -232,15 +233,22 @@ export function App() {
 
   const goTop = () => window.scrollTo({ top: 0, behavior: 'smooth' });
 
-  // Limpa filtros transitórios de deep-link ao navegar diretamente pelas abas principais
+  // Limpa todos os filtros transitórios de deep-link ao navegar diretamente pelas abas principais
   const handleSelectMainTab = (nextTab: NavTab) => {
     setDeepLink((d) => {
       const hasTransient =
         Boolean(d.vocabSearch) ||
         Boolean(d.practiceSkill) ||
         d.practiceWeek !== undefined ||
+        Boolean(d.practiceAsmtMode) ||
+        d.practiceAsmtPeriod !== undefined ||
+        d.learnWeek !== undefined ||
+        Boolean(d.learnSkillId) ||
+        Boolean(d.learnDecoderSentence) ||
         Boolean(d.immersionTextId) ||
-        Boolean(d.immersionSceneId);
+        Boolean(d.immersionSceneId) ||
+        Boolean(d.immersionChapterId) ||
+        Boolean(d.immersionGuideLevel);
       if (!hasTransient) return d;
       return {
         ...d,
@@ -248,8 +256,15 @@ export function App() {
         vocabSearch: undefined,
         practiceSkill: undefined,
         practiceWeek: undefined,
+        practiceAsmtMode: undefined,
+        practiceAsmtPeriod: undefined,
+        learnWeek: undefined,
+        learnSkillId: undefined,
+        learnDecoderSentence: undefined,
         immersionTextId: undefined,
-        immersionSceneId: undefined
+        immersionSceneId: undefined,
+        immersionChapterId: undefined,
+        immersionGuideLevel: undefined
       };
     });
     setTab(nextTab);
@@ -664,6 +679,7 @@ export function App() {
         {tab === 'today' && (
           <TodayCockpit
             state={state}
+            liveTodayIso={liveTodayIso}
             selectedSessionId={selectedSessionId}
             skillProgress={skillProgress}
             onSelectSession={(id) => {

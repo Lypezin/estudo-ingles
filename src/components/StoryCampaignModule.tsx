@@ -18,6 +18,15 @@ export function StoryCampaignModule({ state, initialChapterId, onRecordStoryChap
 
   const [selectedId, setSelectedId] = useState<string>(initialChapterId || firstUnread.id);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
+  const [isReadingAloud, setIsReadingAloud] = useState(false);
+
+  useEffect(() => {
+    window.speechSynthesis?.cancel();
+    setIsReadingAloud(false);
+    return () => {
+      window.speechSynthesis?.cancel();
+    };
+  }, [selectedId]);
 
   useEffect(() => {
     if (initialChapterId) setSelectedId(initialChapterId);
@@ -75,10 +84,29 @@ export function StoryCampaignModule({ state, initialChapterId, onRecordStoryChap
             <h3 style={{ fontSize: 22, marginTop: 6 }}>{chapter.title}</h3>
           </div>
           <button
-            className="btn btn-soft btn-sm"
-            onClick={() => speakEnglish(chapter.paragraphs.join(' '), audioRate, audioVoice)}
+            className={`btn btn-sm ${isReadingAloud ? 'btn-accent' : 'btn-soft'}`}
+            onClick={() => {
+              if (isReadingAloud) {
+                window.speechSynthesis?.cancel();
+                setIsReadingAloud(false);
+                return;
+              }
+              if (!('speechSynthesis' in window)) return;
+              window.speechSynthesis.cancel();
+              const utt = new SpeechSynthesisUtterance(chapter.paragraphs.join(' '));
+              utt.lang = 'en-US';
+              utt.rate = audioRate;
+              if (audioVoice) {
+                const v = window.speechSynthesis.getVoices().find((item) => item.name === audioVoice);
+                if (v) utt.voice = v;
+              }
+              utt.onend = () => setIsReadingAloud(false);
+              utt.onerror = () => setIsReadingAloud(false);
+              setIsReadingAloud(true);
+              window.speechSynthesis.speak(utt);
+            }}
           >
-            <Volume2 size={14} /> Ouvir capítulo
+            <Volume2 size={14} /> {isReadingAloud ? 'Parar narração' : 'Ouvir capítulo'}
           </button>
         </div>
 
@@ -238,7 +266,7 @@ export function StoryCampaignModule({ state, initialChapterId, onRecordStoryChap
           <div className="row-gap">
             <button
               className={`btn btn-sm ${chapterState?.completed ? 'btn-soft' : 'btn-ok'}`}
-              disabled={!allQuestionsAnswered && !chapterState?.completed}
+              disabled={!allQuestionsAnswered || Boolean(chapterState?.completed)}
               onClick={() =>
                 onRecordStoryChapter(chapter.id, {
                   paragraphIndex: chapter.paragraphs.length - 1,

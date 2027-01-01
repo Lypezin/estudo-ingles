@@ -361,7 +361,7 @@ export function LearnHub({
                         onClick={() =>
                           onAddCard({
                             deck,
-                            term: deepLesson.highlightedSentence.parts[0]?.token || pair[0].slice(0, 48),
+                            term: pair[0].slice(0, 56),
                             context: pair[0],
                             meaning: pair[1],
                             notes: `Aula ${deepLesson.week}: ${deepLesson.title}`,
@@ -679,7 +679,7 @@ export function LearnHub({
               {MONTHS.map((m) => {
                 const ms = SESSIONS.filter((s) => s.m === m.m);
                 const done = ms.filter((s) => state.done[s.id]).length;
-                const delayed = ms.filter((s) => getSessionStatus(s, state.done, realTodayIso) === 'delayed').length;
+                const delayed = ms.filter((s) => getSessionStatus(s, state.done, realTodayIso, state.pausePeriods || []) === 'delayed').length;
                 const pct = Math.round((done / ms.length) * 100);
                 return (
                   <div key={m.m} className="card-soft" style={{ background: 'var(--surface)' }}>

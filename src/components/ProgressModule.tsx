@@ -572,7 +572,7 @@ export function ProgressModule({
           <div className="card-soft" style={{ marginTop: 10 }}>
             <div className="row-between" style={{ fontSize: 13.5 }}>
               <span>
-                <b>Diagnóstico inicial:</b> Nível {metrics.initialPlacement.level} ({metrics.initialPlacement.score}/{metrics.initialPlacement.total}) em {brDate(metrics.initialPlacement.at.slice(0, 10))}
+                <b>Diagnóstico inicial:</b> Nível {metrics.initialPlacement.level} ({metrics.initialPlacement.score}/{metrics.initialPlacement.total}) em {brDate(isoToSaoPauloDay(metrics.initialPlacement.at))}
               </span>
               {metrics.latestPlacement && metrics.latestPlacement.at !== metrics.initialPlacement.at && (
                 <span className="badge b-ok">
@@ -1049,6 +1049,7 @@ export function ProgressModule({
                 ev.kind === 'manual_session' ? 'Manual' :
                 ev.kind === 'independent_reading' ? 'Leitura' :
                 ev.kind === 'independent_subtitle' ? 'Legendas' :
+                ev.kind === 'independent_listening' ? 'Escuta' :
                 ev.kind === 'immersion' ? 'Imersão' :
                 ev.kind === 'anki_review' ? 'Anki' :
                 'Prática';

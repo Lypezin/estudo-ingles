@@ -31,14 +31,15 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
 
   useEffect(() => {
     if (!open) return;
-    const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      if (document.querySelectorAll('.modal-backdrop').length <= 1) {
+        document.body.style.overflow = '';
+      }
       window.removeEventListener('keydown', onKey);
     };
   }, [open, onClose]);
@@ -152,6 +153,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
     let wordsRead2027 = 0;
 
     let totalStudyMinAll = 0;
+    let totalPlannedMinAll = 0;
     let totalImmersionMinAll = 0;
     let totalReviewsAll = 0;
     let activeDaysAll = 0;
@@ -165,6 +167,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
       const isAct = sMin > 0 || iMin > 0 || rev > 0 || (a?.exercisesDone || 0) > 0;
 
       totalStudyMinAll += sMin;
+      totalPlannedMinAll += pMin;
       totalImmersionMinAll += iMin;
       totalReviewsAll += rev;
       if (isAct) activeDaysAll++;
@@ -182,7 +185,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
     // Se ainda estamos em pré-2027 (sem atividade 2027), apresenta explicitamente o acumulado de preparação
     const has2027Activity = activeDays2027 > 0;
     const studyHours = Number(((has2027Activity ? totalStudyMin2027 : totalStudyMinAll) / 60).toFixed(1));
-    const plannedHours = Number((totalPlannedMin2027 / 60).toFixed(1));
+    const plannedHours = Number(((has2027Activity ? totalPlannedMin2027 : totalPlannedMinAll) / 60).toFixed(1));
     const immersionHours = Number(((has2027Activity ? totalImmersionMin2027 : totalImmersionMinAll) / 60).toFixed(1));
     const totalReviews = has2027Activity ? totalReviews2027 : totalReviewsAll;
     const activeDays = has2027Activity ? activeDays2027 : activeDaysAll;
@@ -405,7 +408,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
                       {report.initialPlacement.total
                         ? Math.round((report.initialPlacement.score / report.initialPlacement.total) * 100)
                         : 0}
-                      %) · {brDate(report.initialPlacement.at.slice(0, 10))}
+                      %) · {brDate(isoToSaoPauloDay(report.initialPlacement.at))}
                     </div>
                   </>
                 ) : (
@@ -426,7 +429,7 @@ export function AnnualReportModal({ open, state, skillProgress, onClose, onNotif
                     </div>
                     <div style={{ fontSize: 12.5, color: 'var(--ink-soft)', marginTop: 2 }}>
                       {report.latestSnapshot.score}/{report.latestSnapshot.total} ({report.latestSnapshot.pct}%) ·{' '}
-                      {brDate(report.latestSnapshot.at.slice(0, 10))}
+                      {brDate(isoToSaoPauloDay(report.latestSnapshot.at))}
                     </div>
                   </>
                 ) : (

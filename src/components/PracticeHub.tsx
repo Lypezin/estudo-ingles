@@ -864,8 +864,7 @@ export function PracticeHub({
                   className="btn btn-primary btn-sm"
                   onClick={() => {
                     setPracticeMode('recovery');
-                    setQIdx(0);
-                    setPickedOpt(null);
+                    resetExerciseCursor();
                     setSubView('exercises');
                   }}
                 >
@@ -921,8 +920,7 @@ export function PracticeHub({
                           onClick={() => {
                             setFilterSkill(grp.skillId);
                             setPracticeMode('skill');
-                            setQIdx(0);
-                            setPickedOpt(null);
+                            resetExerciseCursor();
                             setSubView('exercises');
                           }}
                         >
@@ -977,8 +975,7 @@ export function PracticeHub({
                           onClick={() => {
                             setFilterSkill(err.skillId);
                             setPracticeMode('skill');
-                            setQIdx(0);
-                            setPickedOpt(null);
+                            resetExerciseCursor();
                             setSubView('exercises');
                           }}
                         >
@@ -1153,28 +1150,6 @@ export function PracticeHub({
       {/* ==================== 4. DIAGNÓSTICO (30Q / 15Q) E AVALIAÇÕES MENSAIS/TRIMESTRAIS ==================== */}
       {subView === 'assessments' && (
         <div className="card">
-          {alreadyTookExactForm && !asmtSubmitted && (
-            <div className="callout-trap" style={{ margin: '0 0 12px', fontSize: 13 }}>
-              <div className="row-between">
-                <span>
-                  Você já concluiu a <b>Forma {asmtForm}</b> deste período — repetir o mesmo formulário conta como revisão, não como questão inédita.
-                </span>
-                {asmtForm === 'A' && (
-                  <button
-                    className="btn btn-soft btn-sm"
-                    onClick={() => {
-                      setAsmtForm('B');
-                      setAsmtAnswers({});
-                      setAsmtPage(0);
-                    }}
-                  >
-                    Mudar para Forma B (Reteste inédito)
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
           <div className="row-between" style={{ marginBottom: 14 }}>
             <div className="row-gap">
               <button
@@ -1419,6 +1394,7 @@ export function PracticeHub({
                   setAsmtAnswers({});
                   setAsmtSubmitted(false);
                   setLastSubmittedReport(null);
+                  setAsmtPage(0);
                   setAsmtSeed((s) => s + 1);
                 }}
               >
@@ -1485,8 +1461,7 @@ export function PracticeHub({
                   className="btn btn-soft btn-sm"
                   onClick={() => {
                     setPracticeMode('cumulative');
-                    setQIdx(0);
-                    setPickedOpt(null);
+                    resetExerciseCursor();
                     setSubView('exercises');
                   }}
                 >

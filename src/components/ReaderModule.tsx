@@ -249,23 +249,28 @@ export function ReaderModule({
     [activeId]
   );
 
-  // Carrega texto quando deep-link mudar (suporta tanto biblioteca graduada quanto textos salvos/capturados)
+  // Carrega texto quando deep-link mudar (sem sequestrar texto próprio recém-salvo pelo usuário!)
+  const appliedInitialTextRef = useRef<string | undefined>(initialTextId);
   useEffect(() => {
-    if (!initialTextId) return;
+    if (!initialTextId || appliedInitialTextRef.current === initialTextId) return;
     const matchGraded = GRADED_READINGS.find((r) => r.id === initialTextId);
-    if (matchGraded && matchGraded.id !== activeId) {
-      openGradedReading(matchGraded);
+    if (matchGraded) {
+      appliedInitialTextRef.current = initialTextId;
+      if (matchGraded.id !== activeId) openGradedReading(matchGraded);
       return;
     }
     const matchSaved = state.savedTexts.find((t) => t.id === initialTextId);
-    if (matchSaved && matchSaved.id !== activeId) {
-      resetReadingSession();
-      setActiveEpubBook(null);
-      setActiveId(matchSaved.id);
-      setTitle(matchSaved.title);
-      setLevel(matchSaved.level);
-      setText(matchSaved.content);
-      setEditMode(false);
+    if (matchSaved) {
+      appliedInitialTextRef.current = initialTextId;
+      if (matchSaved.id !== activeId) {
+        resetReadingSession();
+        setActiveEpubBook(null);
+        setActiveId(matchSaved.id);
+        setTitle(matchSaved.title);
+        setLevel(matchSaved.level);
+        setText(matchSaved.content);
+        setEditMode(false);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialTextId, state.savedTexts]);
@@ -290,6 +295,7 @@ export function ReaderModule({
   const readingSegmentsRef = useRef<ActiveTimeSegment[]>([]);
   const openReadSegmentStartRef = useRef<string | null>(null);
   const everUsedTranslationRef = useRef<boolean>(false);
+  const readingRecordedOnceRef = useRef<boolean>(false);
 
   const closeReadingSegment = () => {
     if (!openReadSegmentStartRef.current) return;
@@ -336,6 +342,7 @@ export function ReaderModule({
     openReadSegmentStartRef.current = null;
     readingSegmentsRef.current = [];
     everUsedTranslationRef.current = false;
+    readingRecordedOnceRef.current = false;
     setReadingAloud(false);
     setReadingTimerOn(false);
     setReadingElapsedSec(0);
@@ -680,13 +687,19 @@ export function ReaderModule({
         ? level
         : 'B1';
 
+    // Evita dupla contagem de minutos/palavras se o usuário clicar "Refazer" no quiz e registrar de novo
+    const isRetryRecord = readingRecordedOnceRef.current;
+    readingRecordedOnceRef.current = true;
+    readingSegmentsRef.current = [];
+    setReadingElapsedSec(0);
+
     onRecordReading({
       textId: activeId,
       title,
       level: validLevel,
-      wordCount,
-      elapsedSec: elapsed,
-      activeSegments: segs.length ? segs : undefined,
+      wordCount: isRetryRecord ? 0 : wordCount,
+      elapsedSec: isRetryRecord ? 0 : elapsed,
+      activeSegments: !isRetryRecord && segs.length ? segs : undefined,
       presentationWpm,
       comprehensionPct: quizScore ? quizScore.pct : null,
       lookupsCount,
@@ -1179,7 +1192,8 @@ export function ReaderModule({
                   </div>
                 )}
               </div>
-              <div id="reader-p-0" className="reader-prose" style={{ fontSize: `${fontSize}px` }} onMouseUp={handleProseMouseUp}>
+              <div className="reader-prose" style={{ fontSize: `${fontSize}px` }} onMouseUp={handleProseMouseUp}>
+                <span id="reader-p-0" />
                 {tokens.map((tk, i) => {
                   if (!tk.isWord) {
                     const paraAnchor = paraBreakByTokenIndex.get(i);
@@ -1377,7 +1391,10 @@ export function ReaderModule({
                   <button
                     className={`btn btn-sm ${isSelectedKnown ? 'btn-ok' : 'btn-soft'}`}
                     style={{ width: '100%', marginBottom: 12 }}
-                    onClick={() => onToggleKnownWord(selectedWord)}
+                    onClick={() => {
+                      const nextStatus: LexiconStatus = isSelectedKnown ? 'learning' : 'familiar';
+                      onUpsertLexicon({ word: selectedWord, status: nextStatus });
+                    }}
                   >
                     <Check size={14} /> {isSelectedKnown ? 'Palavra familiar (clique para voltar a aprendendo)' : 'Marcar como familiar'}
                   </button>

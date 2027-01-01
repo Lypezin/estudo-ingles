@@ -59,6 +59,7 @@ import {
 
 interface Props {
   state: AppState;
+  liveTodayIso?: string;
   selectedSessionId: string;
   skillProgress: Record<string, SkillProgress>;
   onSelectSession: (id: string) => void;
@@ -112,6 +113,7 @@ const STAGE_ORDER: SessionStageId[] = ['vocab', 'lesson', 'exercises', 'comprehe
 
 export function TodayCockpit({
   state,
+  liveTodayIso,
   selectedSessionId,
   skillProgress,
   onSelectSession,
@@ -154,8 +156,15 @@ export function TodayCockpit({
   const totalPlannedMins = STAGE_ORDER.reduce((acc, k) => acc + (durations[k] || 0), 0);
 
   const sched = useMemo(
-    () => analyzeScheduleForToday(SESSIONS, state.done, state.settings.restDays, new Date(), state.pausePeriods || []),
-    [state.done, state.settings.restDays, state.pausePeriods]
+    () =>
+      analyzeScheduleForToday(
+        SESSIONS,
+        state.done,
+        state.settings.restDays,
+        liveTodayIso ? new Date(`${liveTodayIso}T12:00:00-03:00`) : new Date(),
+        state.pausePeriods || []
+      ),
+    [state.done, state.settings.restDays, state.pausePeriods, liveTodayIso]
   );
 
   const [focusMode, setFocusMode] = useState(false);
@@ -347,8 +356,13 @@ export function TodayCockpit({
 
   const handleCompleteSession = () => {
     const willComplete = !isDone;
-    const parsedMin = actualMinInput.trim() !== '' ? Number(actualMinInput) : undefined;
-    onToggleDone(session.id, parsedMin);
+    const rawParsed = actualMinInput.trim() !== '' ? Number(actualMinInput) : undefined;
+    // O campo pede "Tempo manual adicional (min)": soma ao tempo cronometrado real para nunca descartá-lo!
+    const totalMinOverride =
+      rawParsed !== undefined && Number.isFinite(rawParsed) && rawParsed >= 0
+        ? trackedMinutesForThisSession + Math.round(rawParsed)
+        : undefined;
+    onToggleDone(session.id, totalMinOverride);
     if (willComplete) {
       const next =
         SESSIONS.slice(idx + 1).find((s) => !state.done[s.id]) ||
@@ -839,7 +853,7 @@ export function TodayCockpit({
                           onClick={() =>
                             onAddCard({
                               deck: ex.deck,
-                              term: deepLesson.highlightedSentence.parts[0]?.token || ex.pair[0].slice(0, 48),
+                              term: ex.pair[0].slice(0, 56),
                               context: ex.pair[0],
                               meaning: ex.pair[1],
                               notes: `${week.title} (${week.focus})`,

@@ -84,6 +84,16 @@ export function SettingsModal({
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [backupPreview, setBackupPreview] = useState<BackupPreview | null>(null);
   const [backupError, setBackupError] = useState<string>('');
+  const [dailyNewDraft, setDailyNewDraft] = useState<string>(String(state.settings.dailyNewCardLimit));
+  const [vocabGoalDraft, setVocabGoalDraft] = useState<string>(String(state.settings.vocabGoal));
+
+  useEffect(() => {
+    setDailyNewDraft(String(state.settings.dailyNewCardLimit));
+  }, [state.settings.dailyNewCardLimit]);
+
+  useEffect(() => {
+    setVocabGoalDraft(String(state.settings.vocabGoal));
+  }, [state.settings.vocabGoal]);
   const [storageStats, setStorageStats] = useState<OfflineStorageStats>({
     localStorageKb: 0,
     cacheEntries: 0,
@@ -382,8 +392,24 @@ export function SettingsModal({
                   min={0}
                   max={50}
                   className="input"
-                  value={s.dailyNewCardLimit}
-                  onChange={(e) => onUpdateSettings({ dailyNewCardLimit: Math.min(50, Math.max(0, Math.round(Number(e.target.value) || 0))) })}
+                  value={dailyNewDraft}
+                  onChange={(e) => {
+                    setDailyNewDraft(e.target.value);
+                    if (e.target.value.trim() === '') return;
+                    const parsed = Number(e.target.value);
+                    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 50) {
+                      onUpdateSettings({ dailyNewCardLimit: Math.round(parsed) });
+                    }
+                  }}
+                  onBlur={() => {
+                    const parsed = Number(dailyNewDraft);
+                    const clamped =
+                      dailyNewDraft.trim() !== '' && Number.isFinite(parsed)
+                        ? Math.min(50, Math.max(0, Math.round(parsed)))
+                        : s.dailyNewCardLimit;
+                    setDailyNewDraft(String(clamped));
+                    if (clamped !== s.dailyNewCardLimit) onUpdateSettings({ dailyNewCardLimit: clamped });
+                  }}
                 />
               </div>
               <div className="field" style={{ marginBottom: 0 }}>
@@ -394,8 +420,24 @@ export function SettingsModal({
                   max={10000}
                   step={100}
                   className="input"
-                  value={s.vocabGoal}
-                  onChange={(e) => onUpdateSettings({ vocabGoal: Math.max(300, Number(e.target.value) || 1500) })}
+                  value={vocabGoalDraft}
+                  onChange={(e) => {
+                    setVocabGoalDraft(e.target.value);
+                    if (e.target.value.trim() === '') return;
+                    const parsed = Number(e.target.value);
+                    if (Number.isFinite(parsed) && parsed >= 300 && parsed <= 10000) {
+                      onUpdateSettings({ vocabGoal: Math.round(parsed) });
+                    }
+                  }}
+                  onBlur={() => {
+                    const parsed = Number(vocabGoalDraft);
+                    const clamped =
+                      vocabGoalDraft.trim() !== '' && Number.isFinite(parsed) && parsed > 0
+                        ? Math.min(10000, Math.max(300, Math.round(parsed)))
+                        : s.vocabGoal;
+                    setVocabGoalDraft(String(clamped));
+                    if (clamped !== s.vocabGoal) onUpdateSettings({ vocabGoal: clamped });
+                  }}
                 />
               </div>
               <div className="field" style={{ marginBottom: 0 }}>

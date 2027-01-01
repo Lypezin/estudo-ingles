@@ -103,19 +103,19 @@ export function ImmersionHub({
       </div>
 
       <div className="subnav-bar" role="tablist" aria-label="Subseções de Imersão">
-        <button className={`subnav-tab ${subView === 'reader' ? 'active' : ''}`} onClick={() => setSubView('reader')}>
+        <button className={`subnav-tab ${subView === 'reader' ? 'active' : ''}`} onClick={() => { setSubtitleLevelFilter(undefined); setSubView('reader'); }}>
           <BookOpen size={14} /> Leitor Interativo
         </button>
-        <button className={`subnav-tab ${subView === 'story' ? 'active' : ''}`} onClick={() => setSubView('story')}>
+        <button className={`subnav-tab ${subView === 'story' ? 'active' : ''}`} onClick={() => { setSubtitleLevelFilter(undefined); setSubView('story'); }}>
           <BookMarked size={14} /> História Contínua <span className="subnav-count">12</span>
         </button>
-        <button className={`subnav-tab ${subView === 'listening' ? 'active' : ''}`} onClick={() => setSubView('listening')}>
+        <button className={`subnav-tab ${subView === 'listening' ? 'active' : ''}`} onClick={() => { setSubtitleLevelFilter(undefined); setSubView('listening'); }}>
           <Headphones size={14} /> Escuta <span className="subnav-count">{LISTENING_ACTIVITIES.length}</span>
         </button>
         <button className={`subnav-tab ${subView === 'subtitles' ? 'active' : ''}`} onClick={() => setSubView('subtitles')}>
           <Film size={14} /> Legendas
         </button>
-        <button className={`subnav-tab ${subView === 'library' ? 'active' : ''}`} onClick={() => setSubView('library')}>
+        <button className={`subnav-tab ${subView === 'library' ? 'active' : ''}`} onClick={() => { setSubtitleLevelFilter(undefined); setSubView('library'); }}>
           <Compass size={14} /> Minha Imersão
         </button>
       </div>

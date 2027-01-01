@@ -127,10 +127,21 @@ export function SubtitleTrainer({
   const [answers, setAnswers] = useState<Record<number, number>>({});
 
   useEffect(() => {
+    if (!initialSceneId) return;
+    const match = SUBTITLE_SCENES.find((s) => s.id === initialSceneId);
+    if (match && match.id !== scene.id) {
+      selectBuiltIn(match);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSceneId]);
+
+  useEffect(() => {
     if (!initialLevelFilter) return;
     setLevelFilter(initialLevelFilter);
+    // Não sobrescreve cena específica aberta via initialSceneId
+    if (initialSceneId && scene.id === initialSceneId) return;
     const match = SUBTITLE_SCENES.find((s) => s.level === initialLevelFilter);
-    if (match) {
+    if (match && match.id !== scene.id) {
       setScene(match);
       setWpm(match.recommendedWpm);
       setPlaying(false);
@@ -141,6 +152,7 @@ export function SubtitleTrainer({
       resetActiveSegments();
       recordedRunRef.current = false;
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialLevelFilter]);
 
   // Popover interativo com proteção contra race conditions
@@ -340,17 +352,12 @@ export function SubtitleTrainer({
       } else if (e.code === 'Space') {
         e.preventDefault();
         setClickedWord('');
-        setPlaying((p) => {
-          if (!p) {
-            setHasStarted(true);
-            if (lineIdx >= scene.lines.length - 1) {
-              setLineIdx(0);
-              recordedRunRef.current = false;
-            }
-          }
-          setFinished(false);
-          return !p;
-        });
+        if (playing) {
+          setPlaying(false);
+          window.speechSynthesis?.cancel();
+        } else {
+          startScene();
+        }
       } else if (e.key === 'ArrowRight') {
         setLineIdx((i) => Math.min(scene.lines.length - 1, i + 1));
       } else if (e.key === 'ArrowLeft') {
@@ -359,7 +366,8 @@ export function SubtitleTrainer({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [lineIdx, scene.lines.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, lineIdx, scene.lines.length]);
 
   useEffect(() => {
     if (!playing) {
@@ -396,12 +404,14 @@ export function SubtitleTrainer({
     };
   }, [playing, lineIdx, scene, wpm, withVoice, loopLine, loopTick]);
 
-  // Marca permanentemente (sticky) se tradução PT foi exibida ou espiada durante esta rodada
+  // Marca permanentemente (sticky) se tradução PT, glossário ou roteiro bilíngue foi aberto nesta rodada
   useEffect(() => {
-    if ((playing || hasStarted) && (ptMode === 'visible' || peekCurrent || (showFullScript && ptMode !== 'hidden'))) {
+    if (showSceneVocab || (showFullScript && ptMode !== 'hidden')) {
+      everUsedPtRef.current = true;
+    } else if ((playing || hasStarted) && (ptMode === 'visible' || peekCurrent)) {
       everUsedPtRef.current = true;
     }
-  }, [playing, hasStarted, ptMode, peekCurrent, showFullScript]);
+  }, [playing, hasStarted, ptMode, peekCurrent, showFullScript, showSceneVocab]);
 
   // Cronômetro real por segmentos ativos (Seção 3): abre/fecha segmentos em play, pausa e visibilidade de aba!
   useEffect(() => {
@@ -758,8 +768,14 @@ export function SubtitleTrainer({
                     {(ptMode === 'visible' || ptMode === 'blur' || peekCurrent) && (
                       <div
                         className={`cinema-pt ${ptMode === 'blur' && !peekCurrent ? 'is-blurred' : ''}`}
+                        onMouseEnter={() => {
+                          if (ptMode === 'blur') everUsedPtRef.current = true;
+                        }}
                         onClick={() => {
-                          if (ptMode === 'blur') setPeekCurrent((v) => !v);
+                          if (ptMode === 'blur') {
+                            everUsedPtRef.current = true;
+                            setPeekCurrent((v) => !v);
+                          }
                         }}
                         title={ptMode === 'blur' ? 'Passe o mouse ou clique para revelar a tradução' : undefined}
                       >
@@ -900,7 +916,13 @@ export function SubtitleTrainer({
                         <Play size={14} /> {finished ? 'Assistir de novo' : hasStarted ? 'Continuar' : 'Iniciar cena'}
                       </button>
                     ) : (
-                      <button className="btn btn-accent btn-sm" onClick={() => setPlaying(false)}>
+                      <button
+                        className="btn btn-accent btn-sm"
+                        onClick={() => {
+                          setPlaying(false);
+                          window.speechSynthesis?.cancel();
+                        }}
+                      >
                         <Pause size={14} /> Pausar
                       </button>
                     )}

@@ -127,6 +127,7 @@ export function ListeningLabModule({
 
   const recordedRef = useRef(false);
   const stoppedManuallyRef = useRef(false);
+  const utteranceSeqRef = useRef(0);
   const qStartRef = useRef<number>(Date.now());
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const activeSegmentsRef = useRef<ActiveTimeSegment[]>([]);
@@ -222,6 +223,7 @@ export function ListeningLabModule({
   }, [timerActive]);
 
   const resetActivityState = (nextRate?: number) => {
+    utteranceSeqRef.current++;
     if (synthTickRef.current) window.clearInterval(synthTickRef.current);
     stoppedManuallyRef.current = true;
     window.speechSynthesis?.cancel();
@@ -232,6 +234,11 @@ export function ListeningLabModule({
       } catch {
         // ignore if media not yet loaded
       }
+    }
+    if (localAudioUrl) {
+      URL.revokeObjectURL(localAudioUrl);
+      setLocalAudioUrl('');
+      setLocalAudioName('');
     }
     openSegStartRef.current = null;
     activeSegmentsRef.current = [];
@@ -272,6 +279,7 @@ export function ListeningLabModule({
     }
 
     if (synthTickRef.current) window.clearInterval(synthTickRef.current);
+    const seq = ++utteranceSeqRef.current;
     stoppedManuallyRef.current = false;
     window.speechSynthesis.cancel();
 
@@ -287,6 +295,7 @@ export function ListeningLabModule({
     const estTotalMs = Math.max(1500, Math.round((wordsCount / (2.5 * rate)) * 1000));
 
     utt.onstart = () => {
+      if (seq !== utteranceSeqRef.current) return;
       synthStartMsRef.current = Date.now();
       setIsSpeaking(true);
       setTimerActive(true);
@@ -294,6 +303,7 @@ export function ListeningLabModule({
     };
 
     utt.onboundary = (ev) => {
+      if (seq !== utteranceSeqRef.current) return;
       if (typeof ev.charIndex === 'number' && active.transcriptEn.length > 0) {
         const pct = Math.min(99, Math.round((ev.charIndex / active.transcriptEn.length) * 100));
         setAudioProgressPct((prev) => Math.max(prev, pct));
@@ -302,6 +312,7 @@ export function ListeningLabModule({
     };
 
     utt.onend = () => {
+      if (seq !== utteranceSeqRef.current) return;
       if (synthTickRef.current) window.clearInterval(synthTickRef.current);
       setIsSpeaking(false);
       const playedSec = Math.max(1, Math.round((Date.now() - (synthStartMsRef.current || Date.now())) / 1000));
@@ -315,6 +326,7 @@ export function ListeningLabModule({
     };
 
     utt.onerror = () => {
+      if (seq !== utteranceSeqRef.current) return;
       if (synthTickRef.current) window.clearInterval(synthTickRef.current);
       setIsSpeaking(false);
       if (!stoppedManuallyRef.current) {
@@ -344,6 +356,7 @@ export function ListeningLabModule({
   };
 
   const stopSynthetic = () => {
+    utteranceSeqRef.current++;
     stoppedManuallyRef.current = true;
     if (synthTickRef.current) window.clearInterval(synthTickRef.current);
     window.speechSynthesis?.cancel();

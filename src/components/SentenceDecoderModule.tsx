@@ -139,7 +139,10 @@ export function SentenceDecoderModule({
                 <button
                   key={lv}
                   className={`chip ${levelFilter === lv ? 'active' : ''}`}
-                  onClick={() => setLevelFilter(lv)}
+                  onClick={() => {
+                    setLevelFilter(lv);
+                    setShowNaturalPt(false);
+                  }}
                 >
                   {lv === 'ALL' ? 'Todos' : lv}
                 </button>

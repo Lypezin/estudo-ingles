@@ -64,7 +64,20 @@ export function VocabHub({
   onNotify
 }: Props) {
   const [subView, setSubView] = useState<VocabSubView>(initialSubView);
-  const [explorerTab, setExplorerTab] = useState<'senses' | 'families' | 'confusables'>('senses');
+  const [explorerTab, setExplorerTab] = useState<'senses' | 'families' | 'confusables'>(() => {
+    if (initialSubView !== 'explorer' || !initialSearch.trim()) return 'senses';
+    const q = initialSearch.trim().toLowerCase();
+    if (POLYSEMY_ENTRIES.some((e) => `${e.word} ${e.senses.map((s) => s.meaningPt).join(' ')}`.toLowerCase().includes(q))) {
+      return 'senses';
+    }
+    if (WORD_FAMILIES.some((f) => `${f.baseWord} ${f.members.map((m) => `${m.word} ${m.pt}`).join(' ')}`.toLowerCase().includes(q))) {
+      return 'families';
+    }
+    if (CONFUSABLE_CLUSTERS.some((c) => `${c.title} ${c.items.map((i) => `${i.word} ${i.pt}`).join(' ')}`.toLowerCase().includes(q))) {
+      return 'confusables';
+    }
+    return 'senses';
+  });
   const [explorerQuery, setExplorerQuery] = useState(initialSubView === 'explorer' ? initialSearch : '');
   const [dictQuery, setDictQuery] = useState(initialSubView === 'dictionary' ? initialSearch : '');
   const [dictStatus, setDictStatus] = useState<'ALL' | LexiconStatus>('ALL');
@@ -620,13 +633,18 @@ export function VocabHub({
           <div className="grid-even">
             {EXPANDED_VOCAB_PACKS.map((pack) => {
               const existingIds = new Set(state.cards.map((c) => c.id));
+              const deletedIds = new Set(state.deletedCardIds || []);
               const alreadyAdded = pack.cards.filter((c) => existingIds.has(c.id)).length;
-              const isFull = alreadyAdded === pack.cards.length;
+              const userDeleted = pack.cards.filter((c) => !existingIds.has(c.id) && deletedIds.has(c.id)).length;
+              const unlockableCount = pack.cards.length - alreadyAdded - userDeleted;
+              const isFull = unlockableCount <= 0;
               return (
                 <div key={pack.id} className="card" style={{ marginBottom: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div className="row-between">
                     <span className="badge b-text">Nível {pack.level}</span>
-                    <span className="badge b-neutral">{alreadyAdded}/{pack.cards.length} no Anki</span>
+                    <span className="badge b-neutral">
+                      {alreadyAdded}/{pack.cards.length} no Anki{userDeleted > 0 ? ` · ${userDeleted} excluído(s)` : ''}
+                    </span>
                   </div>
                   <h3 style={{ fontSize: 19 }}>{pack.name}</h3>
                   <p style={{ fontSize: 13.5, color: 'var(--ink-soft)', flex: 1 }}>{pack.description}</p>
@@ -638,7 +656,7 @@ export function VocabHub({
                     disabled={isFull}
                     onClick={() => onAddCardsBatch(pack.cards)}
                   >
-                    {isFull ? <><Check size={14} /> Pacote já desbloqueado</> : <><PackagePlus size={14} /> Desbloquear +{pack.cards.length - alreadyAdded} cartões</>}
+                    {isFull ? <><Check size={14} /> Pacote já desbloqueado</> : <><PackagePlus size={14} /> Desbloquear +{unlockableCount} cartões</>}
                   </button>
                 </div>
               );

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Volume2,
   Plus,
@@ -272,7 +272,13 @@ export function AnkiModule({
   }, [activeDeckCards, state.reviewLogs.length, remainingNewToday, recoveryHardMode]);
 
   const totalNewAvailable = activeDeckCards.filter((c) => c.state === 0).length;
-  const leechCount = activeDeckCards.filter((c) => c.lapses >= 2).length;
+  const leechCount = deckFiltered.filter((c) => c.lapses >= 2).length;
+  const wrongPairTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (wrongPairTimerRef.current) window.clearTimeout(wrongPairTimerRef.current);
+    };
+  }, []);
   const currentCard = queue[0] || null;
   const previews = useMemo(() => (currentCard ? previewCardRatings(currentCard) : null), [currentCard]);
 
@@ -309,6 +315,10 @@ export function AnkiModule({
   }, [deckFiltered, state.cards, matchRound]);
 
   const resetMatchRound = (nextRound = matchRound) => {
+    if (wrongPairTimerRef.current) {
+      window.clearTimeout(wrongPairTimerRef.current);
+      wrongPairTimerRef.current = null;
+    }
     setMatchRound(nextRound);
     setMatchLeftId(null);
     setMatchRightId(null);
@@ -335,7 +345,9 @@ export function AnkiModule({
     } else {
       setWrongPair({ left: leftId, right: rightId });
       setMatchStats((st) => ({ ...st, combo: 0 }));
-      window.setTimeout(() => {
+      if (wrongPairTimerRef.current) window.clearTimeout(wrongPairTimerRef.current);
+      wrongPairTimerRef.current = window.setTimeout(() => {
+        wrongPairTimerRef.current = null;
         setWrongPair(null);
         setMatchLeftId(null);
         setMatchRightId(null);
@@ -466,7 +478,7 @@ export function AnkiModule({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [subView, currentCard, flipped, state.autoSpeak, clozeRound, clozePicked]);
+  }, [subView, currentCard, flipped, state.autoSpeak, clozeRound, clozePicked, clozeListeningFirst, audioRate, audioVoice]);
 
   const handleRate = (r: Rating) => {
     if (!currentCard) return;

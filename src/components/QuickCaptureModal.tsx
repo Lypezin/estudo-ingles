@@ -75,6 +75,8 @@ export function QuickCaptureModal({
   const [cropTopPct, setCropTopPct] = useState(0);
   const [cropBottomPct, setCropBottomPct] = useState(100);
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const lookupSeqRef = useRef(0);
+  const lookupAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -87,17 +89,15 @@ export function QuickCaptureModal({
 
   useEffect(() => {
     return () => {
+      lookupAbortRef.current?.abort();
       if (ocrImageUrl) URL.revokeObjectURL(ocrImageUrl);
     };
   }, [ocrImageUrl]);
 
-  if (!open) return null;
-
-  const inboxItems = state.quickInbox || [];
-  const pendingCount = inboxItems.filter((i) => !i.processed).length;
-
   // Análise lexical + estrutural instantânea do texto capturado (Seção 26 — 100% local)
+  // Mantido acima do retorno condicional para respeitar rigorosamente as Rules of Hooks!
   const smartAnalysis = useMemo(() => {
+    if (!open) return null;
     const raw = text.trim();
     if (raw.length < 4) return null;
     const tokens = (raw.match(/[A-Za-z]+(?:'[A-Za-z]+)?/g) || []).map((w) => w.toLowerCase());
@@ -142,16 +142,32 @@ export function QuickCaptureModal({
       unknownWords: unknownUnique.slice(0, 8),
       signals: decoded?.signals.slice(0, 4) || []
     };
-  }, [text, state.knownWords, state.lexicon, state.cards]);
+  }, [open, text, state.knownWords, state.lexicon, state.cards]);
+
+  if (!open) return null;
+
+  const inboxItems = state.quickInbox || [];
+  const pendingCount = inboxItems.filter((i) => !i.processed).length;
 
   const handleQuickLookup = async () => {
     const clean = normalizeWord(text);
     if (!clean) return;
+    lookupAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    lookupAbortRef.current = ctrl;
+    const reqId = ++lookupSeqRef.current;
     setLookupHint('Consultando...');
-    const res = await lookupEnglishWord(clean);
-    const found = res.translationPt || res.definitionEn;
-    setLookupHint(found || 'Nenhuma tradução rápida encontrada — preencha manualmente pelo contexto.');
-    if (!meaning && found) setMeaning(found);
+    try {
+      const res = await lookupEnglishWord(clean, ctrl.signal);
+      if (reqId !== lookupSeqRef.current) return;
+      const found = res.translationPt || res.definitionEn;
+      setLookupHint(found || 'Nenhuma tradução rápida encontrada — preencha manualmente pelo contexto.');
+      if (!meaning && found) setMeaning(found);
+    } catch {
+      if (reqId === lookupSeqRef.current) {
+        setLookupHint('Consulta cancelada ou indisponível offline.');
+      }
+    }
   };
 
   const handleSaveInbox = () => {
